@@ -297,6 +297,11 @@ return function(H, S)
                 world.onItemData()
             end
             local id = tonumber(link:match("item:(%d+)"))
+            -- world.noData: item ID -> true for a piece Pawn keeps nothing for, as it does for
+            -- one whose tooltip it read no stat from.
+            if world.noData and world.noData[id] then
+                return nil
+            end
             return { Link = link, UnenchantedStats = not (world.unread and world.unread[id]) and {} or nil }
         end)
         -- Pawn's armor rule (world.wrongArmor: item ID -> true for armor that is not the class's).
@@ -350,6 +355,9 @@ return function(H, S)
                 worn and worn[1] or nil, worn and worn[2] or nil
         end)
         game:Set("PawnGetItemDataForInventorySlot", function(slot)
+            if world.worn[slot] and world.noData and world.noData[world.worn[slot]] then
+                return nil, true
+            end
             if world.worn[slot] then
                 return { Link = game.Link(world.worn[slot]) }, true
             end
@@ -2692,6 +2700,49 @@ return function(H, S)
         PawnChanged(world)
         step = Shown({ GUARDIAN }, { GUARDIAN })
         Equal(shown.lines[1], Line("8ec3e6", nil, "Guardian", "+150% upgrade", true), "empty: and with its value back the line is too")
+        -- A worn piece with no stats: Pawn keeps no data for it, and the client names no stat
+        -- for it. It is there and counts for nothing, so the piece is the upgrade, by the
+        -- addon's own comparison and whatever Pawn says, with no percentage to give.
+        world.noData = { [940002] = true }
+        PawnChanged(world)
+        step = Shown({ GUARDIAN }, {})
+        Equal(info.pawnIdentifiedUpgrade, true, "no stats: a piece over a worn one with no stats has the yellow arrow")
+        Equal(info.isUpgrade, true, "no stats: and is an upgrade")
+        Check(#shown.lines == 1 and shown.lines[1] == Line("8ec3e6", nil, "Guardian", "upgrade", true) and step.scales == "",
+            "no stats: its line says so, with no percentage: " .. table.concat(shown.lines, " | "))
+        local noStatsList = world.env.CaerdonEquipment:GetLoadoutUpgradeList(piece)
+        Check(noStatsList ~= nil and noStatsList[1].emptySlot ~= true and noStatsList[1].percent == nil and
+            noStatsList[1].worn == true, "no stats: the entry is not one for an empty slot")
+        local noStatsSaid = tostring(world.env.CaerdonEquipment:GetWornVerdictDescription(piece))
+        Check(noStatsSaid:find("an upgrade, Druid: Guardian: 30.00 vs 0.00 equipped", 1, true) ~= nil and
+            noStatsSaid:find("the piece in slot 5 has no stats", 1, true) ~= nil, "no stats: the export says why: " .. noStatsSaid)
+        local noStatsGains = world.env.CaerdonEquipment:GetReplacementGains(piece, world.env.CaerdonItem:CreateFromItemID(940002))
+        Check(noStatsGains ~= nil and noStatsGains[1].upgrade == true and noStatsGains[1].percent == nil,
+            "no stats: the comparison has its line too")
+        -- A piece the scale gives nothing is no upgrade over it either.
+        world.scaleValues[GUARDIAN][940001] = 0
+        PawnChanged(world)
+        step = Shown({ GUARDIAN }, {})
+        Equal(info.pawnIdentifiedUpgrade, false, "no stats: a piece the scale gives nothing is no upgrade over it")
+        world.scaleValues[GUARDIAN][940001] = 30
+        -- The client names a stat for the worn piece and Pawn has no data for it: not read
+        -- yet, which is no verdict, and Pawn's note stays.
+        local statsOf = world.env.C_Item.GetItemStats
+        world.env.C_Item.GetItemStats = function(link)
+            if tonumber(tostring(link):match("item:(%d+)")) == 940002 then
+                return { ITEM_MOD_STAMINA_SHORT = 11 }
+            end
+            return statsOf(link)
+        end
+        PawnChanged(world)
+        step = Shown({ GUARDIAN }, { GUARDIAN })
+        Check(#shown.lines == 1 and shown.lines[1] == "pawn: " .. GUARDIAN and step.scales == GUARDIAN,
+            "no stats: a worn piece with stats that Pawn has not read has no verdict (" .. tostring(shown.lines[1]) .. ")")
+        world.env.C_Item.GetItemStats = statsOf
+        world.noData = nil
+        PawnChanged(world)
+        step = Shown({ GUARDIAN }, { GUARDIAN })
+        Equal(shown.lines[1], Line("8ec3e6", nil, "Guardian", "+150% upgrade", true), "no stats: with Pawn's data back the line is as it was")
         -- The same link standing for a piece of another level (an auction row by item key):
         -- nothing is scored off it.
         Check(world.env.CaerdonEquipment:GetLoadoutUpgradeList(piece) ~= nil, "row: the piece itself has its line")

@@ -2345,7 +2345,23 @@ local function GetShownSetSpecs(offTreeScales)
     return found
 end
 
+-- A piece with nothing on it to score: the client has the item and names no stat for it (a
+-- quest's prop that is worn, holiday clothes). Pawn keeps no data for such a piece
+-- (PawnGetItemData returns nothing where it read no stat off the tooltip; read in Pawn 2.14.8),
+-- which is its answer for a piece it has not read yet as well, so the client is asked which of
+-- the two it is. A piece the client names a stat for and Pawn has nothing on is not read yet.
+-- Seen (WoW Forever 1.60.1.71139): a Quest-class head piece with an equip effect alone, item
+-- level 1, had no entry in the client's stats and no data of Pawn's all session.
+local function PieceHasNoStats(link)
+    if not link or not C_Item.GetItemStats or C_Item.GetItemInfo(link) == nil then
+        return false
+    end
+    local stats = C_Item.GetItemStats(link)
+    return stats == nil or (type(stats) == "table" and next(stats) == nil)
+end
+
 -- Pawn's value of the item on the scale, from the values kept (otherSpecValues), or nil.
+-- With nil, true where Pawn has no data for the piece because it has no stats (PieceHasNoStats).
 local function OtherSpecValue(scaleName, link)
     local values = otherSpecValues[scaleName]
     if not values then
@@ -2362,7 +2378,11 @@ local function OtherSpecValue(scaleName, link)
                 value = unenchanted
             end
         else
-            -- Pawn has nothing for the item yet: asked again the next time, not kept.
+            -- Pawn has nothing for the item yet: asked again the next time, not kept. A piece
+            -- with no stats is not one it has yet to read, and is not counted as that.
+            if PieceHasNoStats(link) then
+                return nil, true
+            end
             CaerdonCounters:NoteWithoutData("Pawn's value of a piece", link, C_Item.GetItemInfo(link) == nil)
             return nil
         end
@@ -2605,6 +2625,7 @@ end
 -- or none that a link can be made for, is valued as it is.
 -- loadout.plain: for the comparison being made, every piece at its own level after all
 -- (SetPvpMode).
+-- With nil, true for a piece that has no stats (OtherSpecValue).
 local function LoadoutValue(loadout, scaleName, link)
     if loadout.pvp and not loadout.plain then
         link = PvpLinkOf(link)
@@ -2648,9 +2669,16 @@ local function LoadoutBaseline(loadout, slotID, offScale)
             return nil
         end
         if link then
-            local value = LoadoutValue(loadout, offScale or loadout.scale, link)
+            local value, noStats = LoadoutValue(loadout, offScale or loadout.scale, link)
+            -- The loadout's piece has no stats (PieceHasNoStats): it is there and worth nothing
+            -- on any scale, so whatever the scale gives a value is the better piece. Only as
+            -- the piece to beat: a piece looked at that has no stats still has no verdict.
+            if not value and noStats then
+                value = 0
+            end
             if value then
-                entry = { link = link, value = value, fromSet = fromSet or false, worn = worn or false }
+                entry = { link = link, value = value, fromSet = fromSet or false, worn = worn or false,
+                    noStats = noStats or nil }
             end
             -- A value at the floors is one only where the client could say what the piece's
             -- floor is: otherwise it is the piece as it is, and is not kept as the other.
@@ -3712,6 +3740,15 @@ function CaerdonEquipment:GetWornVerdictDescription(item)
     if verdict then
         own = format("%s, %s", verdict == "upgrade" and "an upgrade" or "no upgrade",
             WornDetail(judge, hidden, value, lowest, emptySlot, pair))
+        -- A piece to beat that counts for nothing because it has no stats (LoadoutBaseline).
+        local inventoryTypeName = item:GetInventoryTypeName()
+        local slots = HAND_KINDS[inventoryTypeName] and BOTH_HANDS or GetInventorySlotsForType(inventoryTypeName)
+        for _, slotID in ipairs(slots or {}) do
+            local baseline = LoadoutBaseline(judge, slotID)
+            if baseline and baseline.noStats then
+                own = own .. format(" (the piece in slot %d has no stats, and Pawn no data for it: it counts for nothing)", slotID)
+            end
+        end
     else
         own = format("no verdict on %s%s, so Pawn's stands", tostring(judge.label), hidden and " (not shown in Pawn)" or "")
     end
