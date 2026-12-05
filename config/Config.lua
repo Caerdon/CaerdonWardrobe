@@ -280,6 +280,9 @@ function CaerdonWardrobeConfigMixin:OnEvent(event, ...)
                 CaerdonWardrobeConfig.Icon[key] = NS:GetDefaultConfig().Icon[key]
             end
         end
+        if CaerdonWardrobeConfig.Icon.ShowUnlearnableRecipes == nil then
+            CaerdonWardrobeConfig.Icon.ShowUnlearnableRecipes = NS:GetDefaultConfig().Icon.ShowUnlearnableRecipes
+        end
         if CaerdonWardrobeConfig.Icon.ShowBagUpgrades == nil then
             CaerdonWardrobeConfig.Icon.ShowBagUpgrades = NS:GetDefaultConfig().Icon.ShowBagUpgrades
         end
@@ -552,6 +555,10 @@ function NS:GetDefaultConfig()
             ShowLooksAfterChange = true,
             ShowOutdatedFood = true,
             ShowRecipesForOtherToons = true,
+            -- The sell icon on a recipe bound to the toon that is of a primary profession it
+            -- has not, once both of its primary profession slots are taken. Off for a player
+            -- who keeps such recipes for a change of profession.
+            ShowUnlearnableRecipes = true,
             -- Ingredients (CaerdonIngredients.lua): the mail icon on one another toon's recipes
             -- take ("skill": that still give it skill; "any": that it knows at all), the sell
             -- icon on one this toon's recipes have outgrown, and which trade goods the auction

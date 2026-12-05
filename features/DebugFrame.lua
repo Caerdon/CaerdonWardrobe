@@ -2711,6 +2711,11 @@ function DebugFrameMixin:BuildClipboardPayload(item)
     else
         addKV(1, "Triggered Spell", triggeredQuality and "none" or "not asked (no quality)")
     end
+    -- A piece of equipment that binds as a quest's item is never "sellable" as gear, whatever
+    -- is worn and whatever its quests' state (CaerdonItemMixin:IsQuestBound).
+    if identifiedType == CaerdonItemType.Equipment then
+        addKV(1, "A Quest's Piece (Binds As A Quest Item, Never Sellable As Gear)", item:IsQuestBound())
+    end
 
     local forDebugUse = item:GetForDebugUse()
     if forDebugUse then
@@ -3347,6 +3352,13 @@ function DebugFrameMixin:BuildClipboardPayload(item)
                 addKV(1, "Other Toons With Profession", "none")
             end
             addKV(1, "Can Be Handed Over", not item:IsSoulbound() and item:GetBinding() ~= CaerdonItemBind.BindOnPickup)
+            -- A recipe bound to the toon, of a primary profession it has not, with both of its
+            -- primary profession slots taken, is one to sell (CaerdonItemMixin:IsRecipeOutOfReach).
+            local outOfReach, outOfReachWhy = item:IsRecipeOutOfReach(bindingResult)
+            addKV(1, "Out Of Reach For This Toon", string.format("%s (%s)", tostring(outOfReach), tostring(outOfReachWhy)))
+            local firstPrimary, secondPrimary = GetProfessions()
+            addKV(1, "Primary Profession Slots Taken", string.format("%d of 2", (firstPrimary and 1 or 0) + (secondPrimary and 1 or 0)))
+            addKV(1, "Show Soulbound Recipes Of A Profession Not Had", CaerdonWardrobeConfig.Icon.ShowUnlearnableRecipes ~= false)
             addKV(1, "Show Recipes For Other Toons", CaerdonWardrobeConfig.Icon.ShowRecipesForOtherToons ~= false)
             addKV(1, "Show Recipe Learners In Tooltip",
                 not (CaerdonWardrobeConfig.Tooltip and CaerdonWardrobeConfig.Tooltip.ShowRecipeLearners == false))

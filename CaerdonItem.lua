@@ -738,6 +738,15 @@ function CaerdonItemMixin:HasHostileUse() -- requires item data to be loaded
     return C_Item.IsHarmfulItem(self:GetItemID()) == true
 end
 
+-- The item binds as a quest's item does: the client's own word (the item info's bind type; the
+-- tooltip's "Quest Item" line and the quest border of Blizzard's bags say the same). Its class
+-- may still be Armor or Weapon where the quest's tool is held or worn (Torch of Retribution
+-- 10515, a two-handed "weapon" of item level 1 that is used on the Sentry Braziers), so the
+-- class alone does not tell a quest's piece from gear.
+function CaerdonItemMixin:IsQuestBound() -- requires item data to be loaded
+    return not self:IsItemEmpty() and self:GetBinding() == CaerdonItemBind.QuestItem
+end
+
 -- The spell of an effect the item's tooltip does not show, or nil. The client names a spell
 -- for an item whatever its tooltip says (C_Item.GetFirstTriggeredSpellForItem); one that is
 -- not the item's use and that no line of the tooltip carries is an effect the player cannot
@@ -1913,6 +1922,69 @@ function CaerdonItemMixin:GetLearnerStatus(answer, bindingResult)
     return nil, info
 end
 
+-- The item subclasses of the primary professions' recipes. A secondary profession (Cooking,
+-- First Aid, Fishing) can be learned beside whatever the toon has, so its recipe is never
+-- out of reach; a Book is not said to be any profession's. A subclass a later build adds
+-- stays out until it is named here.
+local primaryRecipeSubclasses
+local function IsPrimaryRecipeSubclass(subClassID)
+    if not primaryRecipeSubclasses then
+        primaryRecipeSubclasses = {}
+        local subclasses = Enum.ItemRecipeSubclass or {}
+        for _, name in ipairs({ "Leatherworking", "Tailoring", "Engineering", "Blacksmithing", "Alchemy",
+            "Enchanting", "Jewelcrafting", "Inscription" }) do
+            if subclasses[name] then
+                primaryRecipeSubclasses[subclasses[name]] = true
+            end
+        end
+    end
+    return subClassID ~= nil and primaryRecipeSubclasses[subClassID] == true
+end
+
+-- A recipe this toon cannot learn and cannot hand over: the copy is bound to it, and it is of
+-- a primary profession the toon has not, with both of its primary profession slots taken
+-- (Plans: Shining Mithril Helm 251395 with a tailor and alchemist). Returns whether it is,
+-- and the reason in words for the export.
+--   * While a slot is open the toon may yet take the profession, so nothing is said.
+--   * "Has not" is the tooltip's unmet skill line with no rank of the skill saved, and the
+--     client's own word for the spell the recipe teaches. A rank that is too low is not this.
+--   * The player may keep such recipes for a change of profession (Icon.ShowUnlearnableRecipes).
+function CaerdonItemMixin:IsRecipeOutOfReach(bindingResult)
+    if self:GetCaerdonItemType() ~= CaerdonItemType.Recipe then
+        return false, "no recipe"
+    end
+    if CaerdonWardrobeConfig.Icon.ShowUnlearnableRecipes == false then
+        return false, "switched off"
+    end
+    if not self:IsSoulbound() then
+        return false, "no copy bound to this toon"
+    end
+    if not bindingResult or bindingResult.alreadyKnown then
+        return false, "already known"
+    end
+    if not (bindingResult.hasSkillRequirement and bindingResult.unusableItem) or bindingResult.needsItem or
+        bindingResult.skillTooLow or bindingResult.skillRequirementMet then
+        return false, "the toon has the skill it asks for, or it asks for none"
+    end
+    local itemLink = self:GetItemLink()
+    local subClassID = itemLink and select(13, C_Item.GetItemInfo(itemLink))
+    if not IsPrimaryRecipeSubclass(subClassID) then
+        return false, "not a primary profession's (one that can always be learned, or a book)"
+    end
+    local taughtSpellID = self:GetTaughtSpellID()
+    if not taughtSpellID then
+        return false, "its tooltip names no spell it teaches"
+    end
+    if C_TradeSkillUI.IsRecipeProfessionLearned(taughtSpellID) ~= false then
+        return false, "the client does not say the toon lacks its profession"
+    end
+    local first, second = GetProfessions()
+    if not (first and second) then
+        return false, "a primary profession slot is open"
+    end
+    return true, "bound to this toon, of a primary profession it has not, both slots taken"
+end
+
 -- A recipe item this toon has no use for: it already knows the recipe (Pattern: Woolen Reagent
 -- Bag 253668 on a tailor who knows it) or cannot learn it. Returns the status that replaces
 -- "collected", or nil to leave it:
@@ -1925,6 +1997,9 @@ end
 --                (HasEnoughToSend): that copy is left as it is, and not called sellable.
 --   "sellable":  this toon knows it and nobody else wants it, or every toon that does has
 --                a copy; needs a vendor price.
+--                Or it can neither learn it nor hand it over (IsRecipeOutOfReach): the
+--                copy is bound to it and of a primary profession it has not, with both
+--                primary profession slots taken.
 -- For "sellable" only the client's own tooltip verdict counts as known; the name-based recipe
 -- lookup cannot tell recipe ranks that share a name apart, which is fine for hiding a star or
 -- picking the icon colour but not for saying "sell this". Account-bound recipes are never
@@ -1956,7 +2031,8 @@ function CaerdonItemMixin:GetUnneededRecipeStatus(bindingResult)
             end
         end
     end
-    if not alreadyKnown then
+    -- Known, or one the toon can neither learn nor hand over.
+    if not alreadyKnown and not self:IsRecipeOutOfReach(bindingResult) then
         return nil
     end
     local binding = self:GetBinding()
@@ -2994,6 +3070,11 @@ function CaerdonItemMixin:GetCaerdonStatus(feature, locationInfo)
                     (redundantForPlayer or (not keptForUseEffect and
                         not self:GetSetID() and
                         not keptForEquipEffect)) and
+                    -- A piece that binds as a quest's item is a quest's tool and no gear: a
+                    -- better piece worn says nothing of it, and the quests known for it being
+                    -- done does not say it is done with (Torch of Retribution 10515). Left
+                    -- unmarked, as a Quest-class item that goes in a slot is (IsSpentQuestItem).
+                    not self:IsQuestBound() and
                     -- An effect the tooltip does not show (Argent Dawn Commission 12846) keeps
                     -- a piece against a better one worn too: it is carried for that effect,
                     -- and its item level, which is all "better" goes by, says nothing of it.
