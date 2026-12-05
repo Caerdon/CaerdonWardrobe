@@ -153,8 +153,10 @@ end
 -- as type None, while an effect that is a spell (a quiver's attack speed) comes as
 -- ItemSpellTriggerOnEquip with a spell ID. A stat is weighed like any other stat (item level,
 -- Pawn) and is no reason to keep a piece; an effect is.
---   * Skill bonuses (TOOLTIP_ITEM_STAT_SKILL_*, "Increased Fishing +3") are left out on
---     purpose: they stay an effect.
+--   * A profession's skill bonus (TOOLTIP_ITEM_STAT_SKILL_*, "Increased Fishing +3") is left
+--     out on purpose: it stays an effect, since it is what the piece is carried for. A weapon
+--     skill's ("Increased Two-Handed Maces +1") is a combat stat, outgrown like a chance to
+--     hit, and is named (EQUIP_STAT_WEAPON_SKILLS).
 --   * A line is only a stat when it matches one of these strings in full, so a family the
 --     list lacks, and every "Equip:" line of a client without the strings (retail), stays an
 --     effect.
@@ -172,6 +174,14 @@ local EQUIP_STAT_FAMILIES = {
 }
 -- Attack power and spell damage against one kind of creature: AP_VS_BEAST, SD_VS_UNDEAD.
 local EQUIP_STAT_CREATURES = { "BEAST", "DEMON", "DRAGONKIN", "ELEMENTAL", "GIANT", "HUMANOID", "MECHANICAL", "UNDEAD" }
+-- The weapon skills, of the client's skill bonuses (the hyphen is the client's). A skill this
+-- list lacks stays an effect. Written with "SKILL_": a skill's bare name is a global string
+-- of WoW Forever by itself, which the static check would ask about.
+local EQUIP_STAT_WEAPON_SKILLS = {
+    "SKILL_AXES", "SKILL_BOWS", "SKILL_CROSSBOWS", "SKILL_DAGGERS", "SKILL_DUAL_WIELDING", "SKILL_FIST_WEAPONS",
+    "SKILL_GUNS", "SKILL_MACES", "SKILL_POLEARMS", "SKILL_STAVES", "SKILL_SWORDS", "SKILL_THROWN_WEAPONS",
+    "SKILL_WANDS", "SKILL_TWO-HANDED_AXES", "SKILL_TWO-HANDED_MACES", "SKILL_TWO-HANDED_SWORDS",
+}
 -- Healing and damage in one line, each with its own direction.
 local EQUIP_STAT_OTHERS = {
     "SPELL_HEALING_INCREASE_DAMAGE_INCREASE", "SPELL_HEALING_INCREASE_DAMAGE_DECREASE",
@@ -192,6 +202,9 @@ function CaerdonItem:GetEquipStatStringNames()
         for _, creature in ipairs(EQUIP_STAT_CREATURES) do
             AddFamily("AP_VS_" .. creature)
             AddFamily("SD_VS_" .. creature)
+        end
+        for _, skill in ipairs(EQUIP_STAT_WEAPON_SKILLS) do
+            AddFamily(skill)
         end
         for _, name in ipairs(EQUIP_STAT_OTHERS) do
             names[#names + 1] = EQUIP_STAT_PREFIX .. name
@@ -723,6 +736,45 @@ function CaerdonItemMixin:HasHostileUse() -- requires item data to be loaded
         return false
     end
     return C_Item.IsHarmfulItem(self:GetItemID()) == true
+end
+
+-- The spell of an effect the item's tooltip does not show, or nil. The client names a spell
+-- for an item whatever its tooltip says (C_Item.GetFirstTriggeredSpellForItem); one that is
+-- not the item's use and that no line of the tooltip carries is an effect the player cannot
+-- read off the piece: the Argent Dawn Commission 12846 lets its wearer loot Scourgestones and
+-- says nothing of it. A line the client writes for a spell has the spell's ID.
+-- linkTooltip: the tooltip of the item's link where the caller has it (the status has).
+function CaerdonItemMixin:GetUnshownSpellID(linkTooltip) -- requires item data to be loaded
+    if self:IsItemEmpty() then
+        return nil
+    end
+    local itemID, quality = self:GetItemID(), self:GetItemQuality()
+    if not itemID or not quality then
+        return nil
+    end
+    -- Both clients have the function. A recording from before the addon asked it does not,
+    -- and is replayed as a client that says nothing.
+    local ask = C_Item.GetFirstTriggeredSpellForItem
+    local spellID = ask and ask(itemID, quality) or nil
+    if not spellID then
+        return nil
+    end
+    local _, useSpellID = C_Item.GetItemSpell(itemID)
+    if spellID == useSpellID then
+        return nil
+    end
+    local data = linkTooltip or self:GetLinkTooltip(self:GetItemLink())
+    if type(data) ~= "table" or type(data.lines) ~= "table" then
+        -- Without its tooltip nothing says the spell is not on it.
+        return nil
+    end
+    for _, line in ipairs(data.lines) do
+        local lineSpellID = line.spellID
+        if lineSpellID ~= nil and not issecretvalue(lineSpellID) and lineSpellID == spellID then
+            return nil
+        end
+    end
+    return spellID
 end
 
 function CaerdonItemMixin:HasTeleportUse()
@@ -2915,6 +2967,15 @@ function CaerdonItemMixin:GetCaerdonStatus(feature, locationInfo)
                     not bindingResult.hasSkillRequirement and
                     itemSellPrice and itemSellPrice > 0 and
                     self:HasHostileUse())
+                -- A trinket with a use or an effect is not outdone by item level alone: its
+                -- level says little of what it is carried for (Carrot on a Stick 11122 below
+                -- two better trinkets). A duplicate of a worn one, and one that a better piece
+                -- of its unique family shuts out, stay redundant; so does one whose "Equip:"
+                -- lines are stats.
+                if redundantForPlayer and equipLocation == "INVTYPE_TRINKET" and
+                    (keptForUseEffect or keptForEquipEffect) then
+                    redundantForPlayer = (transmogInfo.uniqueUpgradeBlocked or identicalToEquipped) and true or false
+                end
 
                 -- No exception for a piece that only has a level gain to show (the arrow for a
                 -- higher item level switched off): the player said item level alone is no
@@ -2932,7 +2993,12 @@ function CaerdonItemMixin:GetCaerdonStatus(feature, locationInfo)
                     not protectRecraftPotential and
                     (redundantForPlayer or (not keptForUseEffect and
                         not self:GetSetID() and
-                        not keptForEquipEffect)) then
+                        not keptForEquipEffect)) and
+                    -- An effect the tooltip does not show (Argent Dawn Commission 12846) keeps
+                    -- a piece against a better one worn too: it is carried for that effect,
+                    -- and its item level, which is all "better" goes by, says nothing of it.
+                    -- Asked last, so only of a piece that would be marked.
+                    not self:GetUnshownSpellID(linkTooltip) then
                     mogStatus = "sellable"
                 end
             end

@@ -146,6 +146,8 @@ Keys.ALSO_NAMES = {
     "C_SpecializationInfo.GetLootSpecialization",
     -- CaerdonAuctionValue keeps Auctionator's API table in a local and calls these off it.
     "Auctionator.API.v1.GetAuctionAgeByItemLink", "Auctionator.API.v1.RegisterForDBUpdate",
+    -- And Daylight UI's table of prices, whose calls it also takes off a local.
+    "DaylightUI.AuctionPrices.Item", "DaylightUI.AuctionPrices.Shown", "DaylightUI.AuctionPrices.Offer",
     -- CaerdonQuestItems does the same with QuestieDB and Questie.
     "LibQuestieDB.RequireContract", "LibQuestieDB.Quest", "LibQuestieDB.Quest.Get", "LibQuestieDB.Quest.GetAllIds",
     "LibQuestieDB.Enum", "Questie.API.RegisterOnReady", "QuestieLoader.ImportModule",
@@ -164,6 +166,10 @@ Keys.ALSO = {
     EquipmentManager_GetLocationData = true,
     -- Answers whether QuestieDB keeps the contract the addon was written for.
     ["LibQuestieDB.RequireContract"] = true,
+    -- Daylight UI's prices for one item: what it sells for, what its tooltip shows, how many.
+    ["DaylightUI.AuctionPrices.Item"] = true,
+    ["DaylightUI.AuctionPrices.Shown"] = true,
+    ["DaylightUI.AuctionPrices.Offer"] = true,
 }
 
 -- What the addon asks once a session and never again, with the arguments it asks with. A

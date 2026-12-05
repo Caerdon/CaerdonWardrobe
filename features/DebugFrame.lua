@@ -2694,6 +2694,23 @@ function DebugFrameMixin:BuildClipboardPayload(item)
     else
         addKV(1, "Use Spell", "none")
     end
+    -- The spell the client names for the item whatever its tooltip shows. One that is not the
+    -- use and is on no line of the tooltip keeps a learned piece from "sellable"
+    -- (CaerdonItemMixin:GetUnshownSpellID; Argent Dawn Commission 12846).
+    local triggeredQuality = item:GetItemQuality()
+    local triggeredSpellID = triggeredQuality and
+        C_Item.GetFirstTriggeredSpellForItem(item:GetItemID(), triggeredQuality) or nil
+    if triggeredSpellID then
+        local triggeredText = C_Spell.GetSpellDescription(triggeredSpellID)
+        addLine(1, "Triggered Spell:")
+        addKV(2, "Name", C_Spell.GetSpellName(triggeredSpellID))
+        addKV(2, "Spell ID", triggeredSpellID)
+        addKV(2, "Description", (triggeredText and triggeredText ~= "") and triggeredText or "none")
+        addKV(2, "Is The Use Spell", triggeredSpellID == useSpellID)
+        addKV(2, "An Effect The Tooltip Does Not Show", item:GetUnshownSpellID() ~= nil)
+    else
+        addKV(1, "Triggered Spell", triggeredQuality and "none" or "not asked (no quality)")
+    end
 
     local forDebugUse = item:GetForDebugUse()
     if forDebugUse then
@@ -3835,11 +3852,14 @@ function DebugFrameMixin:BuildClipboardPayload(item)
         addLine(0, "[Auction Value]")
         addKV(1, "Show Auction Value", CaerdonWardrobeConfig.Icon.ShowAuctionValue)
         addKV(1, "Minimum Profit Setting", CaerdonWardrobeConfig.Icon.AuctionMinProfit)
-        addKV(1, "Price Source", auctionState.available and
-            ("Auctionator, scan updates " .. (auctionState.registered and "registered" or "not registered") ..
-                string.format(", %d this session", auctionState.updateCount or 0)) or "none (Auctionator not loaded)")
-        if auctionState.error then
-            addKV(1, "Price Source Error", auctionState.error)
+        addLine(1, "Price Sources:")
+        for _, source in ipairs(auctionState.sources) do
+            addKV(2, source.name, source.available and
+                ("price updates " .. (source.registered and "registered" or "not registered") ..
+                    string.format(", %d this session", source.updateCount or 0)) or "not loaded")
+            if source.error then
+                addKV(2, source.name .. " Error", source.error)
+            end
         end
         addKV(1, "Deposit Model", auctionState.depositRate and
             string.format("measured: %.1f%% of vendor price, minimum %s",
@@ -3859,13 +3879,29 @@ function DebugFrameMixin:BuildClipboardPayload(item)
             addKV(1, "Quantity Owned", auctionInfo.quantity)
             addKV(1, "Vendor Price", money(auctionInfo.vendorPrice))
             addKV(1, "Vendor Value", money(auctionInfo.vendorValue))
-            addKV(1, "Last Seen Price", money(auctionInfo.lastPrice))
-            addKV(1, "Price Age (days)", auctionInfo.ageDays)
-            addKV(1, "Median Daily Low", auctionInfo.medianLow and money(auctionInfo.medianLow) or "not enough history")
-            addKV(1, "Days Seen", auctionInfo.daysSeen)
-            addKV(1, "Most Listed In A Day", auctionInfo.maxAvailable)
-            addKV(1, "Price Key", auctionInfo.dbKey)
-            addKV(1, "Random Suffix In Link", auctionInfo.randomSuffix)
+            -- What each source said of the item, then which of them the verdict is made from.
+            for _, reading in ipairs(auctionInfo.readings or {}) do
+                addLine(1, reading.source .. ":")
+                addKV(2, "Last Seen Price", money(reading.lastPrice))
+                if reading.ageSeconds then
+                    addKV(2, "Price Age", string.format("%d days (%.1f hours)", reading.ageDays, reading.ageSeconds / 3600))
+                else
+                    addKV(2, "Price Age (days)", reading.ageDays)
+                end
+                if reading.source == "Auctionator" then
+                    addKV(2, "Median Daily Low", reading.usualPrice and money(reading.usualPrice) or "not enough history")
+                    addKV(2, "Days Seen", reading.daysSeen)
+                    addKV(2, "Most Listed In A Day", reading.maxAvailable)
+                else
+                    addKV(2, "Its Price For One", reading.usualPrice and money(reading.usualPrice) or "nil")
+                    addKV(2, "Listed At That Sighting", reading.maxAvailable)
+                end
+                addKV(2, "Price Key", reading.dbKey)
+                addKV(2, "Price To Judge By", reading.price and money(reading.price) or ("none: " .. tostring(reading.reason)))
+            end
+            addKV(1, "Price Source Used", auctionInfo.source and
+                string.format("%s (%s)", auctionInfo.source, tostring(auctionInfo.sourceReason)) or "none")
+            addKV(1, "Suffix Or Bonus In Link", auctionInfo.variantLink)
             addKV(1, "Price Used", money(auctionInfo.price))
             addKV(1, "After Cut", money(auctionInfo.net))
             addKV(1, "Deposit", string.format("%s x%d (%s)", money(auctionInfo.deposit),

@@ -475,11 +475,11 @@ function CaerdonWardrobeConfigIcons:Register()
     ---------------------------------------------------------------------------------------------
     self:AddIconHeader({
         title = "Worth auctioning",
-        description = "Sells for enough more on the auction house than at a vendor to be worth the trip. Needs Auctionator.",
+        description = "Sells for enough more on the auction house than at a vendor to be worth the trip. Needs Auctionator or Daylight UI's Auction House for the prices; with both, the one that saw the item last.",
         atlas = "Auctioneer",
         texture = "Interface\\MoneyFrame\\UI-GoldIcon"
     })
-    local showAuction = self:AddCheckbox({ key = "showAuctionValue", text = "Show in bags and bank", tooltip = "Shows an auction icon in place of the sellable icon, and on trade goods with no other icon, when Auctionator's price, after the auction house cut and a deposit allowance, beats the vendor price by enough to be worth the trip. Stackable goods are judged on everything you own. Learnable, upgrade and quest icons always come first.", configSection = "Icon", configValue = "ShowAuctionValue" })
+    local showAuction = self:AddCheckbox({ key = "showAuctionValue", text = "Show in bags and bank", tooltip = "Shows an auction icon in place of the sellable icon, and on trade goods with no other icon, when its auction price, after the auction house cut and a deposit allowance, beats the vendor price by enough to be worth the trip. Stackable goods are judged on everything you own. Learnable, upgrade and quest icons always come first.", configSection = "Icon", configValue = "ShowAuctionValue" })
     self:AddDropdown({ key = "auctionMinProfit", text = "Minimum profit:", configSection = "Icon", configValue = "AuctionMinProfit", width = 190 }, {
         { title = "Automatic (25c per level)", value = "auto",  tooltip = "Scales with your level: 2s 50c at level 10, 15s at level 60." },
         { title = "1 silver",                  value = "100",   tooltip = "List anything that clears 1 silver over vendoring." },

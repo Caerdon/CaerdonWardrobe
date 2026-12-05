@@ -205,6 +205,15 @@ function H.StockGame(toon, items)
     Set("C_QuestLog.GetQuestDifficultyLevel", function() return 0 end)
     Set("C_QuestLog.IsQuestTrivial", function() return false end)
     Set("C_Spell.RequestLoadSpellData", function() end)
+    -- A spell's name is that of the item's spell with its ID (item.spell); the game knows no
+    -- other spell.
+    Set("C_Spell.GetSpellName", function(spellID)
+        for _, item in pairs(items) do
+            if item.spell and item.spell.id == spellID then
+                return item.spell.name
+            end
+        end
+    end)
     Set("C_Container.GetContainerNumSlots", function() return 0 end)
     Set("C_Container.GetContainerItemID", function() return nil end)
     Set("C_Container.GetContainerNumFreeSlots", function() return 0, 0 end)
@@ -278,7 +287,12 @@ function H.StockGame(toon, items)
         local item = Item(reference)
         return item ~= nil and item.spell ~= nil and item.spell.friendly == true
     end)
-    Set("C_Item.GetFirstTriggeredSpellForItem", function() return nil end)
+    -- item.triggered: the spell the client names for the item whatever its tooltip shows. For an
+    -- item with a use it is the use spell (a Forever client, Luffa 19141).
+    Set("C_Item.GetFirstTriggeredSpellForItem", function(reference)
+        local item = Item(reference)
+        return item and (item.triggered or (item.spell and item.spell.id)) or nil
+    end)
     Set("C_ArtifactUI.IsArtifactItem", function() return false end)
     Set("C_ToyBox.GetToyInfo", function() return nil end)
     Set("C_MountJournal.GetMountFromItem", function() return nil end)

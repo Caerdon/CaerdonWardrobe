@@ -7,8 +7,9 @@
 --
 -- The stat lines below marked "recorded" are the text a Forever client gave (the fixtures of
 -- build 1.60.1, and two Copy Details exports); the strings they are matched against are the
--- listings mirror's. The items around them are hand-made. Whether the client writes a
--- percentage as its format says ("1.0%") has not been seen.
+-- listings mirror's. The items around them are hand-made. The expertise line and the weapon
+-- skill's are those of an export of build 1.60.1.71139: a percentage is written as its format
+-- says ("1.0%").
 --
 -- Real code: the addon's item side, Blizzard's base files from the mirror.
 
@@ -36,6 +37,13 @@ return function(H, S)
         { "a spell's effect (recorded)", "Equip: Increases ranged attack speed by 10%.", ON_EQUIP, true },
         { "a stat's text on a spell's line", "Equip: +12 Attack Power.", ON_EQUIP, true },
         { "a skill bonus (recorded)", "Equip: Increased Fishing +3.", NONE, true },
+        { "a weapon skill's bonus (recorded)", "Equip: Increased Two-Handed Maces +1.", NONE, false },
+        { "another weapon skill's", "Equip: Increased Daggers +5.", NONE, false },
+        { "another profession's skill", "Equip: Increased Herbalism +5.", NONE, true },
+        { "expertise, a percentage (recorded)", "Equip: Reduces chance to be Dodged or Parried by 1.0%.", NONE, false },
+        { "a weapon skill and expertise (recorded)",
+            { { "Equip: Reduces chance to be Dodged or Parried by 1.0%.", NONE },
+                { "Equip: Increased Two-Handed Maces +1.", NONE } }, nil, false },
         { "an untyped line that is no stat string", "Equip: Increases swim speed by 15%.", NONE, true },
         { "a stat line with more text behind it", "Equip: +12 Attack Power. And then some.", NONE, true },
         { "a stat and an effect",
@@ -186,7 +194,8 @@ return function(H, S)
 
     -- The list the code builds its names from, against the client's strings: every name is
     -- one the Forever client has, and every "Equip:" stat string it has is named, except the
-    -- skill bonuses. A build that adds a family fails here.
+    -- skill bonuses of the professions, which stay an effect. A build that adds a family, or
+    -- a skill that is neither named nor one of these professions, fails here.
     do
         local strings = forever.listing.strings
         local named, missing, unnamed = {}, {}, {}
@@ -197,8 +206,18 @@ return function(H, S)
             end
         end
         local trigger = strings.ITEM_SPELL_TRIGGER_ONEQUIP
+        local professions = {}
+        for _, skill in ipairs({ "ALCHEMY", "BLACKSMITHING", "COOKING", "ENCHANTING", "ENGINEERING", "FIRST_AID",
+            "FISHING", "HERBALISM", "JEWELCRAFTING", "LEATHERWORKING", "MINING", "SKINNING", "TAILORING" }) do
+            professions["TOOLTIP_ITEM_STAT_SKILL_" .. skill .. "_INCREASE"] = true
+            professions["TOOLTIP_ITEM_STAT_SKILL_" .. skill .. "_DECREASE"] = true
+        end
+        local skills = 0
         for name, text in pairs(strings) do
-            if type(name) == "string" and name:find("^TOOLTIP_ITEM_STAT_") and not name:find("_SKILL_", 1, true)
+            if type(name) == "string" and name:find("^TOOLTIP_ITEM_STAT_SKILL_") and named[name] then
+                skills = skills + 1
+            end
+            if type(name) == "string" and name:find("^TOOLTIP_ITEM_STAT_") and not professions[name]
                 and type(text) == "string" and text:sub(1, #trigger) == trigger and not named[name] then
                 unnamed[#unnamed + 1] = name
             end
@@ -208,6 +227,11 @@ return function(H, S)
         Check(next(named) ~= nil, "names: the list is not empty")
         Equal(table.concat(missing, ", "), "", "names: each one is a string of the Forever client")
         Equal(table.concat(unnamed, ", "), "", "names: every equip stat string of the Forever client is named")
+        Equal(skills, 32, "names: the weapon skills' strings among them, each way")
+        for name in pairs(professions) do
+            Check(type(strings[name]) == "string" and not named[name],
+                "names: " .. name .. " is the client's and stays an effect")
+        end
     end
     Equal(#forever.errors, 0, "forever: no error reached the error handler")
 
