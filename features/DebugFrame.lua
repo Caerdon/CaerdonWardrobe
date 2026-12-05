@@ -3351,6 +3351,16 @@ function DebugFrameMixin:BuildClipboardPayload(item)
             else
                 addKV(1, "Other Toons With Profession", "none")
             end
+            -- This toon's own: a recipe it could learn has no star and no gear.
+            if bindingResult and bindingResult.professionSetAside then
+                addKV(1, "Nothing To Learn Here, Profession Set Aside For This Toon (Toons page)",
+                    tostring(bindingResult.professionSetAside))
+            end
+            -- The toons the rule did not ask: the player set the profession aside for them.
+            local leftOut = CaerdonToons and CaerdonToons:GetToonsSettingAside(item:GetItemSubType()) or {}
+            if #leftOut > 0 then
+                addKV(1, "Toons Left Out, Profession Set Aside (Toons page)", table.concat(leftOut, ", "))
+            end
             addKV(1, "Can Be Handed Over", not item:IsSoulbound() and item:GetBinding() ~= CaerdonItemBind.BindOnPickup)
             -- A recipe bound to the toon, of a primary profession it has not, with both of its
             -- primary profession slots taken, is one to sell (CaerdonItemMixin:IsRecipeOutOfReach).
@@ -3789,6 +3799,18 @@ function DebugFrameMixin:BuildClipboardPayload(item)
         else
             addKV(1, "Has A Use", "false (every recipe that takes it is gray)")
         end
+        -- A profession the player set aside on the Toons page counts for nothing: its
+        -- recipes are named here and are in none of the answers above.
+        if #ingredientState.setAside > 0 then
+            addKV(1, "This Toon's Professions Set Aside (Toons page)", table.concat(ingredientState.setAside, ", "))
+        end
+        if ingredientInfo and #ingredientInfo.setAside > 0 then
+            addLine(1, "Recipes Of A Profession Set Aside That Take It (not counted):")
+            for _, recipe in ipairs(ingredientInfo.setAside) do
+                addLine(2, string.format("- %s: %s (recipe %d) x%d: %s", tostring(recipe.professionName),
+                    tostring(recipe.name), recipe.recipeID, recipe.quantity or 0, tostring(recipe.reading)))
+            end
+        end
         if ingredientInfo and #ingredientInfo.recipes > 0 then
             addLine(1, "Recipes That Take It:")
             for _, recipe in ipairs(ingredientInfo.recipes) do
@@ -3830,6 +3852,14 @@ function DebugFrameMixin:BuildClipboardPayload(item)
             addKV(1, "Used By", Names(ingredientInfo.usedBy))
             addLine(1, "Other Toons' Recipes That Take It:")
             for _, other in ipairs(ingredientInfo.others) do
+                addLine(2, string.format("- %s, %s (rank %s): %s (recipe %d) x%d: %s", tostring(other.toon),
+                    tostring(other.professionName), tostring(other.toonRank), tostring(other.name), other.recipeID,
+                    other.quantity or 0, tostring(other.reading)))
+            end
+        end
+        if ingredientInfo and #ingredientInfo.othersSetAside > 0 then
+            addLine(1, "Other Toons' Recipes Of A Profession Set Aside (Toons page; not counted):")
+            for _, other in ipairs(ingredientInfo.othersSetAside) do
                 addLine(2, string.format("- %s, %s (rank %s): %s (recipe %d) x%d: %s", tostring(other.toon),
                     tostring(other.professionName), tostring(other.toonRank), tostring(other.name), other.recipeID,
                     other.quantity or 0, tostring(other.reading)))

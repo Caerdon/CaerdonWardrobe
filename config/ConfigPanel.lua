@@ -768,13 +768,190 @@ function CaerdonWardrobeConfigPanelMixin:AddDropdownList(spec, opts)
         end
     end
 
-    local rest = CreateFrame("Frame", nil, parent)
-    rest:SetPoint("TOPLEFT", list, "BOTTOMLEFT", -x, 0)
+    self:HangBelow(list, x)
+
+    self:RegisterControl(list)
+    return list
+end
+
+-- What comes after a part whose height changes is laid out on a frame that hangs from that
+-- part's lower edge. x: where the part stands, so that the frame starts at the page's edge.
+function CaerdonWardrobeConfigPanelMixin:HangBelow(part, x)
+    local rest = CreateFrame("Frame", nil, self.flow)
+    rest:SetPoint("TOPLEFT", part, "BOTTOMLEFT", -x, 0)
     rest:SetSize(CONTENT_RIGHT, 1)
     self.heightAbove = self.heightAbove - self.nextPoint
-    table.insert(self.flexible, list)
+    table.insert(self.flexible, part)
     self.flow = rest
     self.nextPoint = 0
+end
+
+-- A list of blocks that is not known until the page shows and changes while the game runs (a
+-- block per toon of the realm): a heading, a line of text under it, a grid of switches, and
+-- a button at the heading's right end. What comes after it hangs below it and moves as it
+-- grows. The switches are not options of the settings tables: the page reads and writes them.
+--   spec = { key,
+--            blocks = function() -> { { title, note (a line under the title, optional),
+--                     checks = { { text, checked, tooltip } ... },
+--                     button = { text, tooltip } or nil } ... }
+--            set = function(block, check, checked): the player's click on a switch
+--            press = function(block): the player's click on a block's button
+--            empty = the text where there are no blocks }
+-- After a click the page asks for list.caerdonRefresh() where the click changed the blocks.
+-- opts = { indent = levels, columns = count }
+function CaerdonWardrobeConfigPanelMixin:AddBlockList(spec, opts)
+    opts = opts or {}
+    local parent = self.flow
+    local x = self.bodyX + (opts.indent or 0) * INDENT_STEP
+    local width = CONTENT_RIGHT - x
+    local columns = opts.columns or 3
+    local BUTTON_WIDTH = 100
+
+    local list = CreateFrame("Frame", "CaerdonWardrobe" .. spec.key, parent)
+    list.key = spec.key
+    list:SetPoint("TOPLEFT", parent, "TOPLEFT", x, self.nextPoint)
+    list:SetSize(width, 1)
+    list.blocks = {}
+
+    local empty = list:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    empty:SetPoint("TOPLEFT", list, "TOPLEFT", 0, -3)
+    empty:SetJustifyH("LEFT")
+    empty:SetJustifyV("TOP")
+    empty:SetWidth(width)
+    empty:SetWordWrap(true)
+    list.empty = empty
+
+    local function Block(index)
+        local block = list.blocks[index]
+        if block then
+            return block
+        end
+        block = CreateFrame("Frame", nil, list)
+        block:SetSize(width, 1)
+        block.line = block:CreateTexture(nil, "BACKGROUND")
+        block.line:SetColorTexture(1, 1, 1, 0.12)
+        block.line:SetPoint("TOPLEFT", block, "TOPLEFT", 0, 0)
+        block.line:SetSize(width, 1)
+        block.title = block:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+        block.title:SetPoint("TOPLEFT", block, "TOPLEFT", 0, -9)
+        block.title:SetJustifyH("LEFT")
+        block.note = block:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        block.note:SetPoint("TOPLEFT", block, "TOPLEFT", 0, -28)
+        block.note:SetJustifyH("LEFT")
+        block.note:SetJustifyV("TOP")
+        block.note:SetWidth(width)
+        block.note:SetWordWrap(true)
+
+        local button = CreateFrame("Button", "CaerdonWardrobe" .. spec.key .. "Button" .. index, block,
+            "UIPanelButtonTemplate")
+        button:SetSize(BUTTON_WIDTH, 20)
+        button:SetPoint("TOPRIGHT", block, "TOPRIGHT", 0, -6)
+        button:SetScript("OnClick", function()
+            if block.entry and block.entry.button then
+                spec.press(block.entry)
+            end
+        end)
+        button:SetScript("OnEnter", function(owner)
+            local entry = block.entry
+            if entry and entry.button then
+                ShowOptionTooltip(owner, entry.button.text, entry.button.tooltip)
+            end
+        end)
+        button:SetScript("OnLeave", HideOptionTooltip)
+        block.button = button
+        block.checks = {}
+        list.blocks[index] = block
+        return block
+    end
+
+    local function BlockCheck(block, blockIndex, index)
+        local check = block.checks[index]
+        if check then
+            return check
+        end
+        check = CreateFrame("CheckButton", "CaerdonWardrobe" .. spec.key .. blockIndex .. "Check" .. index, block,
+            "InterfaceOptionsCheckButtonTemplate")
+        check.label = check.Text or (check:GetName() and _G[check:GetName() .. "Text"])
+        check:SetScript("OnClick", function(button)
+            local checked = button:GetChecked() and true or false
+            PlaySound(checked and SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON or SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_OFF)
+            if block.entry and check.entry then
+                check.entry.checked = checked
+                spec.set(block.entry, check.entry, checked)
+            end
+        end)
+        check:SetScript("OnEnter", function(button)
+            if check.entry then
+                ShowOptionTooltip(button, check.entry.text, check.entry.tooltip)
+            end
+        end)
+        check:SetScript("OnLeave", HideOptionTooltip)
+        block.checks[index] = check
+        return check
+    end
+
+    list.caerdonRefresh = function()
+        local entries = spec.blocks() or {}
+        local y = 0
+        empty:SetShown(#entries == 0)
+        if #entries == 0 then
+            empty:SetText(spec.empty or "")
+            y = -3 - TextHeight(empty, 10) - 3
+        end
+        for blockIndex, entry in ipairs(entries) do
+            local block = Block(blockIndex)
+            block.entry = entry
+            block:ClearAllPoints()
+            block:SetPoint("TOPLEFT", list, "TOPLEFT", 0, y)
+            block.line:SetShown(blockIndex > 1)
+            block.title:SetText(entry.title)
+            block.button:SetShown(entry.button ~= nil)
+            if entry.button then
+                block.button:SetText(entry.button.text)
+            end
+            local height = 28
+            block.note:SetShown(entry.note ~= nil)
+            if entry.note then
+                block.note:SetText(entry.note)
+                height = height + TextHeight(block.note, 10) + 4
+            end
+            local checks = entry.checks or {}
+            for index, checkEntry in ipairs(checks) do
+                local check = BlockCheck(block, blockIndex, index)
+                check.entry = checkEntry
+                check:ClearAllPoints()
+                check:SetPoint("TOPLEFT", block, "TOPLEFT",
+                    ((index - 1) % columns) * GRID_COLUMN_WIDTH - CHECKBOX_INSET,
+                    -height - math.floor((index - 1) / columns) * ROW_HEIGHT)
+                if check.label then
+                    check.label:SetText(checkEntry.text)
+                    -- A click on the label counts too, without reaching into the next column.
+                    local labelWidth = check.label:GetStringWidth()
+                    if labelWidth and labelWidth > 0 then
+                        check:SetHitRectInsets(0, -math.min(labelWidth, GRID_COLUMN_WIDTH - 32), 0, 0)
+                    end
+                end
+                check:SetChecked(checkEntry.checked == true)
+                check:Show()
+            end
+            for index = #checks + 1, #block.checks do
+                block.checks[index].entry = nil
+                block.checks[index]:Hide()
+            end
+            height = height + math.ceil(#checks / columns) * ROW_HEIGHT + 8
+            block:SetHeight(height)
+            block:Show()
+            y = y - height
+        end
+        for index = #entries + 1, #list.blocks do
+            list.blocks[index].entry = nil
+            list.blocks[index]:Hide()
+        end
+        -- Never no height at all, as with AddDropdownList.
+        list:SetHeight(math.max(1, -y))
+    end
+
+    self:HangBelow(list, x)
 
     self:RegisterControl(list)
     return list

@@ -305,6 +305,11 @@ function H.StartRecordedClient(environment, recording, options)
         rawset(client.env, "CaerdonWardrobeCharacterConfig", DeepCopy(recording.characterConfig))
     end
 
+    -- What the player said of the realm's toons: in a recording only where a choice was made.
+    if recording.toonData ~= nil then
+        rawset(client.env, "CaerdonToonData", DeepCopy(recording.toonData))
+    end
+
     H.LoadBlizzardBase(client)
     H.LoadAddon(client, "CaerdonWardrobe", options.addonDir or H.addonDir, options.skip)
     provider:InstallSeams()

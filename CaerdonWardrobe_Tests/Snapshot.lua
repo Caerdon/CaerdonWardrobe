@@ -145,6 +145,7 @@ function T.DiffSnapshots(base, after)
         settingsChanged = DeepDiff(base.config, after.config),
     }
     DeepDiff(base.characterConfig, after.characterConfig, "this character: ", diff.settingsChanged)
+    DeepDiff(base.toonData, after.toonData, "toons: ", diff.settingsChanged)
     for _, key in ipairs(T.SortedKeys(before)) do
         local old, new = before[key], now[key]
         if not new then
@@ -349,6 +350,8 @@ local function Take(label, part)
         -- The toon's own settings; nil for a toon that never chose one.
         characterConfig = type(CaerdonWardrobeCharacterConfig) == "table" and
             T.Plain(CaerdonWardrobeCharacterConfig, 5) or nil,
+        -- What the player said of the realm's toons (the Toons page); nil before a choice.
+        toonData = type(CaerdonToonData) == "table" and T.Plain(CaerdonToonData, 5) or nil,
         containers = {},
         entries = {},
     }

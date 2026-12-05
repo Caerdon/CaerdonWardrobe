@@ -158,6 +158,12 @@ CaerdonLedger:AddTracked(function(itemID)
     return GetListed()[itemID] == true
 end)
 
+-- The player had a toon forgotten (CaerdonToons:Forget, which asks for the refresh itself):
+-- its answers are gone from the saved data, and what was made from them is made again.
+function CaerdonLearners:OnToonsChanged()
+    othersIndex, otherToons, listed = nil, nil, nil
+end
+
 -- This toon's answer for an item, as the status rule gave it. spellID: what the item teaches,
 -- where its teaching line names a spell.
 function CaerdonLearners:NoteOwnAnswer(itemID, answer, spellID)

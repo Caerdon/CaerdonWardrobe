@@ -886,6 +886,9 @@ end
 -- A toon that lacks it can learn it only at the rank the item asks for ("Requires Cooking
 -- (125)"): one whose saved rank in that skill is lower is in tooLow, not in missing. A toon
 -- with no saved rank for that skill at all is not held back by it: nothing says its rank.
+--
+-- A toon whose profession the player set aside is none of these: it is left out as a toon
+-- without the profession is (CaerdonToons:GetToonsSettingAside names them for the export).
 function CaerdonRecipe:GetOtherToonRecipeInfo(item)
     local professionName = item:GetItemSubType()
     local recipeName = GetRecipeNameFromItem(item)
@@ -909,7 +912,9 @@ function CaerdonRecipe:GetOtherToonRecipeInfo(item)
         if toonName ~= playerName then
             local skillLine = FindSkillLine(toonProfessions, professionName)
             local rank = skillLine and skillLine.skillLevel
-            if rank and rank > 0 then
+            -- Not a toon whose profession the player set aside (CaerdonToons, the Toons
+            -- settings page): it is not working on it, and is as one without it.
+            if rank and rank > 0 and CaerdonToons:CountsProfession(toonName, professionName) then
                 local toonRecipes = type(realmRecipes) == "table" and realmRecipes[toonName]
                 local scanned = type(toonRecipes) == "table" and toonRecipes.scannedProfessions
                 local knowsRecipe, inRecordedList = ToonKnowsRecipe(toonRecipes, professionName, taught, recipeName)

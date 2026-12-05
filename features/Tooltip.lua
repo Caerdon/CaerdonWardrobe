@@ -113,6 +113,38 @@ local function ItemForTooltip(tooltip, link, had)
     return CaerdonItem:CreateFromItemLink(link, extraData)
 end
 
+-- The copy a tooltip was filled from, where that is one in a slot of the toon's bags or
+-- bank: the tooltip's data names the copy (guid), and the client says where it lies. An item
+-- made from the tooltip's link is no copy, and what the addon says of one copy and not of the
+-- item has to be asked of this one: an ingredient is one to send as a pile its quests leave
+-- over and not as a pile they take, and not as a copy bound to the toon
+-- (CaerdonItemMixin:GetIngredientStatus). Without it the button had the mail icon and its
+-- tooltip named nobody.
+-- nil for a tooltip of a link (a vendor's, an auction's, chat), for a copy that lies in no
+-- bag slot (worn), and where the slot holds another item than the one the lines are for.
+-- Second value, for the export: what was found.
+local tooltipCopy, tooltipCopyKey
+function TooltipMixin:GetCopyItem(tooltip, item)
+    local data = tooltip.GetPrimaryTooltipData and tooltip:GetPrimaryTooltipData()
+    local guid = type(data) == "table" and data.guid or nil
+    if type(guid) ~= "string" or guid == "" then
+        return nil, "its data names no copy"
+    end
+    local location = C_Item.GetItemLocation(guid)
+    if not (location and location:IsBagAndSlot() and C_Item.DoesItemExist(location)) then
+        return nil, "a copy that lies in no bag slot"
+    end
+    local bag, slot = location:GetBagAndSlot()
+    if not item or C_Item.GetItemID(location) ~= item:GetItemID() then
+        return nil, ("the copy in bag %s slot %s, another item than the one shown"):format(tostring(bag), tostring(slot))
+    end
+    local key = ("%s:%s:%s"):format(guid, tostring(bag), tostring(slot))
+    if tooltipCopyKey ~= key then
+        tooltipCopy, tooltipCopyKey = CaerdonItem:CreateFromBagAndSlot(bag, slot), key
+    end
+    return tooltipCopy, ("the copy in bag %s slot %s"):format(tostring(bag), tostring(slot))
+end
+
 local function ShowItemTooltip(tooltip)
     local itemName, itemLink, tooltipDataId = TooltipUtil.GetDisplayedItem(tooltip)
     if itemLink and itemName then
@@ -129,10 +161,15 @@ local function ShowItemTooltip(tooltip)
 
         -- Reported rather than raised, so the item's own lines below are still added.
         xpcall(function() Tooltip:AddRecipeLearners(tooltip, shownItem) end, geterrorhandler())
-        xpcall(function() Tooltip:AddIngredientUsers(tooltip, shownItem) end, geterrorhandler())
+        -- The ingredient lines are of the copy where the tooltip is of one (GetCopyItem).
+        local copyItem, copyNote
+        xpcall(function()
+            copyItem, copyNote = Tooltip:GetCopyItem(tooltip, shownItem)
+            Tooltip:AddIngredientUsers(tooltip, copyItem or shownItem)
+        end, geterrorhandler())
         xpcall(function() Tooltip:AddTaughtLearners(tooltip, shownItem) end, geterrorhandler())
         xpcall(function() Tooltip:AddOwnCopies(tooltip, shownItem) end, geterrorhandler())
-        Tooltip:OweUpgradeLines(tooltip, shownItem)
+        Tooltip:OweUpgradeLines(tooltip, shownItem, copyNote)
 
         Tooltip:ProcessTooltip(tooltip, shownItem, false)
     end
@@ -994,13 +1031,15 @@ local function NoteNamedComparisonTooltips(tooltip)
     end
 end
 
-function TooltipMixin:OweUpgradeLines(tooltip, item)
+-- copyNote: what the tooltip's data said of the copy it shows (GetCopyItem), for the export.
+function TooltipMixin:OweUpgradeLines(tooltip, item, copyNote)
     if not comparisonTooltips[tooltip] then
         NoteNamedComparisonTooltips(tooltip)
     end
     local seen = SeenOf(tooltip)
     seen.items = seen.items + 1
     seen.lastLink = item and item.GetItemLink and item:GetItemLink() or nil
+    seen.lastCopy = copyNote
     seen.lastOwner = NameOf(tooltip.GetOwner and tooltip:GetOwner() or nil)
     seen.kind = comparisonTooltips[tooltip] and "a comparison tooltip" or clientTooltips[tooltip] and "one of the client's two item tooltips" or
         "another tooltip"
@@ -1044,8 +1083,9 @@ function TooltipMixin:GetTooltipsSeenReport()
             fate = ("no Pawn: the lines were asked for %d times, and %d times it was no tooltip they are put on")
                 :format(seen.addedAlone, seen.noPlace)
         end
-        lines[#lines + 1] = ("%s (%s): an item %d times, the last %s, owned by %s; %s"):format(seen.name,
-            tostring(seen.kind), seen.items, tostring(seen.lastLink), tostring(seen.lastOwner), fate)
+        lines[#lines + 1] = ("%s (%s): an item %d times, the last %s (%s), owned by %s; %s"):format(seen.name,
+            tostring(seen.kind), seen.items, tostring(seen.lastLink), tostring(seen.lastCopy or "nothing asked of its copy"),
+            tostring(seen.lastOwner), fate)
     end
     return lines
 end

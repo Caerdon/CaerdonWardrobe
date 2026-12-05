@@ -384,6 +384,7 @@ function CaerdonWardrobeConfigIcons:Register()
         { title = "Skill up with",           value = "skill", tooltip = "Only when a recipe of that toon's still gives skill for it, a recipe it has not learned yet included." },
         { title = "Use in a recipe it knows", value = "any",   tooltip = "Also when that toon knows a recipe that takes it, even one that no longer gives skill." }
     }, { indent = 1, dependsOn = sendIngredients })
+    self:AddLabel("Which of your toons count, and which of a toon's professions, is on the Toons page: a profession a toon is not working on can be set aside there, and a toon you deleted removed.")
     -- The tooltip lines that name the toon the mail icon is for.
     self:AddCheckbox({ key = "showRecipeLearners", text = "Name the toons something is for in its tooltip", tooltip = "Adds a line to the tooltip of a recipe naming your other toons on this realm that have the profession and have not learned it, lines to the tooltip of a spell book or a rune naming the toons that can learn it, now or at a later level, and those that already have a copy, and a line to the tooltip of an ingredient this toon has no use for naming the toons whose recipes take it. Also says when this toon already has a copy of something it could learn, which is why a second copy has no icon.", configSection = "Tooltip", configValue = "ShowRecipeLearners" })
 

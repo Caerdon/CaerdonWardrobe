@@ -654,6 +654,11 @@ function Recorder.Record(request)
     if type(CaerdonWardrobeCharacterConfig) == "table" then
         recording.characterConfig = Copy(CaerdonWardrobeCharacterConfig, MAX_DEPTH, recording.notes)
     end
+    -- What the player said of the realm's toons (the Toons settings page); not there until
+    -- a choice was made. With the recording and not the environment: a setting changes it.
+    if type(CaerdonToonData) == "table" then
+        recording.toonData = Copy(CaerdonToonData, MAX_DEPTH, recording.notes)
+    end
     recording.complete = complete and true or false
     if not complete and not recording.error then
         recording.error = recording.loaded and "the addon's status was never ready within one call"

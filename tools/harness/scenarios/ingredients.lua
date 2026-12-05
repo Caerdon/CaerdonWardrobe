@@ -880,6 +880,132 @@ return function(H, S)
         Check(Has(section, "  Gives Skill To: Dorn (Cooking 100)"), "export: for whom")
         Check(Has(section, "    - Dorn, Cooking (rank 100): Roasted Boar (recipe 9002) x1: known, gives skill until rank 120"),
             "export: and by which recipe")
+
+        -- A profession set aside (CaerdonToons, the Toons settings page): the player says a
+        -- toon is not working on it, and it counts for nothing, as though the toon did not
+        -- have it. Another toon's first: nothing is sent to it for that profession.
+        do
+            local toons = world.env.CaerdonToons
+            local realmKey = world.env.CaerdonAPI:GetRealmKey()
+            local pattern = world.Item(PATTERN)
+            Equal(toons:CountsProfession("Dorn", "Cooking"), true, "set aside: a profession counts until the player says otherwise")
+            Equal(world.env.CaerdonToonData, nil, "set aside: and nothing is saved for a toon nobody chose for")
+            Equal(pattern:GetUnneededRecipeStatus({ alreadyKnown = true }), "send", "set aside: before, the recipe is one to send")
+            local before = world.reasons.toons or 0
+            Equal(toons:SetProfessionCounted("Dorn", "Cooking", false), true, "set aside: the choice is taken")
+            Equal(world.reasons.toons, before + 1, "set aside: and the icons are judged again once")
+            Equal(world.details.toons, "Dorn's Cooking set aside", "set aside: with what was chosen as the reason")
+            Equal(world.env.CaerdonToonData[realmKey].Dorn.setAside.Cooking, true, "set aside: saved by realm and toon")
+            Equal(toons:SetProfessionCounted("Dorn", "Cooking", false), false, "set aside: the same choice again changes nothing")
+            Equal(world.reasons.toons, before + 1, "set aside: and refreshes nothing")
+            Equal(world.Status(BOAR), "sellable", "set aside: an outgrown ingredient the toon's profession took is sold, not sent")
+            Equal(world.TooltipLines(BOAR), "", "set aside: its tooltip names nobody")
+            local info = world.Info(BOAR)
+            Check(info ~= nil and #info.others == 0 and #info.skillFor == 0 and #info.usedBy == 0 and #info.othersSetAside == 1,
+                "set aside: the toon's recipe is in none of the lists that count")
+            local aside = world.Section(BOAR)
+            Check(Has(aside, "  Other Toons' Recipes Of A Profession Set Aside (Toons page; not counted):") and
+                Has(aside, "    - Dorn, Cooking (rank 100): Roasted Boar (recipe 9002) x1: known, gives skill until rank 120"),
+                "set aside: the export names the recipe that was left out (" .. tostring(aside) .. ")")
+            Check(not Has(aside, "Gives Skill To"), "set aside: and nobody it gives skill to")
+            iconConfig.IngredientsForOtherToons = "any"
+            world.env.CaerdonWardrobe:RefreshItems("test")
+            Equal(world.Status(BOAR), "sellable", "set aside: nor is a recipe the toon knows a use, with any recipe counting")
+            iconConfig.IngredientsForOtherToons = "skill"
+            world.env.CaerdonWardrobe:RefreshItems("test")
+            -- A recipe of that profession is not one to send to it either.
+            Equal(pattern:GetUnneededRecipeStatus({ alreadyKnown = true }), "sellable",
+                "set aside: a known recipe of that profession is a spare to sell, not one to send")
+            Equal(pattern:GetUnneededRecipeStatus({ alreadyKnown = false }), nil, "set aside: one this toon does not know is left as it is")
+            Equal(world.TooltipLinesFor(PATTERN, true), "", "set aside: and the recipe's tooltip names nobody")
+            Check(Has(world.Section(PATTERN, "[Recipe]"), "  Toons Left Out, Profession Set Aside (Toons page): Dorn"),
+                "set aside: the recipe's export says which toon was not asked")
+            Equal(world.Status(CLOTH), "send", "set aside: another toon's other profession still counts")
+            -- Taken back: as before, and nothing is left in the saved data.
+            Equal(toons:SetProfessionCounted("Dorn", "Cooking", true), true, "set aside: taken back")
+            Equal(world.details.toons, "Dorn's Cooking counts again", "set aside: which the refresh names")
+            Equal(world.env.CaerdonToonData[realmKey].Dorn, nil, "set aside: a toon with nothing set aside has no record")
+            Equal(world.Status(BOAR), "send", "set aside: the ingredient is one to send again")
+            Equal(pattern:GetUnneededRecipeStatus({ alreadyKnown = true }), "send", "set aside: and so is the recipe")
+            Check(not Has(world.Section(PATTERN, "[Recipe]"), "Toons Left Out"), "set aside: and the export names nobody left out")
+
+            -- This toon's own: its recipes keep nothing. Spice was kept for a recipe that
+            -- gives skill; with that not counting, another toon's recipe that takes it does.
+            local own = world.env.UnitName("player")
+            -- A recipe it could learn: the star, and the gear below the rank the item asks for.
+            local lineTypes = world.env.Enum.TooltipDataLineType
+            local SKILL = world.env.Enum.TooltipDataUsageRequirementType.Skill
+            local function Asks(rank, met)
+                ITEMS[PATTERN].tooltip = { { text = ("Requires Cooking (%d)"):format(rank), type = lineTypes.UsageRequirement,
+                    requirementType = SKILL, usable = met, leftColor = met and nil or { r = 1, g = 0.125, b = 0.125 } } }
+                world.env.CaerdonWardrobe:RefreshItems("scenario")
+            end
+            Asks(1, true)
+            Equal(world.Status(PATTERN), "own", "own aside: before, a recipe this toon could learn has the star")
+            Check(not Has(world.Section(PATTERN, "[Recipe]"), "Nothing To Learn Here"), "own aside: and the export says nothing of it")
+            Asks(300, false)
+            Equal(world.Status(PATTERN), "lowSkill", "own aside: and the gear below the rank it asks for")
+            -- Set aside: nothing to learn here, as on a toon without the profession, and
+            -- what comes next decides: another toon that works on it wants the recipe.
+            toons:SetProfessionCounted(own, "Cooking", false)
+            Equal(world.Status(PATTERN), "send", "own aside: a recipe below its rank has no gear, and is one to send")
+            Asks(1, true)
+            Equal(world.Status(PATTERN), "send", "own aside: a recipe it could learn now has no star, and is one to send")
+            Check(Has(world.Section(PATTERN, "[Recipe]"),
+                "  Nothing To Learn Here, Profession Set Aside For This Toon (Toons page): Cooking"),
+                "own aside: the recipe's export says why")
+            -- With nobody to send it to it is a spare to sell, as a known recipe is.
+            toons:SetProfessionCounted("Dorn", "Cooking", false)
+            Equal(world.Status(PATTERN), "sellable", "own aside: with no toon that wants it, it is one to sell")
+            -- But for a toon with the profession whose recipes were never recorded: it may
+            -- want this one.
+            world.env.CaerdonProfessionData.Farrealm.Bera = { Cooking = { skillLevel = 60 } }
+            world.env.CaerdonWardrobe:RefreshItems("scenario")
+            Equal(world.Status(PATTERN), "collected", "own aside: not while a toon that was never recorded may want it")
+            world.env.CaerdonProfessionData.Farrealm.Bera = nil
+            world.env.CaerdonWardrobe:RefreshItems("scenario")
+            Equal(world.Status(PATTERN), "sellable", "own aside: and one to sell again without that toon")
+            toons:SetProfessionCounted("Dorn", "Cooking", true)
+            toons:SetProfessionCounted(own, "Cooking", true)
+            Equal(world.Status(PATTERN), "own", "own aside: taken back, the recipe has its star again")
+            ITEMS[PATTERN].tooltip = nil
+            world.env.CaerdonWardrobe:RefreshItems("scenario")
+            Equal(world.Status(SPICE), "", "own aside: before, an ingredient this toon gets skill from is kept")
+            Equal(world.Item(WOLF):IsIngredientKeptFromAuction(), true, "own aside: and kept from the auction icon")
+            toons:SetProfessionCounted(own, "Cooking", false)
+            Equal(world.Status(SPICE), "send", "own aside: an ingredient of a profession set aside is one to send to a toon that uses it")
+            Equal(world.Item(WOLF):IsIngredientKeptFromAuction(), false, "own aside: and is not kept from the auction icon")
+            info = world.Info(WOLF)
+            Check(info ~= nil and #info.recipes == 0 and #info.setAside == 1 and info.hasUse == false and
+                info.isOutgrown == false and info.undecided == 0, "own aside: its recipes are counted nowhere")
+            Equal(world.Status(WOLF), "", "own aside: one nobody else gets skill from has no icon, as one no recipe takes")
+            Equal(world.Status(BOAR), "send", "own aside: one another toon gets skill from is still one to send")
+            aside = world.Section(WOLF)
+            Check(Has(aside, "  This Toon's Professions Set Aside (Toons page): Cooking"),
+                "own aside: the export names the profession (" .. tostring(aside) .. ")")
+            Check(Has(aside, "  Has A Use: no recorded recipe takes it"), "own aside: says that no recipe counts")
+            Check(Has(aside, "  Recipes Of A Profession Set Aside That Take It (not counted):") and
+                Has(aside, "    - Cooking: Wolf Steak (recipe 9001) x1: known, gives skill until rank 165"),
+                "own aside: and which recipe would have")
+            -- The window opened meanwhile: the recording is made and changes nothing.
+            before = world.reasons["recipes recorded"] or 0
+            world.Open()
+            Equal(world.reasons["recipes recorded"] or 0, before, "own aside: a recording of a profession set aside refreshes nothing")
+            Equal(world.Status(SPICE), "send", "own aside: and the ingredient is still one to send")
+            -- A profession that was never opened is no longer one to open.
+            Check(Has(aside, "  Not Recorded (open the profession once): First Aid"), "own aside: a profession not recorded is named as one to open")
+            toons:SetProfessionCounted(own, "First Aid", false)
+            aside = world.Section(WOLF)
+            Check(not Has(aside, "Not Recorded") and
+                Has(aside, "  This Toon's Professions Set Aside (Toons page): Cooking, First Aid"),
+                "own aside: and not once it is set aside")
+            toons:SetProfessionCounted(own, "First Aid", true)
+            toons:SetProfessionCounted(own, "Cooking", true)
+            Equal(world.Status(SPICE), "", "own aside: taken back, the ingredient is kept again")
+            Equal(world.Item(WOLF):IsIngredientKeptFromAuction(), true, "own aside: from the auction icon as well")
+            Equal(next(world.env.CaerdonToonData[realmKey]), nil, "own aside: and nothing is left in the saved data")
+            world.Errors("set aside")
+        end
         -- Outgrown here and sold by vendors everywhere: not sent, so it is one to sell.
         world.vendors[BOAR] = 75
         world.env.CaerdonWardrobe:RefreshItems("test")
@@ -905,6 +1031,46 @@ return function(H, S)
         Equal(world.Status(BOAR), "sellable", "send off: an outgrown ingredient is one to sell")
         Equal(world.Status(CLOTH), "", "send off: one of another toon's profession is left alone")
         Equal(world.TooltipLines(BOAR), "", "send off: and the tooltip names nobody")
+        iconConfig.ShowIngredientsForOtherToons = true
+        world.env.CaerdonWardrobe:RefreshItems("test")
+
+        -- A toon forgotten (CaerdonToons:Forget, the Toons page's button): what was saved
+        -- about it is gone from every table filed by realm and toon, and with it every
+        -- reason to send it something.
+        do
+            local toons = world.env.CaerdonToons
+            local realmKey = world.env.CaerdonAPI:GetRealmKey()
+            local own = world.env.UnitName("player")
+            iconConfig.IngredientsForOtherToons = "any"
+            world.env.CaerdonWardrobe:RefreshItems("test")
+            Equal(world.Status(WOLF), "send", "forget: before, an ingredient the toon uses is one to send")
+            rawset(world.env, "CaerdonLedgerData", { [realmKey] = { Dorn = { bags = { [PATTERN] = 1 }, mail = {}, sent = {} },
+                [own] = { bags = {}, bank = {}, mail = {}, asked = {}, sent = {} } } })
+            rawset(world.env, "CaerdonLearnerData", { [realmKey] = { Dorn = { answers = { [BOOK] = "own" }, spells = {} } } })
+            toons:SetProfessionCounted("Dorn", "Cooking", false)
+            toons:SetProfessionCounted("Dorn", "Cooking", true)
+            toons:SetProfessionCounted("Dorn", "Fishing", false)
+            Equal(toons:Forget(own), 0, "forget: the toon that is played is never forgotten")
+            Check(world.env.CaerdonRecipeData[realmKey][own] ~= nil and world.env.CaerdonLedgerData[realmKey][own] ~= nil,
+                "forget: and its records stay")
+            local before = world.reasons.toons or 0
+            Equal(toons:Forget("Dorn"), 5, "forget: a toon is removed from every saved table that had it")
+            Equal(world.reasons.toons, before + 1, "forget: with one refresh")
+            Equal(world.details.toons, "Dorn forgotten (5 records)", "forget: that says so")
+            for _, name in ipairs({ "CaerdonProfessionData", "CaerdonRecipeData", "CaerdonLedgerData", "CaerdonLearnerData",
+                "CaerdonToonData" }) do
+                Equal(world.env[name][realmKey].Dorn, nil, "forget: nothing is left of it in " .. name)
+            end
+            Check(world.env.CaerdonRecipeData[realmKey].Mira ~= nil, "forget: another toon's records stay")
+            Equal(world.Status(WOLF), "sellable", "forget: nothing is sent to a toon that was forgotten")
+            Equal(world.Status(CLOTH), "send", "forget: what another toon uses still is")
+            Equal(world.Item(PATTERN):GetUnneededRecipeStatus({ alreadyKnown = true }), "sellable",
+                "forget: and a recipe it could have learned is a spare to sell")
+            Equal(world.env.CaerdonLearners:GetSavedAnswers(BOOK), nil, "forget: nor is it one that could learn a book")
+            Equal(toons:Forget("Dorn"), 0, "forget: a toon nothing is saved about is not forgotten twice")
+            Equal(world.reasons.toons, before + 1, "forget: and refreshes nothing")
+            iconConfig.IngredientsForOtherToons = "skill"
+        end
         world.Errors("send")
     end
 

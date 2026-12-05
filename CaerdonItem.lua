@@ -2023,6 +2023,10 @@ end
 --                Or it can neither learn it nor hand it over (IsRecipeOutOfReach): the
 --                copy is bound to it and of a primary profession it has not, with both
 --                primary profession slots taken.
+--                Or it could learn it and the player set its profession aside for the toon
+--                (bindingResult.professionSetAside; author decision): nothing to learn
+--                here by the player's own word, so with nobody to send it to it is a spare
+--                as a known one is.
 -- For "sellable" only the client's own tooltip verdict counts as known; the name-based recipe
 -- lookup cannot tell recipe ranks that share a name apart, which is fine for hiding a star or
 -- picking the icon colour but not for saying "sell this". Account-bound recipes are never
@@ -2033,6 +2037,8 @@ function CaerdonItemMixin:GetUnneededRecipeStatus(bindingResult)
         return nil
     end
     local alreadyKnown = (bindingResult and bindingResult.alreadyKnown) or false
+    -- Nothing in it for this toon: known, or of a profession set aside for it.
+    local noUse = alreadyKnown or (bindingResult and bindingResult.professionSetAside ~= nil) or false
     if CaerdonWardrobeConfig.Icon.ShowRecipesForOtherToons ~= false then
         local otherToons = self:GetRecipeOtherToonInfo()
         if otherToons then
@@ -2045,7 +2051,7 @@ function CaerdonItemMixin:GetUnneededRecipeStatus(bindingResult)
                 end
                 return "send"
             end
-            if alreadyKnown and (#otherToons.unknown > 0 or #otherToons.notInList > 0) then
+            if noUse and (#otherToons.unknown > 0 or #otherToons.notInList > 0) then
                 -- A toon with the profession whose recipes were never recorded, or whose
                 -- recorded list has no such recipe and nothing else says whether it has what
                 -- the item teaches: it may need this one, so do not call it sellable, but
@@ -2054,8 +2060,8 @@ function CaerdonItemMixin:GetUnneededRecipeStatus(bindingResult)
             end
         end
     end
-    -- Known, or one the toon can neither learn nor hand over.
-    if not alreadyKnown and not self:IsRecipeOutOfReach(bindingResult) then
+    -- Known or set aside, or one the toon can neither learn nor hand over.
+    if not noUse and not self:IsRecipeOutOfReach(bindingResult) then
         return nil
     end
     local binding = self:GetBinding()
@@ -2122,6 +2128,7 @@ function CaerdonItemMixin:GetBindingStatus(tooltipData)
 
     local bindingStatus
     local needsItem = true
+    local professionSetAside = nil
     local hasEquipEffect = false
 
     local isBindOnPickup = false
@@ -2243,6 +2250,15 @@ function CaerdonItemMixin:GetBindingStatus(tooltipData)
             -- recipeInfo.canLearn is from the RecipeMixin's name-based lookup and handles
             -- old-world recipes that lack RestrictedSkill lines in their tooltip data.
             needsItem = true
+            -- A profession the player set aside for this toon (CaerdonToons, the Toons page)
+            -- counts for nothing: its recipe is nothing to learn here, as on a toon without
+            -- the profession, and the steps after the type's decide (one to send to a toon
+            -- that works on it).
+            local professionName = self:GetItemSubType()
+            if not CaerdonToons:CountsOwnProfession(professionName) then
+                needsItem = false
+                professionSetAside = professionName
+            end
         else
             needsItem = false
         end
@@ -2258,6 +2274,9 @@ function CaerdonItemMixin:GetBindingStatus(tooltipData)
     return {
         bindingStatus = bindingStatus,
         needsItem = needsItem,
+        -- A recipe the toon could learn, of a profession the player set aside for it: the
+        -- profession's name (needsItem is false for it).
+        professionSetAside = professionSetAside,
         -- Any "Equip:" line, and whether one of them is more than a plain stat (spell power and
         -- the like on WoW Forever, see IsEquipStatLine). Only the second keeps a piece.
         hasEquipEffect = hasEquipEffect,

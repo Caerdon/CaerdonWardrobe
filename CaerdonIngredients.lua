@@ -37,16 +37,19 @@ local DIFFICULTY_NAMES = {
 }
 
 -- This toon: { byItem = { [itemID] = { { professionName, recipeID, recipe, entry, quantity,
---   rankNow } ... } }, recorded = { [profession name now] = entry }, notRecorded = { names },
---   dropped = { names } }
+--   rankNow, setAside } ... } }, recorded = { [profession name now] = entry },
+--   notRecorded = { names }, dropped = { names }, setAside = { names } }
+-- setAside: the player said the toon is not working on the profession (CaerdonToons, the
+-- Toons settings page). Its recipes are in the list, marked, and count for nothing.
 local index
 -- A refresh came since the index was last used: it is held against what it was made from
 -- before it is used again (GetIndex), and built anew only where that changed.
 local indexUnchecked = false
 local indexBuilds, indexKept = 0, 0
 -- The other toons of the realm: { [itemID] = { { toon, professionName, recipeID, recipe,
---   quantity, toonRank, rank } ... } }. Built once a session: another toon's saved data does
--- not change while this one is played.
+--   quantity, toonRank, rank, setAside } ... } }. Built once a session: another toon's saved
+-- data does not change while this one is played. What the player says of a toon on the Toons
+-- page does, and that drops it (OnToonsChanged).
 local othersIndex
 
 -- The toon's professions right now: { [name] = true }, { [skill line] = name }, { [name] = rank }
@@ -90,12 +93,17 @@ local function AddUse(byItem, itemID, use)
     uses[#uses + 1] = use
 end
 
--- The toon's professions, their skill lines and their ranks as one text: with the recordings,
--- all the index is made from.
+-- Whether the player set one of this toon's professions aside (CaerdonToons).
+local function IsOwnSetAside(professionName)
+    return CaerdonToons ~= nil and not CaerdonToons:CountsOwnProfession(professionName)
+end
+
+-- The toon's professions, their skill lines and their ranks as one text, with which of them
+-- are set aside: with the recordings, all the index is made from.
 local function ProfessionSignature(names, skillLines, ranks)
     local parts = {}
     for name in pairs(names) do
-        parts[#parts + 1] = name .. "=" .. tostring(ranks[name])
+        parts[#parts + 1] = name .. "=" .. tostring(ranks[name]) .. (IsOwnSetAside(name) and " aside" or "")
     end
     for skillLine, name in pairs(skillLines) do
         parts[#parts + 1] = tostring(skillLine) .. ">" .. name
@@ -110,7 +118,7 @@ end
 
 local function BuildIndex()
     local names, skillLines, ranks = ReadProfessions()
-    local built = { byItem = {}, recorded = {}, notRecorded = {}, dropped = {} }
+    local built = { byItem = {}, recorded = {}, notRecorded = {}, dropped = {}, setAside = {} }
 
     -- A profession the toon dropped keeps its saved recording, so it only counts while the toon
     -- still has that profession.
@@ -129,11 +137,13 @@ local function BuildIndex()
                     -- of the profession is not the rank of a recipe's line, and nil leaves the
                     -- reading to the recorded colour.
                     local rankNow = entry.line == professionName and ranks[currentName] or nil
+                    local setAside = IsOwnSetAside(currentName) or nil
                     for recipeID, recipe in pairs(entry.recipes) do
                         if type(recipe) == "table" and type(recipe.reagents) == "table" then
                             for itemID, quantity in pairs(recipe.reagents) do
                                 AddUse(built.byItem, itemID, { professionName = currentName, recipeID = recipeID,
-                                    recipe = recipe, entry = entry, quantity = quantity, rankNow = rankNow })
+                                    recipe = recipe, entry = entry, quantity = quantity, rankNow = rankNow,
+                                    setAside = setAside })
                             end
                         end
                     end
@@ -147,12 +157,16 @@ local function BuildIndex()
     for _, uses in pairs(built.byItem) do
         table.sort(uses, SortUses)
     end
+    -- A profession set aside is not one to open for a recording: nothing is asked of it.
     for name in pairs(names) do
-        if not built.recorded[name] then
+        if IsOwnSetAside(name) then
+            built.setAside[#built.setAside + 1] = name
+        elseif not built.recorded[name] then
             built.notRecorded[#built.notRecorded + 1] = name
         end
     end
     table.sort(built.notRecorded)
+    table.sort(built.setAside)
     table.sort(built.dropped)
     return built
 end
@@ -191,12 +205,14 @@ local function BuildOthersIndex()
                         or entry.rank
                     if type(toonRank) == "number" and toonRank > 0 then
                         local rank = entry.line == professionName and toonRank or nil
+                        local setAside = (CaerdonToons ~= nil and
+                            not CaerdonToons:CountsProfession(toonName, professionName)) or nil
                         for recipeID, recipe in pairs(entry.recipes) do
                             if type(recipe) == "table" and type(recipe.reagents) == "table" then
                                 for itemID, quantity in pairs(recipe.reagents) do
                                     AddUse(byItem, itemID, { toon = toonName, professionName = professionName,
                                         recipeID = recipeID, recipe = recipe, quantity = quantity,
-                                        toonRank = toonRank, rank = rank })
+                                        toonRank = toonRank, rank = rank, setAside = setAside })
                                 end
                             end
                         end
@@ -268,6 +284,8 @@ local function Flatten(use)
         recordedRank = use.entry and use.entry.rank or nil,
         -- The rank the reading is by; nil where the recorded colour decides.
         rank = use.rankNow or use.rank,
+        -- The player set the toon's profession aside: the recipe counts for nothing.
+        setAside = use.setAside,
     }
 end
 
@@ -313,7 +331,12 @@ end
 --     others = { other toons': { toon, toonRank, professionName, recipeID, name, quantity,
 --                   learned, isUse, reading } ... },
 --     skillFor = { { name, professionName, rank } ... } the toons a recipe gives skill for,
---     usedBy = the same plus the toons that know a recipe that takes it, gray or not }
+--     usedBy = the same plus the toons that know a recipe that takes it, gray or not,
+--     setAside = { this toon's recipes of a profession the player set aside, as in recipes:
+--                   they are in none of the counts above },
+--     othersSetAside = { the same of the other toons', as in others } }
+-- Where every recipe that takes the item is of a profession set aside, the lists are empty and
+-- the item is judged as one no recorded recipe takes.
 function CaerdonIngredients:GetItemInfo(itemID)
     if not itemID then
         return nil
@@ -323,10 +346,12 @@ function CaerdonIngredients:GetItemInfo(itemID)
         return nil
     end
 
-    local info = { recipes = {}, hasUse = false, undecided = 0, others = {}, skillFor = {}, usedBy = {} }
+    local info = { recipes = {}, hasUse = false, undecided = 0, others = {}, skillFor = {}, usedBy = {},
+        setAside = {}, othersSetAside = {} }
     for _, fact in ipairs(uses.own or {}) do
         local isUse, difficultyName, reading = ReadRecipe(fact, fact.rank)
-        info.recipes[#info.recipes + 1] = {
+        local list = fact.setAside and info.setAside or info.recipes
+        list[#list + 1] = {
             professionName = fact.professionName,
             recipeID = fact.recipeID,
             name = fact.name,
@@ -343,7 +368,9 @@ function CaerdonIngredients:GetItemInfo(itemID)
             isUse = isUse,
             reading = reading,
         }
-        if isUse then
+        if fact.setAside then
+            -- Counted nowhere.
+        elseif isUse then
             info.hasUse = true
         elseif isUse == nil then
             info.undecided = info.undecided + 1
@@ -354,7 +381,8 @@ function CaerdonIngredients:GetItemInfo(itemID)
     local skillSeen, usedSeen = {}, {}
     for _, fact in ipairs(uses.others or {}) do
         local isUse, _, reading = ReadRecipe(fact, fact.rank)
-        info.others[#info.others + 1] = {
+        local list = fact.setAside and info.othersSetAside or info.others
+        list[#list + 1] = {
             toon = fact.toon,
             toonRank = fact.toonRank,
             professionName = fact.professionName,
@@ -367,13 +395,15 @@ function CaerdonIngredients:GetItemInfo(itemID)
         }
         local key = tostring(fact.toon) .. "\n" .. tostring(fact.professionName)
         local who = { name = tostring(fact.toon), professionName = tostring(fact.professionName), rank = fact.toonRank }
-        if isUse and not skillSeen[key] then
-            skillSeen[key] = true
-            info.skillFor[#info.skillFor + 1] = who
-        end
-        if (isUse or fact.learned) and not usedSeen[key] then
-            usedSeen[key] = true
-            info.usedBy[#info.usedBy + 1] = who
+        if not fact.setAside then
+            if isUse and not skillSeen[key] then
+                skillSeen[key] = true
+                info.skillFor[#info.skillFor + 1] = who
+            end
+            if (isUse or fact.learned) and not usedSeen[key] then
+                usedSeen[key] = true
+                info.usedBy[#info.usedBy + 1] = who
+            end
         end
     end
     table.sort(info.skillFor, SortToons)
@@ -396,22 +426,35 @@ function CaerdonIngredients:InvalidateCaches(changed)
 end
 
 -- itemID -> "use" | "gray" | "undecided", for every item this toon's recorded recipes take.
+-- One that only recipes of a profession set aside take is none of them, and not in it.
 local function Summarize(built)
     local summary = {}
     for itemID, uses in pairs(built.byItem) do
-        local state = "gray"
+        local state
         for _, use in ipairs(uses) do
-            local isUse = ReadRecipe(use.recipe, use.rankNow)
-            if isUse then
-                state = "use"
-                break
-            elseif isUse == nil then
-                state = "undecided"
+            if not use.setAside then
+                local isUse = ReadRecipe(use.recipe, use.rankNow)
+                if isUse then
+                    state = "use"
+                    break
+                elseif isUse == nil then
+                    state = "undecided"
+                else
+                    state = state or "gray"
+                end
             end
         end
         summary[itemID] = state
     end
     return summary
+end
+
+-- The player set a toon's profession aside or took that back, or had a toon forgotten
+-- (CaerdonToons, which asks for the refresh itself). Both lists are made again when next
+-- asked: this toon's holds which of its recipes count, and the other toons' is otherwise
+-- kept for the session.
+function CaerdonIngredients:OnToonsChanged()
+    index, indexUnchecked, othersIndex = nil, false, nil
 end
 
 -- types/RecipeMixin.lua wrote a recording, or marked a recorded recipe as learned. A verdict
@@ -452,8 +495,8 @@ end
 -- time, which is why the recordings exist).
 function CaerdonIngredients:GetDebugState(itemID)
     local built = GetIndex()
-    local state = { recorded = {}, notRecorded = built.notRecorded, dropped = built.dropped, clientNow = {},
-        indexBuilds = indexBuilds, indexKept = indexKept }
+    local state = { recorded = {}, notRecorded = built.notRecorded, dropped = built.dropped,
+        setAside = built.setAside, clientNow = {}, indexBuilds = indexBuilds, indexKept = indexKept }
 
     local stats = CaerdonRecipe and CaerdonRecipe.GetRecordingStats and CaerdonRecipe:GetRecordingStats() or {}
     for professionName, entry in pairs(built.recorded) do

@@ -29,6 +29,7 @@
 	<Script file="CaerdonFoodDrink.lua" />
 	<Script file="CaerdonProfessionTools.lua" />
 	<Script file="CaerdonBagSlots.lua" />
+	<Script file="CaerdonToons.lua" />
 	<Script file="CaerdonIngredients.lua" />
 	<Script file="CaerdonLedger.lua" />
 	<Script file="CaerdonLearners.lua" />

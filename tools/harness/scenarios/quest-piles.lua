@@ -28,6 +28,7 @@ return function(H, S)
 
     local ON_USE = 44
     local ELIXIR, PLAIN, CLOTH, CHARM, TOKEN, FANG, RELIC = 5997, 996001, 996002, 996003, 996004, 996005, 996006
+    local SILK = 996007
     local function Elixir(name)
         return { name = name, quality = 1, level = 5, minLevel = 1, type = "Consumable", subType = "Elixirs",
             stack = 20, equipLoc = "INVTYPE_NON_EQUIP_IGNORE", price = 5, classID = 0, subClassID = 2, bindType = 0,
@@ -58,6 +59,12 @@ return function(H, S)
             tooltip = { { text = "Quest Item", type = 20, bonding = 0 } } },
     }
 
+    -- A trade good a quest takes two of and another toon's recipe takes (the mock values of
+    -- scenarios/ingredients.lua).
+    ITEMS[SILK] = { name = "Camp Silk", quality = 1, level = 20, minLevel = 0, type = "Tradeskill", subType = "Cloth",
+        stack = 20, equipLoc = "INVTYPE_NON_EQUIP_IGNORE", price = 10, classID = 7, subClassID = 5, bindType = 0,
+        tooltip = {} }
+
     local BANK = 6
 
     -- QuestieDB's quests: an item objective has no count ({ item, text, icon }).
@@ -76,6 +83,8 @@ return function(H, S)
             objectives = { [3] = { { FANG } } } },
         [8105] = { name = "The Relic", requiredLevel = 4, questLevel = 8, startedBy = { { 15 } },
             objectives = { [3] = { { RELIC } } } },
+        [8107] = { name = "Silk for the Camp", requiredLevel = 4, questLevel = 8, startedBy = { { 17 } },
+            objectives = { [3] = { { SILK } } } },
     }
     -- AllTheThings' quests: what is handed in is the quest's cost, with a count.
     local function Quest(questID, fields)
@@ -90,6 +99,7 @@ return function(H, S)
         [8104] = Quest(8104, { cost = { { "i", FANG, 4 } }, lvl = 4 }),
         [8105] = Quest(8105, { cost = { { "i", RELIC, 1 } }, lvl = 4 }),
         [8106] = Quest(8106, { cost = { { "i", CHARM, 1 } }, lvl = 4 }),
+        [8107] = Quest(8107, { cost = { { "i", SILK, 2 } }, lvl = 4 }),
     }
 
     -- The client's objectives for quest 1581, as a Forever client gave them.
@@ -100,7 +110,8 @@ return function(H, S)
 
     -- slots: [bag] = { { id, count }, ... }, changed by the test as it goes.
     -- questie: with QuestieDB beside AllTheThings (WoW Forever), or AllTheThings alone (retail).
-    -- options: change (the settings), noATT (AllTheThings is not installed), objectives (the
+    -- options: saved, professions (another toon's recorded recipes and ranks, with the
+    -- tooltip feature loaded), change (the settings), noATT (AllTheThings is not installed), objectives (the
     -- client's objectives for quests that are not in the log; without them it names none),
     -- lacks ([quest] = "answers" or "refuses": the client does not hold the quest's data and
     -- is asked for it).
@@ -138,6 +149,21 @@ return function(H, S)
         game:Set("C_Item.GetItemGUID", function(location)
             local bag, slot = location:GetBagAndSlot()
             return Place(location) and ("Item-1-0-0000" .. bag .. "00" .. slot) or nil
+        end)
+        -- Where the copy of a GUID lies, as the one above names it.
+        game:Set("C_Item.GetItemLocation", function(guid)
+            local bag, slot = tostring(guid):match("^Item%-1%-0%-0000(%d)00(%d+)$")
+            if bag and Pile(tonumber(bag), tonumber(slot)) then
+                return world.client.env.ItemLocation:CreateFromBagAndSlot(tonumber(bag), tonumber(slot))
+            end
+        end)
+        -- features/Tooltip.lua registers with it as it loads.
+        game:Set("TooltipDataProcessor.AddTooltipPostCall", function() end)
+        game:Set("TooltipDataProcessor.AddLinePreCall", function() end)
+        game:Set("TooltipUtil.GetDisplayedItem", function(tooltip)
+            if tooltip.shownID then
+                return ITEMS[tooltip.shownID].name, game.Link(tooltip.shownID)
+            end
         end)
         game:Set("C_Item.GetStackCount", function(location) return Place(location) and Place(location)[2] or 0 end)
         game:Set("C_Item.GetItemCount", function(itemID, includeBank)
@@ -262,6 +288,10 @@ return function(H, S)
             change(config)
         end
         rawset(client.env, "CaerdonWardrobeConfig", config)
+        if options.saved then
+            rawset(client.env, "CaerdonRecipeData", H.DeepCopy(options.saved))
+            rawset(client.env, "CaerdonProfessionData", H.DeepCopy(options.professions))
+        end
         client:Fire("ADDON_LOADED", "CaerdonWardrobe")
         client:Fire("VARIABLES_LOADED")
         client:Fire("PLAYER_LOGIN")
@@ -269,7 +299,25 @@ return function(H, S)
         client:Fire("QUEST_LOG_UPDATE")
         client:Tick(40)
         client:LoadAddonFile("CaerdonWardrobe", H.addonDir, "features/DebugFrame.lua", namespace)
+        if options.saved then
+            client:LoadAddonFile("CaerdonWardrobe", H.addonDir, "features/Tooltip.lua", namespace)
+        end
         world.client, world.env = client, client.env
+        -- The lines the addon adds when the client fills a tooltip with an item: of the copy
+        -- in a slot (the tooltip's data names it by its GUID), or of the item's link.
+        function world.TooltipOf(itemID, bag, slot)
+            local tooltip = { lines = {}, shownID = itemID }
+            function tooltip:AddLine(line) self.lines[#self.lines + 1] = line end
+            function tooltip:GetName() return "ScenarioTooltip" end
+            function tooltip:GetPrimaryTooltipData()
+                return { id = itemID, lines = {}, guid = bag and ("Item-1-0-0000" .. bag .. "00" .. slot) or nil }
+            end
+            namespace.Tooltip:OnTooltipSetItem(tooltip)
+            return table.concat(tooltip.lines, " | ")
+        end
+        function world.TooltipsSeen()
+            return table.concat(namespace.Tooltip:GetTooltipsSeenReport(), "\n")
+        end
         -- The index is built after the first question, over the next frames. Asked about an
         -- item no quest takes, so that no quest is asked of the client before the test does.
         client.env.CaerdonQuestItems:GetItemQuestInfo(PLAIN, ITEMS[PLAIN].name)
@@ -553,6 +601,33 @@ return function(H, S)
         Equal(world.At(0, 1), world.At(0, 3), label .. "refused: the stack of twenty is left over")
         Equal(world.Quest(0, 2, 1581).countSource, "AllTheThings", label .. "refused: by AllTheThings' cost")
         world.NoErrors(label .. "refused: ")
+
+        -- A pile left over that another toon's recipes take is one to send, and the tooltip
+        -- of that pile names the toon. The tooltip's item is made from its link and lies
+        -- nowhere: the lines are asked of the copy the tooltip's data names.
+        do
+            local saved = { globalRecipeNameToID = {}, Farrealm = {
+                Mira = { knownRecipes = {}, scannedProfessions = {}, tools = {}, recipes = {
+                    Tailoring = { skillLine = 197, rank = 80, maxRank = 150, line = "Tailoring", complete = true, build = "70938",
+                        recipes = { [9101] = { name = "Camp Bag", learned = true, difficulty = 1, maxTrivialLevel = 120,
+                            reagents = { [SILK] = 3 } } } } } },
+            } }
+            world = World(flavor, questie, { [0] = { { SILK, 2 }, { SILK, 20 }, { FANG, 1 } } },
+                { saved = saved, professions = { Farrealm = { Mira = { Tailoring = { skillLevel = 80 } } } } })
+            Equal(world.At(0, 1), "quest", label .. "send: the pile of two is the quest's")
+            Equal(world.At(0, 2), "send", label .. "send: the pile left over is one for the toon whose recipe takes it")
+            Equal(world.TooltipOf(SILK, 0, 2), "Gives skill to: Mira (Tailoring 80)",
+                label .. "send: the tooltip of the pile left over names the toon")
+            Check(world.TooltipsSeen():find("(the copy in bag 0 slot 2)", 1, true) ~= nil,
+                label .. "send: and the export says which copy the tooltip was of (" .. world.TooltipsSeen() .. ")")
+            Equal(world.TooltipOf(SILK, 0, 1), "", label .. "send: the tooltip of the quest's pile names nobody")
+            Equal(world.TooltipOf(SILK), "", label .. "send: nor does a tooltip of the item's link, which is no pile")
+            Check(world.TooltipsSeen():find("(its data names no copy)", 1, true) ~= nil, label .. "send: which the export says too")
+            -- The slot the copy's name leads to holds something else: nothing is asked of it.
+            Equal(world.TooltipOf(SILK, 0, 3), "", label .. "send: a copy that is another item is not asked")
+            Check(world.TooltipsSeen():find("another item than the one shown", 1, true) ~= nil, label .. "send: and the export says so")
+            world.NoErrors(label .. "send: ")
+        end
 
         -- With no AllTheThings: the client's word alone does it, where QuestieDB names the
         -- quest for the item (WoW Forever), and with no word every pile keeps the icon.
