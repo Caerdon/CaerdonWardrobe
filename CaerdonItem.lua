@@ -1417,6 +1417,25 @@ function CaerdonItemMixin:GetQuestItemInfo()
     return CaerdonQuestItems:GetItemQuestInfo(itemID, self:GetItemName(), slotQuestInfo and slotQuestInfo.questID or nil)
 end
 
+-- Whether this copy is a pile its quests leave over: they take a known number of the item
+-- (the quest info's needed), and other piles the toon holds make that up (CaerdonQuestPiles).
+-- Only of a copy that lies in a slot of the toon's bags or bank. Second value: the plan.
+-- questInfo: the item's quest info where the caller has it.
+function CaerdonItemMixin:GetQuestPileInfo(questInfo)
+    local itemLocation = self:GetItemLocation()
+    if not (itemLocation and itemLocation:IsBagAndSlot()) then
+        return false, nil
+    end
+    if questInfo == nil then
+        questInfo = self:GetQuestItemInfo()
+    end
+    if not (questInfo and questInfo.needed) then
+        return false, nil
+    end
+    local bag, slot = itemLocation:GetBagAndSlot()
+    return CaerdonQuestPiles:IsLeftOver(self:GetItemID(), questInfo.needed, bag, slot)
+end
+
 -- What the client says about this copy in its bag slot: whether it is a quest's item, the
 -- quest it starts and whether that quest is in the log. nil for an item that lies in no bag
 -- slot. See CaerdonQuestItems:GetSlotQuestInfo.
@@ -1682,7 +1701,11 @@ function CaerdonItemMixin:GetIngredientStatus(petAside)
     end
     local questInfo = self:GetQuestItemInfo()
     if questInfo and (questInfo.isActive or questInfo.isUpcoming or questInfo.starts) then
-        return nil, info
+        -- But for a pile its quests leave over, which the verdict judges without them; with
+        -- the quest icon switched off no pile is told apart there, and none is here.
+        if not (iconConfig.ShowQuestItems and self:GetQuestPileInfo(questInfo)) then
+            return nil, info
+        end
     end
     local itemID = self:GetItemID()
     if self:GetProfessionToolInfo() ~= nil or (not petAside and CaerdonFoodDrink:IsKeptForPet(itemID)) then
@@ -2511,6 +2534,16 @@ local function StatusCacheKey(item, itemLink)
             key = key .. "|k" .. tostring(extraData.keySuffix)
         end
     end
+    -- A pile the item's quests leave over is judged without them, and the piles they need
+    -- keep the quest icon. Last in the key: the verdict that finds a pile left over adds the
+    -- mark itself, for the first of them judged after a refresh (GetCaerdonStatus).
+    local itemLocation = item:GetItemLocation()
+    if itemLocation and itemLocation:IsBagAndSlot() then
+        local pilePart = CaerdonQuestPiles:KeyPart(item:GetItemID(), itemLocation:GetBagAndSlot())
+        if pilePart then
+            key = key .. pilePart
+        end
+    end
     return key
 end
 
@@ -2679,6 +2712,16 @@ function CaerdonItemMixin:GetCaerdonStatus(feature, locationInfo)
             CaerdonWardrobeConfig.Icon.ShowQuestItems == true
         if CaerdonWardrobeConfig.Icon.ShowQuestItems then
             hasQuestValue = questItemInfo ~= nil and questItemInfo.hasQuestValue == true
+            -- Its quests take a known number of it, and other piles the toon holds make that
+            -- up: this pile is judged as though no quest took the item, and has an entry of
+            -- its own for it. Not for a quest's item by its class, which has the quest icon
+            -- whatever its quests take.
+            if hasQuestValue and not isQuestItem and self:GetQuestPileInfo(questItemInfo) then
+                hasQuestValue = false
+                if statusCacheKey and statusCacheKey:sub(-2) ~= "|p" then
+                    statusCacheKey = statusCacheKey .. "|p"
+                end
+            end
             questStarter = questItemInfo ~= nil and questItemInfo.starts or nil
             -- Not where the item's own tooltip has its class or race line unmet: the client
             -- names the quest a copy starts whoever holds the copy, and this toon cannot use

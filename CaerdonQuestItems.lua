@@ -126,6 +126,7 @@ local questLog = {
     questCount = 0,
     objectiveCount = 0,
     itemNames = {},       -- objective item name -> { questID, ... }
+    itemCounts = {},      -- objective item name -> { [questID] = how many the objective asks for }
     error = nil,
     keptNames = 0,        -- objectives of the last scan that had no text and kept their name
 }
@@ -249,6 +250,7 @@ end
 
 local function ScanQuestLog()
     local itemNames = {}
+    local itemCounts = {}
     local incomplete = false
     local questCount = 0
     local objectiveCount = 0
@@ -286,6 +288,12 @@ local function ScanQuestLog()
                                 itemNames[name] = quests
                             end
                             quests[#quests + 1] = info.questID
+                            -- How many the objective asks for, which the client says whether
+                            -- or not it has the objective's text.
+                            if type(objective.numRequired) == "number" and objective.numRequired > 0 then
+                                itemCounts[name] = itemCounts[name] or {}
+                                itemCounts[name][info.questID] = objective.numRequired
+                            end
                         else
                             incomplete = true
                         end
@@ -305,7 +313,7 @@ local function ScanQuestLog()
         end
     end
 
-    return itemNames, incomplete, questCount, objectiveCount, kept
+    return itemNames, incomplete, questCount, objectiveCount, kept, itemCounts
 end
 
 -- An objective without a name is asked about again by the clock, and not only when the next
@@ -334,9 +342,10 @@ local function EnsureQuestLog()
     end
     questLog.dirty = false
 
-    local ok, itemNames, incomplete, questCount, objectiveCount, kept = pcall(ScanQuestLog)
+    local ok, itemNames, incomplete, questCount, objectiveCount, kept, itemCounts = pcall(ScanQuestLog)
     if ok then
         questLog.itemNames = itemNames
+        questLog.itemCounts = itemCounts or {}
         questLog.incomplete = incomplete
         questLog.questCount = questCount
         questLog.objectiveCount = objectiveCount
@@ -345,6 +354,7 @@ local function EnsureQuestLog()
     else
         questLog.error = tostring(itemNames)
         questLog.itemNames = {}
+        questLog.itemCounts = {}
         questLog.incomplete = false
         questLog.questCount = 0
         questLog.objectiveCount = 0
@@ -1039,6 +1049,56 @@ local function JudgeQuest(questID)
     return verdict, volatile
 end
 
+-- How many of each item a quest that is not in the log takes, by the client's own objectives
+-- for it: questID -> { [item name] = count }. A quest's objectives do not change, and the
+-- client drops a quest's data again, so what was read stands for the session.
+-- clientCountsWhole: every item objective of the quest had its text when it was read, so an
+-- item it does not name is one it does not take, and the quest is not read again.
+local clientCounts, clientCountsWhole = {}, {}
+
+-- The client's count of an item for a quest that is not in the log. nil where it has none;
+-- second value: its answer is on its way and may be waited for.
+-- mayAsk: the client is asked for the quest's data where it does not hold it.
+local function ClientCount(questID, itemName, mayAsk)
+    local counts = clientCounts[questID]
+    if counts and counts[itemName] then
+        return counts[itemName]
+    end
+    if clientCountsWhole[questID] then
+        return nil
+    end
+    local objectives, _, waiting = QuestClient:GetObjectives(questID, mayAsk)
+    if not objectives then
+        return nil, waiting == true
+    end
+    counts = counts or {}
+    clientCounts[questID] = counts
+    local whole = true
+    for _, objective in ipairs(objectives) do
+        if type(objective) == "table" and objective.type == "item" then
+            -- An objective's text names its item only while the client has the item's data.
+            local name = ObjectiveItemName(objective.text)
+            if not name then
+                whole = false
+            elseif type(objective.numRequired) == "number" and objective.numRequired > 0 then
+                counts[name] = objective.numRequired
+            end
+        end
+    end
+    clientCountsWhole[questID] = whole or nil
+    return counts[itemName]
+end
+
+-- Whether a quest can be done again, by either source's data, for a quest in the log too
+-- (a verdict says it only of a quest that is not).
+local function CanBeDoneAgain(questID)
+    local Get = provider.lib and provider.lib.Quest.Get
+    local ok, again = pcall(function()
+        return (Get ~= nil and IsRepeating(questID, Get)) or SecondSource:IsRepeating(questID) == true
+    end)
+    return ok and again == true
+end
+
 local function EvaluateQuest(questID)
     local verdict = verdicts[questID]
     if verdict then
@@ -1170,6 +1230,8 @@ end
 -- test addon's recorder: a replay starts a session of its own.
 function CaerdonQuestItems:ForgetClientAnswers()
     QuestClient:Forget()
+    wipe(clientCounts)
+    wipe(clientCountsWhole)
 end
 
 ----------------------------------------------------------------------------------------------
@@ -1258,8 +1320,15 @@ end
 --   keptOutByOptions  every quest not behind the toon is beyond the player's range of levels
 --                  or trivial where those are not wanted (optedOut on each)
 --   waitingFor     a quest ID: the client was asked about that quest and has not answered,
---                  and nothing else says whether it is trivial, so what is above is not for
---                  drawing yet (GetCaerdonStatus puts the item's verdict off for it)
+--                  and nothing else says whether it is trivial, or how many of the item it
+--                  takes is the client's to say, so what is above is not for drawing yet
+--                  (GetCaerdonStatus puts the item's verdict off for it)
+--   needed         how many of the item the quests that give it quest value take, all told:
+--                  each one's count is known (count and countSource on the quest's entry:
+--                  a quest log objective's own, the client's objectives for a quest that is
+--                  not in the log, or else AllTheThings' cost) and none of them can be done
+--                  again. nil where one of them does not say, so that nothing is
+--                  known to be left over (CaerdonQuestPiles)
 --   starts         the item is one to act on: it starts a quest the toon has neither done nor
 --                  taken and can take (startable; or, for the quest the client names for a
 --                  copy in a bag slot, one that is not kept out by the player's options,
@@ -1424,6 +1493,60 @@ function CaerdonQuestItems:GetItemQuestInfo(itemID, itemName, startsQuestID)
     local showUpcoming = not CaerdonWardrobeConfig or not CaerdonWardrobeConfig.Icon or
         CaerdonWardrobeConfig.Icon.ShowUpcomingQuestItems ~= false
     info.hasQuestValue = info.isActive or (info.isUpcoming and showUpcoming)
+
+    -- How many of it those quests take. The client says so itself: a quest in the log by its
+    -- objective, one still to come by the objectives of the quest's data, which it is asked
+    -- for where the toon holds the item (nothing is left over of an item it does not hold).
+    -- Where the client has no word AllTheThings has a count for an item that is the quest's
+    -- cost; QuestieDB has none. One quest that does not say, or that can be done again and so
+    -- takes the item for ever, and no number is known.
+    if info.hasQuestValue then
+        local logCounts = itemName and questLog.itemCounts[itemName]
+        local held = nil
+        local needed, known = 0, true
+        for _, entry in ipairs(info.quests) do
+            if entry.isActive or (entry.eligible and showUpcoming) then
+                entry.counts = true
+                local count = entry.isActive and logCounts and logCounts[entry.questID] or nil
+                if count then
+                    entry.count, entry.countSource = count, "the quest log"
+                elseif itemName then
+                    if held == nil then
+                        local owned = C_Item.GetItemCount(itemID, true, false, true, true)
+                        held = type(owned) == "number" and owned > 0
+                    end
+                    local waiting
+                    count, waiting = ClientCount(entry.questID, itemName, held)
+                    if count then
+                        entry.count, entry.countSource = count, "the client's objectives for the quest"
+                    elseif waiting then
+                        -- The item's icon waits for the answer, as it does for a quest's
+                        -- level: which piles keep the quest icon hangs on it.
+                        entry.countPending = true
+                        if info.waitingFor == nil or entry.questID < info.waitingFor then
+                            info.waitingFor = entry.questID
+                        end
+                    end
+                end
+                if not count then
+                    count = SecondSource:GetCostCount(entry.questID, itemID)
+                    if count then
+                        entry.count, entry.countSource = count, "AllTheThings"
+                    end
+                end
+                -- Asked only where a count is there to be bounded by it.
+                entry.takesForEver = count ~= nil and (entry.repeating or CanBeDoneAgain(entry.questID))
+                if count and not entry.takesForEver then
+                    needed = needed + count
+                else
+                    known = false
+                end
+            end
+        end
+        if known and needed > 0 then
+            info.needed = needed
+        end
+    end
 
     -- An item that starts a quest the toon has neither done nor taken is one to act on, where
     -- that is all its quests have left for it: every quest that is not behind the toon is one

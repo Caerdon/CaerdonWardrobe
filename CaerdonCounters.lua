@@ -648,6 +648,8 @@ function Counters:Attach()
     -- For a tooltip's line about set bonuses: asked each time a piece's tooltip is filled.
     Probe("CaerdonSetBonuses", CaerdonSetBonuses, "GetChanges")
     Probe("CaerdonAuctionValue", CaerdonAuctionValue, "OnBagsChanged")
+    -- And the quest piles' look at the items with a plan, on every change in the bags or the bank.
+    Probe("CaerdonQuestPiles", CaerdonQuestPiles, "OnPilesChanged")
     -- What a run of quest events costs where it refreshes nothing: the answered quests judged again.
     Probe("CaerdonQuestItems", CaerdonQuestItems, "CompareWithAnswers")
     -- And a run of the client's answers about quests it was asked to load.

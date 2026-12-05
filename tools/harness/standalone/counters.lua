@@ -286,6 +286,7 @@ local function StartSession(options)
     CaerdonHousingMixin, CaerdonCurrencyMixin, CaerdonConduitMixin = { GetHousingInfo = function() end },
         { GetCurrencyInfo = function() end }, { GetConduitInfo = function() end }
     -- The quest module's check after a run of quest events is one of the profile's functions.
+    CaerdonQuestPiles = { InvalidateCaches = function() end, OnPilesChanged = function() end }
     CaerdonQuestItems = { InvalidateCaches = function() end, CompareWithAnswers = function() end,
         CompareWithClient = function() end }
     CaerdonWardrobeConfig = nil -- saved variables arrive after the files

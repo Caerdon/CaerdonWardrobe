@@ -11,6 +11,9 @@
 -- QUEST_DATA_LOAD_RESULT with the quest's ID. Until then the caller judges from the quest
 -- data, and when the answers are in it is told which quests they were for (OnAnswers).
 --
+-- With the data it also has the quest's objectives, and with them how many of an item the
+-- quest takes (GetObjectives).
+--
 -- What the client does not say, with or without the data: the level a quest asks for. That
 -- stays the quest data's.
 --
@@ -257,6 +260,21 @@ local WORDS = {
     silent = "the client did not answer",
 }
 
+-- Asks the client for a quest's data, once. Returns why there is no word yet, and whether the
+-- answer is on its way and may be waited for.
+local function Ask(questID)
+    if not requests[questID] then
+        requests[questID] = "queued"
+        queuedAt[questID] = GetTime()
+        queue[#queue + 1] = questID
+        SchedulePump()
+    end
+    local state = requests[questID]
+    local waiting = (state == "queued" or state == "sent") and queuedAt[questID] ~= nil and
+        GetTime() - queuedAt[questID] < MAX_WAIT
+    return WORDS[state], waiting
+end
+
 -- What the client says of a quest that is not in the log: { level, trivial }, the level 0
 -- where it names none. nil while it has no word, and why as the second value; the quest is
 -- then asked for, once. Third value: the answer is on its way and may be waited for (for
@@ -288,16 +306,32 @@ function Client:GetFacts(questID)
     end
 
     stats.without = stats.without + 1
-    if not requests[questID] then
-        requests[questID] = "queued"
-        queuedAt[questID] = GetTime()
-        queue[#queue + 1] = questID
-        SchedulePump()
+    return nil, Ask(questID)
+end
+
+-- The objectives the client has for a quest, in the log or not: the list
+-- C_QuestLog.GetQuestObjectives gives, each with its type, its text and how many it asks for
+-- (numRequired). Both clients give it for a quest that is not in the log once they hold the
+-- quest's data (retail 12.1.5.70961, WoW Forever 1.60.1.71309: "0/2 Elixir of Minor Defense",
+-- 2, for quest 1581). nil while the client does not hold the data, and why as the second
+-- value; with mayAsk the quest is then asked for, once, and the third value says whether the
+-- answer is on its way and may be waited for, as for GetFacts.
+function Client:GetObjectives(questID, mayAsk)
+    if type(questID) ~= "number" or questID <= 0 or not IsSupported() or
+        type(C_QuestLog.GetQuestObjectives) ~= "function" then
+        return nil, "the client is not asked"
     end
-    local state = requests[questID]
-    local waiting = (state == "queued" or state == "sent") and queuedAt[questID] ~= nil and
-        GetTime() - queuedAt[questID] < MAX_WAIT
-    return nil, WORDS[state], waiting
+    if HaveQuestData(questID) == true then
+        local objectives = C_QuestLog.GetQuestObjectives(questID)
+        if type(objectives) == "table" then
+            return objectives
+        end
+        return nil, "the client names no objectives for it"
+    end
+    if not mayAsk then
+        return nil, WORDS[requests[questID]] or "the client does not hold its data"
+    end
+    return nil, Ask(questID)
 end
 
 -- With the quest module's caches: the counts of one refresh start over. What the client said

@@ -237,6 +237,33 @@ function Source:GetItemQuests(itemID)
     return takes, starts
 end
 
+-- How many of an item a quest takes at its turn-in: the count of the quest's cost
+-- ({ "i", itemID, count }). nil where AllTheThings does not list the item as that quest's
+-- cost, or with no count: an item a quest has collected (qis, an objective's provider) has
+-- none in its data.
+function Source:GetCostCount(questID, itemID)
+    local app = Resolve()
+    if not app or type(itemID) ~= "number" or type(questID) ~= "number" then
+        return nil
+    end
+    local count
+    local ok = pcall(function()
+        for _, listed in ipairs(QuestsListedFor(app, itemID)) do
+            if count == nil and rawget(listed.quest, "questID") == questID and not IsHidden(app, listed.quest) then
+                local cost = rawget(listed.quest, "cost")
+                for _, entry in pairs(type(cost) == "table" and cost or {}) do
+                    if type(entry) == "table" and entry[1] == "i" and entry[2] == itemID and
+                        type(entry[3]) == "number" and entry[3] > 0 then
+                        count = entry[3]
+                        break
+                    end
+                end
+            end
+        end
+    end)
+    return ok and count or nil
+end
+
 -- Whether AllTheThings has the quest.
 function Source:Knows(questID)
     local app = Resolve()

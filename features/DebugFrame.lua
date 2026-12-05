@@ -3461,6 +3461,47 @@ function DebugFrameMixin:BuildClipboardPayload(item)
         else
             addKV(1, "The Client, For Its Bag Slot", "not asked (the item lies in no bag slot)")
         end
+        -- How many of it its quests take, and which of the toon's piles make that up: a
+        -- pile left over is judged as though no quest took the item (CaerdonQuestPiles).
+        if questItemInfo ~= nil and questItemInfo.hasQuestValue and item.GetQuestPileInfo and CaerdonQuestPiles then
+            if questItemInfo.needed then
+                addKV(1, "How Many Its Quests Take", string.format(
+                    "%d (each quest that counts says how many, and none of them can be done again)",
+                    questItemInfo.needed))
+                local leftOver = item:GetQuestPileInfo(questItemInfo)
+                local pileState = CaerdonQuestPiles:GetDebugState(item:GetItemID())
+                local location = item:GetItemLocation()
+                if not (location and location:IsBagAndSlot()) then
+                    addKV(1, "This Pile", "not asked (the item lies in no slot of the toon's)")
+                elseif select(6, C_Item.GetItemInfoInstant(item:GetItemID())) == Enum.ItemClass.Questitem then
+                    addKV(1, "This Pile", "not asked (a quest's item by its class keeps the quest icon)")
+                else
+                    addKV(1, "This Pile", leftOver and
+                        "left over: other piles make up what the quests take, so it is judged without them" or
+                        "one of those that make up what the quests take")
+                end
+                if pileState.piles then
+                    local parts = {}
+                    for _, pile in ipairs(pileState.piles) do
+                        parts[#parts + 1] = string.format("%d in the %s at %d:%d (%s)", pile.count,
+                            pile.place == "bags" and "bags" or "bank", pile.bag, pile.slot,
+                            pile.kept and "kept" or "left over")
+                    end
+                    addKV(1, "Its Piles", string.format("%s; the bank's piles %s, for the %d the bags do not cover",
+                        #parts > 0 and table.concat(parts, ", ") or "none found",
+                        pileState.bankRead and "were read" or
+                            (pileState.bankOpen and "were not read" or "cannot be read while the bank is closed"),
+                        pileState.bankNeed or 0))
+                end
+                addKV(1, "Quest Piles", string.format(
+                    "%d items with a plan since the last refresh; %d refreshes this session for a choice that moved%s",
+                    pileState.plans or 0, pileState.refreshes or 0,
+                    pileState.lastItem and (", the last for item " .. tostring(pileState.lastItem)) or ""))
+            else
+                addKV(1, "How Many Its Quests Take",
+                    "not known (a quest below does not say, or can be done again), so every pile keeps the quest icon")
+            end
+        end
         addKV(1, "Show Quest Items", CaerdonWardrobeConfig.Icon.ShowQuestItems)
         addKV(1, "Show Upcoming Quest Items", CaerdonWardrobeConfig.Icon.ShowUpcomingQuestItems)
         addKV(1, "Upcoming Level Window", questState.upcomingLevelWindow)
@@ -3562,7 +3603,15 @@ function DebugFrameMixin:BuildClipboardPayload(item)
                         levelText = levelText .. " (the item's icon waits for the answer)"
                     end
                 end
-                addLine(2, string.format("- %d %s%s (%s%s): %s%s%s%s",
+                -- How many of the item the quest takes, for a quest that counts.
+                local countText = ""
+                if quest.counts then
+                    countText = quest.count and string.format("; takes %d by %s%s", quest.count,
+                        tostring(quest.countSource), quest.takesForEver and ", and can be done again" or "") or
+                        (quest.countPending and "; how many it takes: the client is asked (the item's icon waits for the answer)" or
+                            "; how many it takes is not known")
+                end
+                addLine(2, string.format("- %d %s%s (%s%s): %s%s%s%s%s",
                     quest.questID,
                     tostring(quest.name or "unknown"),
                     levelText,
@@ -3579,7 +3628,8 @@ function DebugFrameMixin:BuildClipboardPayload(item)
                     -- behind the toon by the quest data, and named by the client for this copy.
                     quest.canStart and not quest.eligible and
                         (quest.over and " (so says the quest data; the client names the quest for this copy, which can still start it)" or
-                            " (the item can still start it)") or ""))
+                            " (the item can still start it)") or "",
+                    countText))
             end
         else
             addLine(1, "Quests: none")
