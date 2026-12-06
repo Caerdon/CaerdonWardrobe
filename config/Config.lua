@@ -271,6 +271,9 @@ function CaerdonWardrobeConfigMixin:OnEvent(event, ...)
         if CaerdonWardrobeConfig.Icon.ShowOutdatedFood == nil then
             CaerdonWardrobeConfig.Icon.ShowOutdatedFood = NS:GetDefaultConfig().Icon.ShowOutdatedFood
         end
+        if CaerdonWardrobeConfig.Icon.ShowOutgrownBandages == nil then
+            CaerdonWardrobeConfig.Icon.ShowOutgrownBandages = NS:GetDefaultConfig().Icon.ShowOutgrownBandages
+        end
         if CaerdonWardrobeConfig.Icon.ShowOutgrownPotions == nil then
             CaerdonWardrobeConfig.Icon.ShowOutgrownPotions = NS:GetDefaultConfig().Icon.ShowOutgrownPotions
         end
@@ -569,6 +572,7 @@ function NS:GetDefaultConfig()
             -- The sell icon on a healing or mana potion once enough better ones of its kind
             -- are carried (CaerdonFoodDrink.lua).
             ShowOutgrownPotions = true,
+            ShowOutgrownBandages = true,
             ShowRecipesForOtherToons = true,
             -- The sell icon on a recipe bound to the toon that is of a primary profession it
             -- has not, once both of its primary profession slots are taken. Off for a player

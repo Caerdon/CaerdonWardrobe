@@ -1457,9 +1457,9 @@ function CaerdonItemMixin:GetFoodDrinkInfo()
     return CaerdonFoodDrink:GetItemInfo(itemID, self:GetItemLink())
 end
 
--- A potion that restores health or mana: what kind it is, how many better ones of that kind
--- are carried, and for a copy in a bag slot whether its pile is one of those kept. nil for
--- anything else. See CaerdonFoodDrink:GetPotionInfo for the fields.
+-- A potion that restores health or mana, or a bandage: what kind it is, how many better ones
+-- of that kind are carried, and for a copy in a bag slot whether its pile is one of those
+-- kept. nil for anything else. See CaerdonFoodDrink:GetPotionInfo for the fields.
 function CaerdonItemMixin:GetPotionInfo()
     local itemID = self:GetItemID()
     if not itemID then
@@ -2570,9 +2570,10 @@ local function StatusCacheKey(item, itemLink)
         end
     end
     local itemLocation = item:GetItemLocation()
-    -- A pile of a healing or mana potion that is outgrown while other piles of the same
-    -- potion are kept (CaerdonFoodDrink.lua) does not share an entry with those.
-    if CaerdonWardrobeConfig.Icon.ShowOutgrownPotions and itemLocation and itemLocation:IsBagAndSlot() then
+    -- A pile of a healing or mana potion, or of a bandage, that is outgrown while other piles
+    -- of the same one are kept (CaerdonFoodDrink.lua) does not share an entry with those.
+    if (CaerdonWardrobeConfig.Icon.ShowOutgrownPotions or CaerdonWardrobeConfig.Icon.ShowOutgrownBandages) and
+        itemLocation and itemLocation:IsBagAndSlot() then
         local potionPart = CaerdonFoodDrink:PotionPileKeyPart(item:GetItemID(), itemLocation:GetBagAndSlot())
         if potionPart then
             key = key .. potionPart
@@ -3348,13 +3349,14 @@ function CaerdonItemMixin:GetCaerdonStatus(feature, locationInfo)
         end
     end
 
-    -- Healing and mana potions the toon has outgrown: enough better ones of the kind are in
-    -- the bags, or for a pile in a bag slot enough with larger piles of its own
-    -- (docs/dev-notes.md, Outgrown Potions).
-    if caerdonType == CaerdonItemType.Consumable and CaerdonWardrobeConfig.Icon.ShowOutgrownPotions and
+    -- Healing and mana potions the toon has outgrown, and bandages: enough better ones of the
+    -- kind are in the bags, or for a pile in a bag slot enough with larger piles of its own
+    -- (docs/dev-notes.md, Outgrown Potions). Each sort has its option (ruleOn).
+    if caerdonType == CaerdonItemType.Consumable and
+        (CaerdonWardrobeConfig.Icon.ShowOutgrownPotions or CaerdonWardrobeConfig.Icon.ShowOutgrownBandages) and
         (mogStatus == nil or mogStatus == "" or mogStatus == "collected") then
         local potionInfo = self:GetPotionInfo()
-        if potionInfo and potionInfo.isOutdated then
+        if potionInfo and potionInfo.isOutdated and potionInfo.ruleOn then
             mogStatus = "sellable"
         end
     end

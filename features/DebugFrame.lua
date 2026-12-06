@@ -3709,7 +3709,8 @@ function DebugFrameMixin:BuildClipboardPayload(item)
     end
 
     -- Potions: how a healing or mana potion was read and how many better ones are carried. A
-    -- potion of another sort says only that it has no restore line.
+    -- potion of another sort says only that it has no restore line. A bandage has the same
+    -- lines under a heading of its own.
     if CaerdonFoodDrink and item.GetPotionInfo then
         local potionInfo = item:GetPotionInfo()
         local potionState = CaerdonFoodDrink.GetDebugState and CaerdonFoodDrink:GetDebugState(item:GetItemID())
@@ -3720,7 +3721,23 @@ function DebugFrameMixin:BuildClipboardPayload(item)
             addKV(1, "Health Words", potionState.healthWords)
             addKV(1, "Mana Words", potionState.manaWords)
         end
-        if potionInfo then
+        if potionInfo and potionInfo.kind == "bandage" then
+            -- A bandage goes by the potions' rule; what orders it is the rank it asks for.
+            addLine(0, "")
+            addLine(0, "[Bandages]")
+            addKV(1, "Show Outgrown Bandages", CaerdonWardrobeConfig.Icon.ShowOutgrownBandages)
+            addKV(1, "Use Spell", potionInfo.spellName and
+                string.format("%s (spell %s)", potionInfo.spellName, tostring(potionInfo.spellID)) or "none named")
+            addKV(1, "Skill Asked For", potionInfo.requiredSkill and
+                string.format("%s, rank %s", potionInfo.requiredSkill, tostring(potionInfo.requiredRank)) or
+                "none read (no requirement line of the client's ITEM_MIN_SKILL format)")
+            addKV(1, "Requirement Line", potionInfo.text)
+            addKV(1, "Usable Now (the tooltip's requirement lines)", potionInfo.usableNow)
+            addKV(1, "Required Level", potionInfo.requiredLevel)
+            addKV(1, "Item Level", potionInfo.itemLevel)
+            addKV(1, "Rule", string.format("%d bandages with the same use spell are kept, the one that asks for the higher rank first: every pile of the best, then piles of the next ones, the largest first; a pile after those is outgrown",
+                potionInfo.piecesKept))
+        elseif potionInfo then
             addLine(0, "")
             addLine(0, "[Potions]")
             addKV(1, "Show Outgrown Potions", CaerdonWardrobeConfig.Icon.ShowOutgrownPotions)
@@ -3737,10 +3754,17 @@ function DebugFrameMixin:BuildClipboardPayload(item)
             addKV(1, "Item Level", potionInfo.itemLevel)
             addKV(1, "Rule", string.format("%d potions with the same kind and use spell are kept: every pile of the best, then piles of the next ones, the largest first; a pile after those is outgrown",
                 potionInfo.piecesKept))
+        end
+        if potionInfo then
             addKV(1, "Better Pieces Carried", potionInfo.betterPieces)
             for _, better in ipairs(potionInfo.betterItems) do
-                addLine(2, string.format("%s x%d (item %d, requires %d, restores %d)", tostring(better.potion.name),
-                    better.count, better.potion.itemID, better.potion.requiredLevel, better.potion.amount))
+                if better.potion.kind == "bandage" then
+                    addLine(2, string.format("%s x%d (item %d, asks for rank %d)", tostring(better.potion.name),
+                        better.count, better.potion.itemID, better.potion.amount))
+                else
+                    addLine(2, string.format("%s x%d (item %d, requires %d, restores %d)", tostring(better.potion.name),
+                        better.count, better.potion.itemID, better.potion.requiredLevel, better.potion.amount))
+                end
             end
             if #potionInfo.piles > 0 then
                 addKV(1, "Its Piles In The Bags", #potionInfo.piles)
