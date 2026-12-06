@@ -30,6 +30,23 @@
 --
 -- CaerdonItemMixin:GetFoodDrinkInfo() is the entry point for callers; the Debug Frame export
 -- prints the classification and the comparison ("[Food and Drink]").
+--
+-- Healing and mana potions the toon has outgrown get the sellable icon by a rule of their own
+-- (CaerdonItemMixin:GetPotionInfo(), "[Potions]" in the export). A potion is read as food is,
+-- by its restore line, and judged against what is carried as well, with two differences:
+--
+--   kind:    only potions whose use is the same spell by name are of one kind ("Healing
+--            Potion" for every healing potion of WoW Forever, "Restore Mana" for its mana
+--            potions). Anything else in the Potions subclass whose line happens to name
+--            health or mana is of no kind any other potion is, and is left alone.
+--   pieces:  one better potion does not make a potion outgrown. Potions come a few at a time
+--            and the best are soon drunk, so POTION_PIECES of a kind are kept, the best first:
+--            every pile of the best potion carried, then piles of the next ones, the largest
+--            first, until that many are kept. A pile after those is outgrown, so the verdict
+--            belongs to a pile in its bag slot and not to the item (two Major Healing Potions,
+--            a stack of five Superior and one more Superior: the one is outgrown). With that
+--            many better ones carried every pile of a potion is, and so is a copy that lies
+--            in no bag slot.
 
 local ADDON_NAME, NS = ...
 
@@ -40,13 +57,22 @@ local HUNTER_FOOD_LEVEL_GAP = 20
 -- kind, so it is also the number below which a second kind is kept beside it.
 local PET_FOOD_PIECES = 4
 
+-- How many potions of a kind are kept, the best first: a stack of them on WoW Forever.
+local POTION_PIECES = 5
+
 local FOOD_DRINK_SUBCLASS = Enum.ItemConsumableSubclass and Enum.ItemConsumableSubclass.Fooddrink or 5
+local POTION_SUBCLASS = Enum.ItemConsumableSubclass and Enum.ItemConsumableSubclass.Potion or 1
 
 -- itemID -> classification (only stored once the tooltip gave a restore line)
 local classifications = {}
+-- itemID -> classification of a potion, likewise
+local potionClassifications = {}
 -- Carried food and drink: { items = { [itemID] = classification }, signature = "...",
 -- petFood = nil or { candidates = { { itemID, count, level, bag, slot, forAnotherToon } },
--- kept = { [itemID] = true } } }
+-- kept = { [itemID] = true } },
+-- potions = { [itemID] = { potion = classification, count = pieces carried, better = pieces
+-- of better potions of its kind carried, piles = { { bag, slot, count, kept } } } },
+-- spare = { [slot key] = true } for the potion piles that are outgrown }
 local carried
 -- itemID -> true / false: what the client said the pet eats, asked while a pet was out. nil
 -- until one was. Kept while the pet is away (dismissed, dead, or the toon is mounted), so
@@ -126,9 +152,21 @@ local function FindWord(lower, words)
     return first
 end
 
-local function IsFoodDrinkItem(itemID)
+-- The item's subclass where it is a consumable, nil for anything else.
+local function ConsumableSubclass(itemID)
     local _, _, _, _, _, classID, subClassID = C_Item.GetItemInfoInstant(itemID)
-    return classID == Enum.ItemClass.Consumable and subClassID == FOOD_DRINK_SUBCLASS
+    if classID == Enum.ItemClass.Consumable then
+        return subClassID
+    end
+    return nil
+end
+
+local function IsFoodDrinkItem(itemID)
+    return ConsumableSubclass(itemID) == FOOD_DRINK_SUBCLASS
+end
+
+local function IsPotionItem(itemID)
+    return ConsumableSubclass(itemID) == POTION_SUBCLASS
 end
 
 -- Reads the restore line out of the tooltip. Returns nil while the tooltip has no such line
@@ -180,20 +218,9 @@ local function ReadRestoreLine(itemLink)
     return nil
 end
 
--- kind / amount / isBuff / requiredLevel / itemLevel for a food or drink item; nil for anything
--- else or while its tooltip is not available.
-function CaerdonFoodDrink:Classify(itemID, itemLink)
-    if not itemID then
-        return nil
-    end
-    local known = classifications[itemID]
-    if known then
-        return known
-    end
-    if not IsFoodDrinkItem(itemID) then
-        return nil
-    end
-
+-- What the item's restore line and its item info say, and the link they were asked by; nil
+-- while either is not available, and for an item whose tooltip has no restore line.
+local function ReadItem(itemID, itemLink)
     itemLink = itemLink or select(2, C_Item.GetItemInfo(itemID))
     if not itemLink then
         return nil
@@ -209,7 +236,7 @@ function CaerdonFoodDrink:Classify(itemID, itemLink)
         return nil
     end
 
-    local classification = {
+    return {
         itemID = itemID,
         name = name,
         kind = restore.kind,
@@ -219,9 +246,164 @@ function CaerdonFoodDrink:Classify(itemID, itemLink)
         requiredLevel = requiredLevel or 0,
         itemLevel = itemLevel or 0,
         isCraftingReagent = isCraftingReagent == true
-    }
+    }, itemLink
+end
+
+-- kind / amount / isBuff / requiredLevel / itemLevel for a food or drink item; nil for anything
+-- else or while its tooltip is not available.
+function CaerdonFoodDrink:Classify(itemID, itemLink)
+    if not itemID then
+        return nil
+    end
+    local known = classifications[itemID]
+    if known then
+        return known
+    end
+    if not IsFoodDrinkItem(itemID) then
+        return nil
+    end
+
+    local classification = ReadItem(itemID, itemLink)
+    if not classification then
+        return nil
+    end
     classifications[itemID] = classification
     return classification
+end
+
+-- The same for a potion that restores health or mana, with kind "healing", "mana" or "both"
+-- and, beside it, the use spell's name and ID and the family the potion is compared within:
+-- the kind and that name. nil for anything else in the Potions subclass (its tooltip has no
+-- line with a number and the word for health or mana) and while the tooltip is not available.
+--
+-- The spell's name is what says two potions are tiers of one thing. The restore line alone
+-- cannot: any use that names health with a number reads as one. A potion whose use has no
+-- name has no family, and is compared with nothing.
+function CaerdonFoodDrink:ClassifyPotion(itemID, itemLink)
+    if not itemID then
+        return nil
+    end
+    local known = potionClassifications[itemID]
+    if known then
+        return known
+    end
+    if not IsPotionItem(itemID) then
+        return nil
+    end
+
+    local classification, link = ReadItem(itemID, itemLink)
+    if not classification then
+        return nil
+    end
+    classification.kind = classification.kind == "food" and "healing" or classification.kind == "drink" and "mana" or "both"
+    local spellName, spellID = C_Item.GetItemSpell(link)
+    if type(spellName) == "string" and spellName ~= "" then
+        classification.spellName, classification.spellID = spellName, spellID
+        if classification.kind ~= "both" then
+            classification.family = classification.kind .. ":" .. spellName
+        end
+    end
+    potionClassifications[itemID] = classification
+    return classification
+end
+
+local function IsBetter(candidate, item)
+    if candidate.requiredLevel ~= item.requiredLevel then
+        return candidate.requiredLevel > item.requiredLevel
+    end
+    return candidate.amount > item.amount
+end
+
+local function SlotKey(bag, slot)
+    return bag * 1000 + slot
+end
+
+local function LargestFirst(left, right)
+    if left.count ~= right.count then
+        return left.count > right.count
+    end
+    if left.bag ~= right.bag then
+        return left.bag < right.bag
+    end
+    return left.slot < right.slot
+end
+
+-- Which piles of the carried potions are kept. Per potion: `better`, the pieces of better
+-- potions of its family that the toon carries and can drink. With none better every pile is
+-- kept: the best potion is never outgrown, however much of it there is, and neither is one the
+-- toon cannot drink yet. With POTION_PIECES better none is. Between the two its piles are kept,
+-- the largest first, until they and the better ones make up POTION_PIECES. Returns the slot
+-- keys of the piles that are not kept.
+local function PlanPotions(potions)
+    local playerLevel = UnitLevel("player") or 1
+    local spare = {}
+    for itemID, entry in pairs(potions) do
+        local potion = entry.potion
+        local better = 0
+        if potion.requiredLevel <= playerLevel then
+            for otherID, other in pairs(potions) do
+                if otherID ~= itemID and other.potion.family == potion.family and
+                    other.potion.requiredLevel <= playerLevel and IsBetter(other.potion, potion) then
+                    better = better + other.count
+                end
+            end
+        end
+        entry.better = better
+        table.sort(entry.piles, LargestFirst)
+        local kept = 0
+        for _, pile in ipairs(entry.piles) do
+            pile.kept = better == 0 or better + kept < POTION_PIECES
+            if pile.kept then
+                kept = kept + pile.count
+            else
+                spare[SlotKey(pile.bag, pile.slot)] = true
+            end
+        end
+    end
+    return spare
+end
+
+-- Per family of carried potions the toon can drink, the one at which the pieces, counted from
+-- the best down, reach POTION_PIECES. Every potion of the family below that one has that many
+-- better ones above it, carried or not, and none at or above it has: with the piles that are
+-- not kept (PlanPotions) the bars are all a verdict depends on, so the two are what the
+-- carried signature holds of the potions. Sorted item IDs.
+local function PotionBars(potions)
+    local playerLevel = UnitLevel("player") or 1
+    local families = {}
+    for _, entry in pairs(potions) do
+        local potion = entry.potion
+        if potion.requiredLevel <= playerLevel then
+            local list = families[potion.family]
+            if not list then
+                list = {}
+                families[potion.family] = list
+            end
+            list[#list + 1] = entry
+        end
+    end
+
+    local bars = {}
+    for _, list in pairs(families) do
+        table.sort(list, function(a, b)
+            if IsBetter(a.potion, b.potion) then
+                return true
+            elseif IsBetter(b.potion, a.potion) then
+                return false
+            end
+            return a.potion.itemID < b.potion.itemID
+        end)
+        local pieces = 0
+        for _, entry in ipairs(list) do
+            pieces = pieces + entry.count
+            if pieces >= POTION_PIECES then
+                bars[#bars + 1] = entry.potion.itemID
+                break
+            end
+        end
+    end
+    table.sort(bars)
+    return bars
 end
 
 -- The client's pet functions, for a hunter on a client that has them; nil otherwise.
@@ -311,14 +493,42 @@ local function BuildCarried()
         petEats = petEats or {}
     end
     local candidates = {}
+    local potions = {}
+    local subclasses = {}
 
     for bag = 0, lastBag do
         local slots = C_Container.GetContainerNumSlots(bag) or 0
         for slot = 1, slots do
             local itemID = C_Container.GetContainerItemID(bag, slot)
+            local subclass
+            if itemID then
+                subclass = subclasses[itemID]
+                if subclass == nil then
+                    subclass = ConsumableSubclass(itemID) or false
+                    subclasses[itemID] = subclass
+                end
+            end
+            -- A potion's verdict is its pile's, so every pile of one is noted, with its size.
+            if subclass == POTION_SUBCLASS then
+                local entry = potions[itemID]
+                if not entry then
+                    local potion = CaerdonFoodDrink:ClassifyPotion(itemID, C_Container.GetContainerItemLink(bag, slot))
+                    if potion and potion.family then
+                        entry = { potion = potion, count = 0, better = 0, piles = {} }
+                        potions[itemID] = entry
+                    end
+                end
+                if entry then
+                    local info = C_Container.GetContainerItemInfo(bag, slot)
+                    local count = info and tonumber(info.stackCount) or 1
+                    count = count > 0 and count or 1
+                    entry.count = entry.count + count
+                    entry.piles[#entry.piles + 1] = { bag = bag, slot = slot, count = count }
+                end
+            end
             if itemID and not seen[itemID] then
                 seen[itemID] = true
-                if IsFoodDrinkItem(itemID) then
+                if subclass == FOOD_DRINK_SUBCLASS then
                     local classification = CaerdonFoodDrink:Classify(itemID, C_Container.GetContainerItemLink(bag, slot))
                     if classification then
                         items[itemID] = classification
@@ -357,7 +567,18 @@ local function BuildCarried()
         signature = signature .. "|pet:" .. table.concat(keptIDs, ",")
     end
 
-    return { items = items, signature = signature, petFood = petFood }
+    local spare = PlanPotions(potions)
+    if next(potions) then
+        local spareKeys = {}
+        for key in pairs(spare) do
+            spareKeys[#spareKeys + 1] = key
+        end
+        table.sort(spareKeys)
+        signature = signature .. "|potions:" .. table.concat(PotionBars(potions), ",") ..
+            "|spare:" .. table.concat(spareKeys, ",")
+    end
+
+    return { items = items, signature = signature, petFood = petFood, potions = potions, spare = spare }
 end
 
 local function GetCarried()
@@ -377,26 +598,26 @@ end
 -- Offline Harness).
 function CaerdonFoodDrink:ForgetClassifications()
     wipe(classifications)
+    wipe(potionClassifications)
     carried = nil
     petEats = nil
 end
 
-local function IsBetter(candidate, item)
-    if candidate.requiredLevel ~= item.requiredLevel then
-        return candidate.requiredLevel > item.requiredLevel
-    end
-    return candidate.amount > item.amount
-end
-
--- For the export: whether the item is of the food and drink class at all, and the words a
--- restore line is known by in this client. A food that was not read is one whose tooltip has
--- no line with a number and one of these words.
+-- For the export: whether the item is of the food and drink class at all, or a potion by its
+-- class, and the words a restore line is known by in this client. A food that was not read is
+-- one whose tooltip has no line with a number and one of these words; most potions have none.
+-- With them what the client says of the toon's mana, which no verdict reads: it is there to
+-- show what a toon without mana answers, for a rule about its mana potions that is not written.
 function CaerdonFoodDrink:GetDebugState(itemID)
     local words = RestoreWords()
+    local _, powerToken = UnitPowerType("player")
     return {
         isFoodDrink = itemID ~= nil and IsFoodDrinkItem(itemID) or false,
+        isPotion = itemID ~= nil and IsPotionItem(itemID) or false,
         healthWords = table.concat(words.health, " / "),
         manaWords = table.concat(words.mana, " / "),
+        manaPool = UnitPowerMax("player", Enum.PowerType.Mana),
+        powerToken = powerToken,
     }
 end
 
@@ -475,6 +696,114 @@ function CaerdonFoodDrink:GetItemInfo(itemID, itemLink)
     return info
 end
 
+-- The verdict for one potion, or nil when it is not a potion that restores health or mana (or
+-- not readable yet). bag, slot: where the copy lies, for one in a bag slot; its pile is then
+-- what is judged. Without them, and for a slot that is not carried (the bank), the item is.
+--   isOutdated: mark it sellable
+--   reason: why, in words
+--   betterPieces / piecesKept: how many better potions of its kind are carried, and how many
+--   of a kind are kept, the best first
+--   betterItems: { { potion = classification, count = pieces } }, the best first
+--   piles: { { bag, slot, count, kept } } of the item in the bags, the largest first
+--   pile: the one of them this copy is, nil for a copy that is none
+function CaerdonFoodDrink:GetPotionInfo(itemID, itemLink, bag, slot)
+    local item = self:ClassifyPotion(itemID, itemLink)
+    if not item then
+        return nil
+    end
+
+    local info = {
+        isOutdated = false,
+        kind = item.kind,
+        amount = item.amount,
+        spellName = item.spellName,
+        spellID = item.spellID,
+        requiredLevel = item.requiredLevel,
+        itemLevel = item.itemLevel,
+        text = item.text,
+        piecesKept = POTION_PIECES,
+        betterPieces = 0,
+        betterItems = {},
+        piles = {}
+    }
+
+    local playerLevel = UnitLevel("player") or 1
+    if item.kind == "both" then
+        info.reason = "restores health and mana; left alone"
+        return info
+    end
+    if not item.family then
+        info.reason = "its use names no spell, so nothing says which potions are of its kind; left alone"
+        return info
+    end
+    if item.isCraftingReagent then
+        info.reason = "crafting reagent"
+        return info
+    end
+    if item.requiredLevel > playerLevel then
+        info.reason = "not usable yet"
+        return info
+    end
+
+    local potions = GetCarried().potions
+    for otherID, entry in pairs(potions) do
+        local other = entry.potion
+        if otherID ~= itemID and other.family == item.family and other.requiredLevel <= playerLevel and
+            IsBetter(other, item) then
+            info.betterPieces = info.betterPieces + entry.count
+            info.betterItems[#info.betterItems + 1] = entry
+        end
+    end
+    table.sort(info.betterItems, function(a, b)
+        if IsBetter(a.potion, b.potion) then
+            return true
+        elseif IsBetter(b.potion, a.potion) then
+            return false
+        end
+        return a.potion.itemID < b.potion.itemID
+    end)
+
+    local own = potions[itemID]
+    if own then
+        info.piles = own.piles
+        if bag ~= nil and slot ~= nil then
+            for _, pile in ipairs(own.piles) do
+                if pile.bag == bag and pile.slot == slot then
+                    info.pile = pile
+                    break
+                end
+            end
+        end
+    end
+
+    if info.betterPieces == 0 then
+        info.reason = "nothing better of this kind in the bags"
+    elseif info.betterPieces >= POTION_PIECES then
+        info.isOutdated = true
+        info.reason = string.format("%d better of this kind in the bags", info.betterPieces)
+    elseif info.pile and not info.pile.kept then
+        info.isOutdated = true
+        info.reason = string.format("%d better of this kind in the bags, and larger piles of its own make up the %d kept",
+            info.betterPieces, POTION_PIECES)
+    elseif info.pile then
+        info.reason = string.format("%d better of this kind in the bags; this pile is one that makes up the %d kept",
+            info.betterPieces, POTION_PIECES)
+    else
+        info.reason = string.format("%d better of this kind in the bags, and it takes %d", info.betterPieces, POTION_PIECES)
+    end
+    return info
+end
+
+-- For the status cache's key: "|o" for a bag slot whose potion pile is outgrown while other
+-- piles of the same potion are kept, nil for any other. Two piles of one potion share a link,
+-- and such a pile does not share its verdict with the ones kept.
+function CaerdonFoodDrink:PotionPileKeyPart(itemID, bag, slot)
+    if not itemID or bag == nil or slot == nil or not IsPotionItem(itemID) then
+        return nil
+    end
+    return GetCarried().spare[SlotKey(bag, slot)] and "|o" or nil
+end
+
 -- Whether the item is one of the kinds kept for a hunter's pet (ChoosePetFood). Raw meat is no
 -- food to this module, so the ingredient rule asks before it calls one outgrown or one to
 -- send. False where nothing is known of a pet.
@@ -534,15 +863,16 @@ end
 -- Buying or looting a better stack changes the verdict for the stacks already in the bags, and
 -- only the slot that changed is redrawn. Refresh everything when the carried set changes. The
 -- kinds kept for the pet are part of that set: they change with the counts, and with the pet
--- (another one, or the first one seen this session).
+-- (another one, or the first one seen this session). So is, per kind of potion, the one below
+-- which the potions are outgrown (PotionBars), which changes with the counts too.
 local eventFrame = CreateFrame("Frame")
 eventFrame:RegisterEvent("BAG_UPDATE_DELAYED")
 eventFrame:RegisterUnitEvent("UNIT_PET", "player")
 eventFrame:SetScript("OnEvent", function()
     -- The ingredient rule reads the kinds kept for the pet as well (IsKeptForPet).
     local iconConfig = CaerdonWardrobeConfig and CaerdonWardrobeConfig.Icon
-    if not (iconConfig and (iconConfig.ShowOutdatedFood or iconConfig.ShowOutgrownIngredients or
-            iconConfig.ShowIngredientsForOtherToons)) then
+    if not (iconConfig and (iconConfig.ShowOutdatedFood or iconConfig.ShowOutgrownPotions or
+            iconConfig.ShowOutgrownIngredients or iconConfig.ShowIngredientsForOtherToons)) then
         return
     end
     local previous = carried

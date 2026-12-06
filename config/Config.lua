@@ -271,6 +271,9 @@ function CaerdonWardrobeConfigMixin:OnEvent(event, ...)
         if CaerdonWardrobeConfig.Icon.ShowOutdatedFood == nil then
             CaerdonWardrobeConfig.Icon.ShowOutdatedFood = NS:GetDefaultConfig().Icon.ShowOutdatedFood
         end
+        if CaerdonWardrobeConfig.Icon.ShowOutgrownPotions == nil then
+            CaerdonWardrobeConfig.Icon.ShowOutgrownPotions = NS:GetDefaultConfig().Icon.ShowOutgrownPotions
+        end
         if CaerdonWardrobeConfig.Icon.ShowRecipesForOtherToons == nil then
             CaerdonWardrobeConfig.Icon.ShowRecipesForOtherToons = NS:GetDefaultConfig().Icon.ShowRecipesForOtherToons
         end
@@ -306,6 +309,15 @@ function CaerdonWardrobeConfigMixin:OnEvent(event, ...)
         end
         if CaerdonWardrobeConfig.Tooltip.ShowSetBonusChanges == nil then
             CaerdonWardrobeConfig.Tooltip.ShowSetBonusChanges = NS:GetDefaultConfig().Tooltip.ShowSetBonusChanges
+        end
+        if CaerdonWardrobeConfig.Tooltip.ShowToonsWithCopy == nil then
+            CaerdonWardrobeConfig.Tooltip.ShowToonsWithCopy = NS:GetDefaultConfig().Tooltip.ShowToonsWithCopy
+        end
+        if CaerdonWardrobeConfig.Tooltip.ShowQuestNames == nil then
+            CaerdonWardrobeConfig.Tooltip.ShowQuestNames = NS:GetDefaultConfig().Tooltip.ShowQuestNames
+        end
+        if CaerdonWardrobeConfig.Tooltip.ShowQuestTotal == nil then
+            CaerdonWardrobeConfig.Tooltip.ShowQuestTotal = NS:GetDefaultConfig().Tooltip.ShowQuestTotal
         end
         if not CaerdonWardrobeConfig.Auction then
             CaerdonWardrobeConfig.Auction = {}
@@ -554,6 +566,9 @@ function NS:GetDefaultConfig()
             -- its upgrade track or converted at the Catalyst (CaerdonTransformLooks.lua).
             ShowLooksAfterChange = true,
             ShowOutdatedFood = true,
+            -- The sell icon on a healing or mana potion once enough better ones of its kind
+            -- are carried (CaerdonFoodDrink.lua).
+            ShowOutgrownPotions = true,
             ShowRecipesForOtherToons = true,
             -- The sell icon on a recipe bound to the toon that is of a primary profession it
             -- has not, once both of its primary profession slots are taken. Off for a player
@@ -643,7 +658,14 @@ function NS:GetDefaultConfig()
             -- makes them. Off: they give way where the addon has a verdict of its own.
             KeepPawnUpgradeNotes = false,
             -- The line under a piece that would bring or end a set bonus of what is worn.
-            ShowSetBonusChanges = true
+            ShowSetBonusChanges = true,
+            -- Among the rows that name toons (ShowRecipeLearners), those of the toons that already
+            -- have a copy. Off: they only say why an item has no mail icon.
+            ShowToonsWithCopy = false,
+            -- The rows that name the quests an item with the quest icon is for.
+            ShowQuestNames = true,
+            -- The row that says how many of it the toon has of what those quests take.
+            ShowQuestTotal = true
         }
     }
 end

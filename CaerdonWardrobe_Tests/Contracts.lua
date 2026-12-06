@@ -1746,18 +1746,22 @@ T.Contract({
 --     with the client's two numbers.
 -- A food's restore line has no format string behind it; what the food code made of each food
 -- carried is kept beside its line (kind, amount), and a food it could not read is listed.
+-- A healing or mana potion's line is read the same way: what was made of each one carried is
+-- kept with its use spell's name, which is what says two potions are of one kind. Most
+-- potions restore neither, so one that was not read is nothing to list.
 -- Added to over the runs. A toon that carries none of these answers nothing, and says so.
 
 local READ_BACK_EXAMPLES = 6
 
 local function MergeReadBack(old, new)
     local merged = old
-    for _, key in ipairs({ "items", "skillLines", "bags", "durabilityLines", "foods", "foodsNotRead" }) do
+    for _, key in ipairs({ "items", "skillLines", "bags", "durabilityLines", "foods", "foodsNotRead", "potions" }) do
         merged[key] = (old[key] or 0) + (new[key] or 0)
     end
     merged.locale = new.locale or old.locale
     merged.formats = new.formats or old.formats
-    for _, key in ipairs({ "skillExamples", "bagExamples", "durabilityExamples", "foodExamples", "notReadExamples" }) do
+    for _, key in ipairs({ "skillExamples", "bagExamples", "durabilityExamples", "foodExamples", "notReadExamples",
+        "potionExamples" }) do
         merged[key] = merged[key] or {}
         for _, example in ipairs(new[key] or {}) do
             if #merged[key] < READ_BACK_EXAMPLES and not HasExample(merged[key], example) then
@@ -1779,8 +1783,8 @@ T.Contract({
         if #slots == 0 then
             return "skip", "needs items in the bags"
         end
-        local counts = { skillLines = 0, bags = 0, durabilityLines = 0, foods = 0, foodsNotRead = 0 }
-        local examples = { skill = {}, bag = {}, durability = {}, food = {}, notRead = {} }
+        local counts = { skillLines = 0, bags = 0, durabilityLines = 0, foods = 0, foodsNotRead = 0, potions = 0 }
+        local examples = { skill = {}, bag = {}, durability = {}, food = {}, notRead = {}, potion = {} }
         local function Example(kind, text)
             local list = examples[kind]
             if #list < READ_BACK_EXAMPLES and not HasExample(list, text) then
@@ -1790,6 +1794,7 @@ T.Contract({
         local SKILL = Enum.TooltipDataUsageRequirementType and Enum.TooltipDataUsageRequirementType.Skill
         local REQUIREMENT = Enum.TooltipDataLineType.UsageRequirement
         local FOOD_DRINK = Enum.ItemConsumableSubclass and Enum.ItemConsumableSubclass.Fooddrink or 5
+        local POTION = Enum.ItemConsumableSubclass and Enum.ItemConsumableSubclass.Potion or 1
 
         local function ReadBag(itemID, link, where)
             local info = CaerdonBagSlots:GetItemInfo(itemID, link)
@@ -1844,6 +1849,15 @@ T.Contract({
                 end
             end
 
+            if classID == Enum.ItemClass.Consumable and subClassID == POTION and link and CaerdonFoodDrink.ClassifyPotion then
+                local potion = CaerdonFoodDrink:ClassifyPotion(itemID, link)
+                if potion then
+                    counts.potions = counts.potions + 1
+                    Example("potion", ("\"%s\" is %s, %s, by the use spell \"%s\""):format(tostring(potion.text),
+                        tostring(potion.kind), tostring(potion.amount), tostring(potion.spellName)))
+                end
+            end
+
             -- The durability line of the slot's tooltip.
             local current, maximum = C_Container.GetContainerItemDurability(where.bag, where.slot)
             if type(current) == "number" and type(maximum) == "number" and maximum > 0 then
@@ -1892,6 +1906,7 @@ T.Contract({
         c:Note("durabilityExamples", examples.durability)
         c:Note("foodExamples", examples.food)
         c:Note("notReadExamples", examples.notRead)
+        c:Note("potionExamples", examples.potion)
         if counts.skillLines + counts.bags + counts.durabilityLines == 0 then
             return "info", "nothing here is written from a format string the addon reads back"
         end

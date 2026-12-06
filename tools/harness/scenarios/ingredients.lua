@@ -205,10 +205,16 @@ return function(H, S)
             world.details[tostring(reason)] = detail
             return refreshItems(self, reason, detail, ...)
         end
-        -- The lines the addon adds to the item's tooltip about other toons.
+        -- The rows the addon adds to the item's tooltip about other toons: "icon name => fact",
+        -- the icons as words (H.PlainRowIcons). world.rowGreen: whether the last row's name was
+        -- green.
         function world.TooltipLines(itemID)
             local tooltip = { lines = {} }
-            function tooltip:AddLine(line) self.lines[#self.lines + 1] = line end
+            function tooltip:AddLine(line) self.lines[#self.lines + 1] = H.PlainRowIcons(line) end
+            function tooltip:AddDoubleLine(left, right, r, g, b)
+                self.lines[#self.lines + 1] = H.PlainRowIcons(left) .. " => " .. H.PlainRowIcons(right)
+                world.rowGreen = g == 1 and r ~= 1
+            end
             namespace.Tooltip:AddIngredientUsers(tooltip, world.Item(itemID))
             return table.concat(tooltip.lines, " | ")
         end
@@ -217,7 +223,11 @@ return function(H, S)
         -- known: the tooltip carries the client's "Already known" line.
         function world.TooltipLinesFor(itemID, known)
             local tooltip = { lines = {} }
-            function tooltip:AddLine(line) self.lines[#self.lines + 1] = line end
+            function tooltip:AddLine(line) self.lines[#self.lines + 1] = H.PlainRowIcons(line) end
+            function tooltip:AddDoubleLine(left, right, r, g, b)
+                self.lines[#self.lines + 1] = H.PlainRowIcons(left) .. " => " .. H.PlainRowIcons(right)
+                world.rowGreen = g == 1 and r ~= 1
+            end
             function tooltip:GetPrimaryTooltipData()
                 return { lines = known and { { type = env.Enum.TooltipDataLineType.UsageRequirement,
                     requirementType = env.Enum.TooltipDataUsageRequirementType.NotAlreadyKnown } } or {} }
@@ -713,9 +723,9 @@ return function(H, S)
                 "caps: a toon below the cap lacks it, and below the rank the book asks for cannot learn it yet")
             Equal(book:GetUnneededRecipeStatus({ alreadyKnown = true }), "send",
                 "caps: one to send all the same: the ledger keeps a second copy from being sent while the toon waits")
-            Equal(world.TooltipLinesFor(BOOK, true), "Needs Cooking 125 first: Dorn (Cooking 100)",
+            Equal(world.TooltipLinesFor(BOOK, true), "(gear) Dorn => Cooking 100/125",
                 "caps: the tooltip of a book this toon knows says what the other toon needs")
-            Equal(world.TooltipLinesFor(BOOK, false), "Needs Cooking 125 first: Dorn (Cooking 100)",
+            Equal(world.TooltipLinesFor(BOOK, false), "(gear) Dorn => Cooking 100/125",
                 "caps: and so does the tooltip of one it does not know, since it is why the icon is there")
             recipeSection = world.Section(BOOK, "[Recipe]")
             Check(Has(recipeSection, "    Dorn (rank 100): lacks it (its recorded cap 150 is below the cap the item gives, 225): " ..
@@ -726,7 +736,7 @@ return function(H, S)
             dornRank.skillLevel = 125
             Equal(Lists(), "missing 1, too low 0, unknown 0, not in list 0", "caps: at the rank the book asks for it can learn it")
             Equal(book:GetUnneededRecipeStatus({ alreadyKnown = true }), "send", "caps: and the book is one to send")
-            Equal(world.TooltipLinesFor(BOOK, true), "Could be learned by: Dorn (Cooking 125)", "caps: with the toon in the tooltip")
+            Equal(world.TooltipLinesFor(BOOK, true), "(mail) Dorn => Cooking 125", "caps: with the toon in the tooltip")
             -- A recording made on one of several skill lines says nothing about the profession's cap.
             dornRecording.line = "Outland Cooking"
             Equal(Lists(), "missing 0, too low 0, unknown 0, not in list 1", "caps: a cap of one skill line of several is not compared")
@@ -749,7 +759,7 @@ return function(H, S)
             ITEMS[PATTERN].tooltip = { { text = "Requires Cooking (120)", type = lineTypes.UsageRequirement, requirementType = SKILL } }
             Equal(pattern:GetUnneededRecipeStatus({ alreadyKnown = true }), "send",
                 "rank: a recipe the other toon's rank is too low for is one to send as well")
-            Equal(world.TooltipLinesFor(PATTERN, true), "Needs Cooking 120 first: Dorn (Cooking 100)", "rank: and its tooltip says what it waits for")
+            Equal(world.TooltipLinesFor(PATTERN, true), "(gear) Dorn => Cooking 100/120", "rank: and its tooltip says what it waits for")
             -- The ledger: the other toon has a copy in its bags as they were last seen, so a
             -- second one is not sent. This toon knows the recipe, so the spare is one to sell.
             local realmKey = world.env.CaerdonAPI:GetRealmKey()
@@ -757,7 +767,11 @@ return function(H, S)
             Equal(pattern:GetUnneededRecipeStatus({ alreadyKnown = true }), "sellable",
                 "ledger: a recipe the other toon already carries is not one to send, and a known one is a spare to sell")
             Equal(pattern:GetUnneededRecipeStatus({ alreadyKnown = false }), nil, "ledger: one this toon does not know is left as it is")
-            Equal(world.TooltipLinesFor(PATTERN, true), "Already has one to learn: Dorn (Cooking 100)", "ledger: and the tooltip says the toon has one")
+            -- A toon that has a copy has no row as the settings start: it only says why the
+            -- item has no mail icon.
+            Equal(world.TooltipLinesFor(PATTERN, true), "", "ledger: and the tooltip has no row for the toon that has one")
+            world.env.CaerdonWardrobeConfig.Tooltip.ShowToonsWithCopy = true
+            Equal(world.TooltipLinesFor(PATTERN, true), "(has) Dorn => has one", "ledger: with those rows switched on it says the toon has one")
             Check(Has(world.Section(PATTERN, "[Recipe]"), "    Ledger, Dorn: 1 in its bags, 0 in its bank, 0 in its mailbox, 0 sent to it: it has a copy"),
                 "ledger: the export says what the ledger has of it with that toon")
             local ledgerSection = world.Section(PATTERN, "[Ledger]")
@@ -765,7 +779,7 @@ return function(H, S)
                 "ledger: and the export of any item has the ledger's section, with what the client counts of the item")
             dornRank.skillLevel = 120
             Equal(pattern:GetUnneededRecipeStatus({ alreadyKnown = true }), "sellable", "ledger: the same for a toon at the rank")
-            Equal(world.TooltipLinesFor(PATTERN, true), "Already has one to learn: Dorn (Cooking 120)", "ledger: with the same line")
+            Equal(world.TooltipLinesFor(PATTERN, true), "(has) Dorn => has one", "ledger: with the same line")
             -- One on its way counts as one it has; a note older than a mail lives does not.
             world.env.CaerdonLedgerData[realmKey].Dorn = { bags = {}, mail = {}, sent = { [PATTERN] = { { count = 1, at = world.env.time(), from = "Zzyxa" } } } }
             Equal(pattern:GetUnneededRecipeStatus({ alreadyKnown = true }), "sellable", "ledger: a copy sent to it counts")
@@ -864,7 +878,7 @@ return function(H, S)
             Equal(world.Status(BOAR), "send", "send: without the quest it is one to send again")
             Equal(world.Status(PATTERN), "send", "send: and so is the recipe")
         end
-        Equal(world.TooltipLines(BOAR), "Gives skill to: Dorn (Cooking 100)", "send: the tooltip names the toon, with its saved rank")
+        Equal(world.TooltipLines(BOAR), "(mail) Dorn => Cooking 100", "send: the tooltip names the toon, with its saved rank")
         Equal(world.TooltipLines(WOLF), "", "send: and says nothing where nothing is to send")
         local info = world.Info(BOAR)
         Equal(info and info.others[1].reading, "known, gives skill until rank 120", "send: read by the other toon's saved rank")
@@ -1021,8 +1035,10 @@ return function(H, S)
         iconConfig.IngredientsForOtherToons = "any"
         world.env.CaerdonWardrobe:RefreshItems("test")
         Equal(world.Status(WOLF), "send", "any use: one the other toon knows a recipe for is one to send")
-        Equal(world.TooltipLines(WOLF), "Used in recipes of: Dorn (Cooking 100)", "any use: and the tooltip says which kind of use")
-        Equal(world.TooltipLines(BOAR), "Gives skill to: Dorn (Cooking 100)", "any use: a toon that gets skill is named once")
+        Equal(world.TooltipLines(WOLF), "(mail) Dorn => Cooking 100, no skill", "any use: and the tooltip says which kind of use")
+        Check(world.rowGreen == false, "any use: in gray")
+        Equal(world.TooltipLines(BOAR), "(mail) Dorn => Cooking 100", "any use: a toon that gets skill is named once")
+        Check(world.rowGreen == true, "any use: in green")
         iconConfig.IngredientsForOtherToons = "skill"
 
         -- The option off: other toons are not looked at.

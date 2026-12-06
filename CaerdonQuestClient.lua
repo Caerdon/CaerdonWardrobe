@@ -309,6 +309,17 @@ function Client:GetFacts(questID)
     return nil, Ask(questID)
 end
 
+-- The level of a quest whose data the client holds, for showing it (the tooltip's quest
+-- lines): nothing is asked for, kept or counted. A quest in the log always has its data. nil
+-- where the client holds none.
+function Client:GetLevelHeld(questID)
+    if type(questID) ~= "number" or questID <= 0 or not IsSupported() or HaveQuestData(questID) ~= true then
+        return nil
+    end
+    local level = C_QuestLog.GetQuestDifficultyLevel(questID)
+    return type(level) == "number" and level > 0 and level or nil
+end
+
 -- The objectives the client has for a quest, in the log or not: the list
 -- C_QuestLog.GetQuestObjectives gives, each with its type, its text and how many it asks for
 -- (numRequired). Both clients give it for a quest that is not in the log once they hold the

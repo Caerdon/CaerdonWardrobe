@@ -1301,6 +1301,19 @@ end
 -- How many levels ahead of the toon a quest still counts as coming, by the player's setting
 -- (a large number for "any"). For a quest's item no quest is known for, whose own required
 -- level is all there is to go by (CaerdonItemMixin:IsQuestItemBeyondRange).
+-- How many of an item the toon holds where a quest's count is made up from: its bags and its
+-- banks, as the count in GetItemQuestInfo asks. For showing it beside what the quests take.
+function CaerdonQuestItems:GetHeldCount(itemID)
+    local owned = itemID and C_Item.GetItemCount(itemID, true, false, true, true)
+    return type(owned) == "number" and owned or 0
+end
+
+-- The level of a quest in the log, for showing it: the client's, which has the data of every
+-- quest in the log. nil where it has none.
+function CaerdonQuestItems:GetLogQuestLevel(questID)
+    return QuestClient:GetLevelHeld(questID)
+end
+
 function CaerdonQuestItems:GetUpcomingLevelWindow()
     return (UpcomingSettings())
 end
@@ -1329,6 +1342,12 @@ end
 --                  not in the log, or else AllTheThings' cost) and none of them can be done
 --                  again. nil where one of them does not say, so that nothing is
 --                  known to be left over (CaerdonQuestPiles)
+--   neededAtLeast  where needed is nil: what the quests that do say take between them, one
+--                  turn of a quest that can be done again counted, and for a quest that takes
+--                  the item only as what its own items are made of, what that comes to at the
+--                  least (countAtLeast on the quest's entry: AllTheThings, GetMadeCount). The
+--                  least to keep; nothing is judged by it, the tooltip's last row has it
+--                  ("7/65+")
 --   starts         the item is one to act on: it starts a quest the toon has neither done nor
 --                  taken and can take (startable; or, for the quest the client names for a
 --                  copy in a bag slot, one that is not kept out by the player's options,
@@ -1503,7 +1522,7 @@ function CaerdonQuestItems:GetItemQuestInfo(itemID, itemName, startsQuestID)
     if info.hasQuestValue then
         local logCounts = itemName and questLog.itemCounts[itemName]
         local held = nil
-        local needed, known = 0, true
+        local needed, known, atLeast = 0, true, 0
         for _, entry in ipairs(info.quests) do
             if entry.isActive or (entry.eligible and showUpcoming) then
                 entry.counts = true
@@ -1536,6 +1555,12 @@ function CaerdonQuestItems:GetItemQuestInfo(itemID, itemName, startsQuestID)
                 end
                 -- Asked only where a count is there to be bounded by it.
                 entry.takesForEver = count ~= nil and (entry.repeating or CanBeDoneAgain(entry.questID))
+                -- No count of its own: the item may be what the quest's items are made of,
+                -- which gives a least and no more, so no number is known all the same.
+                if not count and not entry.countPending then
+                    entry.countAtLeast = SecondSource:GetMadeCount(entry.questID, itemID)
+                end
+                atLeast = atLeast + (count or entry.countAtLeast or 0)
                 if count and not entry.takesForEver then
                     needed = needed + count
                 else
@@ -1545,6 +1570,8 @@ function CaerdonQuestItems:GetItemQuestInfo(itemID, itemName, startsQuestID)
         end
         if known and needed > 0 then
             info.needed = needed
+        elseif atLeast > 0 then
+            info.neededAtLeast = atLeast
         end
     end
 

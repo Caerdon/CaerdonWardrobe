@@ -163,7 +163,11 @@ return function(H, S)
     local function TooltipLines(namespace, item)
         local tooltip = { lines = {} }
         function tooltip:AddLine(text, r, g, b)
-            self.lines[#self.lines + 1] = { text = text, green = g == 1 }
+            self.lines[#self.lines + 1] = { text = H.PlainRowIcons(text), green = g == 1 }
+        end
+        -- A row: "icon name => fact", the icons as words (H.PlainRowIcons).
+        function tooltip:AddDoubleLine(left, right, r, g, b)
+            self.lines[#self.lines + 1] = { text = H.PlainRowIcons(left) .. " => " .. H.PlainRowIcons(right), green = g == 1 }
         end
         namespace.Tooltip:AddTaughtLearners(tooltip, item)
         return tooltip.lines
@@ -407,14 +411,20 @@ return function(H, S)
         hunter, known, hunterWorld, namespace = Login(flavor, HUNTER, crowd)
         status, item = Status(hunter, MAGE_BOOK)
         Equal(status, "send", label .. "tooltip: with toons that lack it the book is one to send")
+        -- The toons that have a copy have no row as the settings start.
         local lines = TooltipLines(namespace, item)
-        Equal(#lines, 6, label .. "tooltip: five toons and a line for the rest")
-        Check(lines[1].text == "Could be learned by: Toon2" and lines[1].green, label .. "tooltip: first who can learn it now, in green: " .. tostring(lines[1].text))
-        Equal(lines[2].text, "Could be learned at a later level by: Toon1 (level 11)", label .. "tooltip: then who can later, with its level")
-        Equal(lines[3].text, "Could be learned at a later level by: Toon6 (level 16)", label .. "tooltip: each on a line")
-        Equal(lines[4].text, MAGE.name .. " already has one (on its way to it)", label .. "tooltip: then who has a copy, and where: sent to the mage")
-        Equal(lines[5].text, "Toon5 already has one (in its mailbox)", label .. "tooltip: in a mailbox")
-        Equal(lines[6].text, "and 1 more of your toons", label .. "tooltip: the one with a copy in its bags is the one more")
+        Equal(#lines, 3, label .. "tooltip: three toons that lack it, and none that has a copy")
+        Check(lines[1].text == "(mail) Toon2 => (nothing)" and lines[3].text == "(gear) Toon6 => level 16",
+            label .. "tooltip: who can learn it, now and later: " .. tostring(lines[1].text) .. " | " .. tostring(lines[3].text))
+        hunter.env.CaerdonWardrobeConfig.Tooltip.ShowToonsWithCopy = true
+        lines = TooltipLines(namespace, item)
+        Equal(#lines, 6, label .. "tooltip: with those rows switched on, five toons and a line for the rest")
+        Check(lines[1].text == "(mail) Toon2 => (nothing)" and lines[1].green, label .. "tooltip: first who can learn it now, in green: " .. tostring(lines[1].text))
+        Equal(lines[2].text, "(gear) Toon1 => level 11", label .. "tooltip: then who can later, with its level")
+        Equal(lines[3].text, "(gear) Toon6 => level 16", label .. "tooltip: each on a line")
+        Equal(lines[4].text, "(has) " .. MAGE.name .. " => on its way to it", label .. "tooltip: then who has a copy, and where: sent to the mage")
+        Equal(lines[5].text, "(has) Toon5 => in its mailbox", label .. "tooltip: in a mailbox")
+        Equal(lines[6].text, "( ) and 1 more of your toons", label .. "tooltip: the one with a copy in its bags is the one more")
         Check(not lines[2].green and not lines[4].green, label .. "tooltip: only the first kind is green")
         Equal(#TooltipLines(namespace, select(2, Status(hunter, PLAIN_POTION))), 0, label .. "tooltip: nothing on an item no toon answered for")
         Equal(#TooltipLines(namespace, select(2, Status(hunter, BOUND_MAGE_BOOK))), 0, label .. "tooltip: nothing on a book that cannot be handed over")
@@ -447,10 +457,13 @@ return function(H, S)
         Equal(status, "collected", label .. "own copy: with one in the bags, another copy has no star")
         Equal(Held(hunter, HUNTER_BOOK), "own", label .. "own copy: the copy it holds keeps its star")
         local ownLines = {}
-        local ownTooltip = { AddLine = function(_, text) ownLines[#ownLines + 1] = text end,
+        local ownTooltip = { AddLine = function(_, text) ownLines[#ownLines + 1] = H.PlainRowIcons(text) end,
+            AddDoubleLine = function(_, left, right)
+                ownLines[#ownLines + 1] = H.PlainRowIcons(left) .. " => " .. H.PlainRowIcons(right)
+            end,
             GetPrimaryTooltipData = function() return { lines = {} } end }
         namespace.Tooltip:AddOwnCopies(ownTooltip, item)
-        Equal(ownLines[1], "You already have one to learn (in your bags)", label .. "own copy: the other copy's tooltip says why")
+        Equal(ownLines[1], "(has) You have one to learn => in your bags", label .. "own copy: the other copy's tooltip says why")
         ownLines = {}
         ownTooltip.GetPrimaryTooltipData = function() return { lines = {}, guid = "Item-1-0-1" } end
         namespace.Tooltip:AddOwnCopies(ownTooltip, item)
@@ -488,7 +501,7 @@ return function(H, S)
         ownLines = {}
         ownTooltip.GetPrimaryTooltipData = function() return { lines = {} } end
         namespace.Tooltip:AddOwnCopies(ownTooltip, item)
-        Equal(ownLines[1], "You already have one to learn (on its way to your mailbox)", label .. "bought: and its tooltip says one is on its way")
+        Equal(ownLines[1], "(has) You have one to learn => on its way to your mailbox", label .. "bought: and its tooltip says one is on its way")
         -- The mailbox opened: the copy is counted there, and the note is let go.
         hunterWorld.inbox = { { { HIGH_HUNTER_BOOK, 1 } } }
         hunter:Fire("MAIL_INBOX_UPDATE")
@@ -588,7 +601,7 @@ return function(H, S)
         ownLines = {}
         ownTooltip.GetPrimaryTooltipData = function() return { lines = {} } end
         namespace.Tooltip:AddOwnCopies(ownTooltip, item)
-        Equal(ownLines[1], "You already have one to send (on its way to your mailbox)", label .. "enough: and the other copy's tooltip says why")
+        Equal(ownLines[1], "(has) You have one to send => on its way to your mailbox", label .. "enough: and the other copy's tooltip says why")
         Equal(#ownLines, 1, label .. "enough: in one line")
         core.RefreshItems = plainRefresh
 
@@ -618,7 +631,7 @@ return function(H, S)
         Equal(Held(hunter, MAGE_BOOK), "send", label .. "enough: the copies it holds keep theirs")
         ownLines = {}
         namespace.Tooltip:AddOwnCopies(ownTooltip, item)
-        Equal(ownLines[1], "You already have 3 to send", label .. "enough: the tooltip says how many it has")
+        Equal(ownLines[1], "(has) You have 3 to send => (nothing)", label .. "enough: the tooltip says how many it has")
         hunterWorld.bags = { MAGE_BOOK }
         hunter:Fire("BAG_UPDATE_DELAYED")
         hunter:Tick(4, 1)

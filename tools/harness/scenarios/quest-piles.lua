@@ -29,6 +29,10 @@ return function(H, S)
     local ON_USE = 44
     local ELIXIR, PLAIN, CLOTH, CHARM, TOKEN, FANG, RELIC = 5997, 996001, 996002, 996003, 996004, 996005, 996006
     local SILK = 996007
+    local HIDE, NOTE, BEAD = 996008, 996009, 996010
+    -- Soil that one quest takes five of and that another quest's grain is made of, two a try:
+    -- the grain comes out of a casing, the casing out of a pouch that costs two soil.
+    local SOIL, GRAIN, POUCH, CASING, SEEDS = 996011, 996012, 996013, 996014, 996015
     local function Elixir(name)
         return { name = name, quality = 1, level = 5, minLevel = 1, type = "Consumable", subType = "Elixirs",
             stack = 20, equipLoc = "INVTYPE_NON_EQUIP_IGNORE", price = 5, classID = 0, subClassID = 2, bindType = 0,
@@ -59,11 +63,20 @@ return function(H, S)
             tooltip = { { text = "Quest Item", type = 20, bonding = 0 } } },
     }
 
+    ITEMS[SOIL] = Goods("Marsh Soil")
+    ITEMS[GRAIN] = Goods("Marsh Grain")
+
     -- A trade good a quest takes two of and another toon's recipe takes (the mock values of
     -- scenarios/ingredients.lua).
     ITEMS[SILK] = { name = "Camp Silk", quality = 1, level = 20, minLevel = 0, type = "Tradeskill", subType = "Cloth",
         stack = 20, equipLoc = "INVTYPE_NON_EQUIP_IGNORE", price = 10, classID = 7, subClassID = 5, bindType = 0,
         tooltip = {} }
+
+    -- For the tooltip's quest lines: taken by a quest that asks for a level the toon has not,
+    -- started by nothing but the item itself, and taken by five quests.
+    ITEMS[HIDE] = Goods("Thick Hide")
+    ITEMS[NOTE] = Goods("Torn Note")
+    ITEMS[BEAD] = Goods("Glass Bead")
 
     local BANK = 6
 
@@ -85,7 +98,19 @@ return function(H, S)
             objectives = { [3] = { { RELIC } } } },
         [8107] = { name = "Silk for the Camp", requiredLevel = 4, questLevel = 8, startedBy = { { 17 } },
             objectives = { [3] = { { SILK } } } },
+        [8108] = { name = "Hides for Later", requiredLevel = 12, questLevel = 14, startedBy = { { 18 } },
+            objectives = { [3] = { { HIDE } } } },
+        [8109] = { name = "A Torn Note", requiredLevel = 4, questLevel = 8, startedBy = { [3] = { NOTE } } },
+        -- The grain is the objective; the soil is only needed along the way.
+        [8116] = { name = "Grain Research", requiredLevel = 4, questLevel = 8, startedBy = { { 26 } },
+            objectives = { [3] = { { GRAIN } } }, requiredSourceItems = { SOIL } },
+        [8117] = { name = "Soil Samples", requiredLevel = 4, questLevel = 8, startedBy = { { 27 } },
+            objectives = { [3] = { { SOIL } } } },
     }
+    for index = 1, 5 do
+        QUESTIE[8110 + index] = { name = "Beads " .. index, requiredLevel = 4, questLevel = 8, startedBy = { { 20 + index } },
+            objectives = { [3] = { { BEAD } } } }
+    end
     -- AllTheThings' quests: what is handed in is the quest's cost, with a count.
     local function Quest(questID, fields)
         fields.questID = questID
@@ -100,7 +125,13 @@ return function(H, S)
         [8105] = Quest(8105, { cost = { { "i", RELIC, 1 } }, lvl = 4 }),
         [8106] = Quest(8106, { cost = { { "i", CHARM, 1 } }, lvl = 4 }),
         [8107] = Quest(8107, { cost = { { "i", SILK, 2 } }, lvl = 4 }),
+        [8108] = Quest(8108, { cost = { { "i", HIDE, 3 } }, lvl = 12 }),
+        [8116] = Quest(8116, { cost = { { "i", GRAIN, 10 } }, lvl = 4 }),
+        [8117] = Quest(8117, { cost = { { "i", SOIL, 5 } }, lvl = 4 }),
     }
+    for index = 1, 5 do
+        ATT[8110 + index] = Quest(8110 + index, { cost = { { "i", BEAD, 1 } }, lvl = 4 })
+    end
 
     -- The client's objectives for quest 1581, as a Forever client gave them.
     local BLADELEAF_OBJECTIVES = {
@@ -114,7 +145,7 @@ return function(H, S)
     -- tooltip feature loaded), change (the settings), noATT (AllTheThings is not installed), objectives (the
     -- client's objectives for quests that are not in the log; without them it names none),
     -- lacks ([quest] = "answers" or "refuses": the client does not hold the quest's data and
-    -- is asked for it).
+    -- is asked for it), levels ([quest] = the level the client says it has; 8 without).
     local function World(flavor, questie, slots, options)
         options = options or {}
         local change = options.change
@@ -212,6 +243,10 @@ return function(H, S)
                 table.insert(caches.itemIDAsCost[entry[2]], quest)
             end
         end
+        -- The grain as AllTheThings lists it: inside a casing, inside a pouch with a cost.
+        local pouch = { itemID = POUCH, key = "itemID", cost = { { "i", SEEDS, 1 }, { "i", SOIL, 2 } } }
+        local casing = { itemID = CASING, key = "itemID", parent = pouch }
+        caches.itemID = { [GRAIN] = { { itemID = GRAIN, key = "itemID", parent = casing } } }
         local app = {}
         function app.GetRawField(field, id) return caches[field] and caches[field][id] or nil end
         function app.GetRawFieldContainer(field) return caches[field] end
@@ -244,7 +279,11 @@ return function(H, S)
         game:Set("C_QuestLog.IsQuestFlaggedCompleted", function(questID) return world.completed[questID] == true end)
         game:Set("C_QuestLog.GetTitleForQuestID", function(questID) return "Quest " .. tostring(questID) end)
         game:Set("C_QuestLog.IsQuestTrivial", function() return false end)
-        game:Set("C_QuestLog.GetQuestDifficultyLevel", function() return 8 end)
+        game:Set("C_QuestLog.GetQuestDifficultyLevel", function(questID)
+            return options.levels and options.levels[questID] or 8
+        end)
+        -- The colour the client gives a quest of a level: here one that names the level.
+        game:Set("GetQuestDifficultyColor", function(level) return { r = level / 100, g = 0.5, b = 0.5 } end)
         game:Set("HaveQuestData", function(questID) return not world.lacking[questID] end)
         game:Set("C_QuestLog.RequestLoadQuestByID", function(questID)
             world.requested[questID] = (world.requested[questID] or 0) + 1
@@ -305,15 +344,47 @@ return function(H, S)
         world.client, world.env = client, client.env
         -- The lines the addon adds when the client fills a tooltip with an item: of the copy
         -- in a slot (the tooltip's data names it by its GUID), or of the item's link.
+        -- A row with two sides is "left => right". The quest rows' icons are written as
+        -- (!) for the addon's quest icon, (?) for the client's mark of a quest in progress and
+        -- ( ) for the blank as wide as one; the blank of one pixel on the right of a row with
+        -- no count is (nothing). world.rows has the last tooltip's rows with their
+        -- colours, world.iconSizes the sizes its icons were written with.
+        local function Plain(line)
+            local function Mark(mark)
+                return function(height, width)
+                    world.iconSizes[#world.iconSizes + 1] = height .. "x" .. width
+                    return mark
+                end
+            end
+            -- The quest icon is drawn from two pixels beyond each edge of its 32.
+            line = tostring(line):gsub("|TInterface\\MINIMAP\\MapQuestHub_Icon32:(%d+):(%d+):0:0:32:32:%-2:34:%-2:34|t",
+                Mark("(!)"))
+            line = line:gsub("|TInterface\\GossipFrame\\ActiveQuestIcon:(%d+):(%d+)|t", Mark("(?)"))
+            line = line:gsub("|TInterface\\Common\\spacer:1:1|t", "(nothing)")
+            line = line:gsub("|TInterface\\Common\\spacer:(%d+):(%d+)|t", Mark("( )"))
+            -- The rows that name toons have icons of their own.
+            return H.PlainRowIcons(line)
+        end
         function world.TooltipOf(itemID, bag, slot)
             local tooltip = { lines = {}, shownID = itemID }
-            function tooltip:AddLine(line) self.lines[#self.lines + 1] = line end
+            world.rows, world.iconSizes = {}, {}
+            function tooltip:AddLine(line, r, g, b)
+                self.lines[#self.lines + 1] = Plain(line)
+                world.rows[#world.rows + 1] = { left = { r, g, b } }
+            end
+            function tooltip:AddDoubleLine(left, right, r, g, b, rr, rg, rb)
+                self.lines[#self.lines + 1] = Plain(left) .. " => " .. Plain(right)
+                world.rows[#world.rows + 1] = { left = { r, g, b }, right = { rr, rg, rb } }
+            end
             function tooltip:GetName() return "ScenarioTooltip" end
             function tooltip:GetPrimaryTooltipData()
                 return { id = itemID, lines = {}, guid = bag and ("Item-1-0-0000" .. bag .. "00" .. slot) or nil }
             end
             namespace.Tooltip:OnTooltipSetItem(tooltip)
             return table.concat(tooltip.lines, " | ")
+        end
+        function world.QuestRows()
+            return table.concat(namespace.Tooltip:GetQuestRowsReport(), "\n")
         end
         function world.TooltipsSeen()
             return table.concat(namespace.Tooltip:GetTooltipsSeenReport(), "\n")
@@ -616,17 +687,181 @@ return function(H, S)
                 { saved = saved, professions = { Farrealm = { Mira = { Tailoring = { skillLevel = 80 } } } } })
             Equal(world.At(0, 1), "quest", label .. "send: the pile of two is the quest's")
             Equal(world.At(0, 2), "send", label .. "send: the pile left over is one for the toon whose recipe takes it")
-            Equal(world.TooltipOf(SILK, 0, 2), "Gives skill to: Mira (Tailoring 80)",
+            Equal(world.TooltipOf(SILK, 0, 2), "(mail) Mira => Tailoring 80",
                 label .. "send: the tooltip of the pile left over names the toon")
             Check(world.TooltipsSeen():find("(the copy in bag 0 slot 2)", 1, true) ~= nil,
                 label .. "send: and the export says which copy the tooltip was of (" .. world.TooltipsSeen() .. ")")
-            Equal(world.TooltipOf(SILK, 0, 1), "", label .. "send: the tooltip of the quest's pile names nobody")
-            Equal(world.TooltipOf(SILK), "", label .. "send: nor does a tooltip of the item's link, which is no pile")
+            local silkQuest = "(!) [8] " .. (questie and "Silk for the Camp" or "Quest 8107") .. " => 22/2"
+            Equal(world.TooltipOf(SILK, 0, 1), silkQuest, label .. "send: the tooltip of the quest's pile names the quest and nobody")
+            Equal(world.TooltipOf(SILK), silkQuest, label .. "send: and so does a tooltip of the item's link, which is no pile")
             Check(world.TooltipsSeen():find("(its data names no copy)", 1, true) ~= nil, label .. "send: which the export says too")
             -- The slot the copy's name leads to holds something else: nothing is asked of it.
-            Equal(world.TooltipOf(SILK, 0, 3), "", label .. "send: a copy that is another item is not asked")
+            Equal(world.TooltipOf(SILK, 0, 3), silkQuest, label .. "send: a copy that is another item is not asked")
             Check(world.TooltipsSeen():find("another item than the one shown", 1, true) ~= nil, label .. "send: and the export says so")
             world.NoErrors(label .. "send: ")
+        end
+
+        -- The tooltip names the quests an item is for (features/Tooltip.lua, AddQuestNames):
+        -- the quest icon alone does not say which, and the client's tooltip names none for an
+        -- item that is no quest's by its class. A quest's name is QuestieDB's; without it the
+        -- client's title, which the hand-made client makes from the ID.
+        do
+            local saved = { globalRecipeNameToID = {}, Farrealm = {} }
+            local function Name(questID, name)
+                return questie and name or ("Quest " .. questID)
+            end
+            local function Colour(colour)
+                return colour and table.concat({ tostring(colour[1]), tostring(colour[2]), tostring(colour[3]) }, " ") or "none"
+            end
+            local YELLOW, WHITE, GREEN, GRAY = "1 0.82 0", "1 1 1", "0.1 1 0.1", "0.6 0.6 0.6"
+            local function Names(change)
+                return World(flavor, questie, { [0] = {
+                    { CLOTH, 12 }, { CLOTH, 20 }, { ELIXIR, 3 }, { ELIXIR, 20 }, { HIDE, 1 }, { BEAD, 1 }, { PLAIN, 1 },
+                    { NOTE, 1 }, { CHARM, 1 }, { SOIL, 7 } } },
+                    { saved = saved, professions = { Farrealm = {} }, change = change,
+                        levels = { [8108] = 14, [8106] = 0 } })
+            end
+            world = Names()
+            -- One quest: its row has what is held against what it takes.
+            Equal(world.At(0, 1), "quest", label .. "names: the pile of twelve is the quest's")
+            Equal(world.TooltipOf(CLOTH, 0, 1), "(?) [8] " .. Name(8101, "Cloth for the Camp") .. " => 32/10",
+                label .. "names: a quest in the log, with its mark, its level and what is held of what it takes")
+            Equal(Colour(world.rows[1].left), "0.08 0.5 0.5", label .. "names: in the colour the client gives a quest of that level")
+            Equal(Colour(world.rows[1].right), GREEN, label .. "names: and what is held in green, as it makes up what is taken")
+            Check(world.At(0, 2) ~= "quest", label .. "names: the pile of twenty is left over")
+            Equal(world.TooltipOf(CLOTH, 0, 2), "", label .. "names: and its tooltip names no quest")
+            local toCome = "(!) [8] " .. Name(1581, "Elixirs for the Bladeleafs") .. " => 23/2"
+            Equal(world.TooltipOf(ELIXIR, 0, 3), toCome, label .. "names: a quest not picked up yet, with the addon's quest icon")
+            Equal(world.TooltipOf(ELIXIR, 0, 4), "", label .. "names: not on the pile that quest leaves over")
+            Equal(world.TooltipOf(ELIXIR), toCome, label .. "names: on a tooltip of the link, which is no pile")
+            Equal(world.TooltipOf(HIDE, 0, 5), "(!) [14] " .. Name(8108, "Hides for Later") .. " => 1/3",
+                label .. "names: the quest's own level, and one held of three")
+            Equal(Colour(world.rows[1].left), "0.14 0.5 0.5", label .. "names: coloured by that level")
+            Equal(Colour(world.rows[1].right), WHITE, label .. "names: and what is held in white while it falls short")
+
+            -- Several quests: each has how many it takes, and a last row what is held of all.
+            Equal(world.TooltipOf(BEAD, 0, 6), table.concat({
+                "(!) [8] " .. Name(8111, "Beads 1") .. " => x1",
+                "(!) [8] " .. Name(8112, "Beads 2") .. " => x1",
+                "(!) [8] " .. Name(8113, "Beads 3") .. " => x1",
+                "( ) and 2 more quests",
+                "(!) Collected for quests => 1/5" }, " | "),
+                label .. "names: three quests of five, how many more, and what is held of all")
+            Equal(table.concat(world.iconSizes, " "), "12x12 12x12 12x12 12x12 12x12",
+                label .. "names: every icon and blank of the text's height, twelve where nothing says it")
+            Equal(Colour(world.rows[1].right), WHITE, label .. "names: a quest's count in white")
+            Equal(Colour(world.rows[4].left), GRAY, label .. "names: the row of the rest in gray")
+            Equal(Colour(world.rows[5].left) .. ", " .. Colour(world.rows[5].right), WHITE .. ", " .. WHITE,
+                label .. "names: the last row white, and what is held white while it falls short")
+            -- The tooltip's own text says how large an icon is.
+            rawset(world.env, "ScenarioTooltipTextLeft2", { GetFont = function() return "font", 14, "" end })
+            world.TooltipOf(HIDE, 0, 5)
+            Equal(table.concat(world.iconSizes, " "), "14x14", label .. "names: an icon of fourteen beside text of fourteen")
+            rawset(world.env, "ScenarioTooltipTextLeft2", { GetFont = function() return "font", 6, "" end })
+            world.TooltipOf(HIDE, 0, 5)
+            Equal(table.concat(world.iconSizes, " "), "8x8", label .. "names: and never below eight")
+            rawset(world.env, "ScenarioTooltipTextLeft2", nil)
+            Equal(world.TooltipOf(PLAIN, 0, 7), "", label .. "names: nothing for an item no quest takes")
+            -- The export has the rows last added, to measure their lines by.
+            world.TooltipOf(BEAD, 0, 6)
+            local report = world.QuestRows()
+            Check(report:find("ScenarioTooltip: item " .. BEAD, 1, true) ~= nil and
+                report:find("a quest not taken, two sides", 1, true) ~= nil and
+                report:find("how many more quests, one side", 1, true) ~= nil and
+                report:find("collected for quests, two sides", 1, true) ~= nil,
+                label .. "names: the rows last added are noted for the export (" .. report .. ")")
+            Check(world.Row(0, 6, "Quest Rows Last Added To A Tooltip") ~= nil and
+                world.Row(0, 6, "collected for quests, two sides"):find("<no line", 1, true) == nil,
+                label .. "names: and the export has them")
+            if questie then
+                -- A row with no count has two sides all the same: a host addon that draws
+                -- the lines itself draws a line of one side as a sentence, and the icon in
+                -- one sat above its text.
+                Equal(world.TooltipOf(NOTE, 0, 8), "(!) [8] A Torn Note => (nothing)",
+                    label .. "names: the quest an item starts (its status: " .. tostring(world.At(0, 8)) .. ")")
+                Check(world.rows[1].right ~= nil and world.QuestRows():find("a quest not taken, two sides, the right one blank", 1, true) ~= nil,
+                    label .. "names: its row has two sides, the right one blank (" .. world.QuestRows() .. ")")
+                -- Two quests, one of which no source has a count for: what is held is against
+                -- what the other takes at the least, "1/1+", and that is never green.
+                Equal(world.TooltipOf(CHARM, 0, 9),
+                    "(!) [8] A Charm of Fur => (nothing) | (!) [8] One More Charm => x1 | (!) Collected for quests => 1/1+",
+                    label .. "names: a quest with no count has none, and the last row has the least the others take")
+                Equal(Colour(world.rows[3].right), WHITE, label .. "names: in white, though that much is held")
+                Check(world.Row(0, 9, "What Its Quests Take At The Least") ~= nil and
+                    world.Row(0, 9, "What Its Quests Take At The Least"):find("1 (", 1, true) ~= nil,
+                    label .. "names: and the export has that least (" .. tostring(world.Row(0, 9, "What Its Quests Take At The Least")) .. ")")
+                -- An item one quest takes five of, and that another quest's own item is made
+                -- of, two a try, ten of them: twenty at the least for that one, which makes no
+                -- number known, and twenty-five at the least in all.
+                local soil = world.TooltipOf(SOIL, 0, 10)
+                Check(soil:find("(!) [8] Grain Research => x20+", 1, true) ~= nil and
+                    soil:find("(!) [8] Soil Samples => x5", 1, true) ~= nil and
+                    soil:find(" | (!) Collected for quests => 7/25+", 1, true) ~= nil,
+                    label .. "names: what a quest's items are made of counts at the least (" .. soil .. ")")
+                Equal(world.At(0, 10), "quest", label .. "names: and its pile keeps the quest icon, with no number known")
+                Check(world.Row(0, 10, "8116 Grain Research") ~= nil and
+                    world.Row(0, 10, "8116 Grain Research"):find("takes at least 20 (AllTheThings", 1, true) ~= nil,
+                    label .. "names: the export says where the twenty are from (" .. tostring(world.Row(0, 10, "8116 Grain Research")) .. ")")
+            else
+                -- AllTheThings alone has the soil for the quest that takes it, and not for
+                -- the one that takes what is made of it.
+                Equal(world.TooltipOf(SOIL, 0, 10), "(!) [8] Quest 8117 => 7/5",
+                    label .. "names: without QuestieDB the soil is one quest's")
+                -- The client has no level for the quest and AllTheThings has none at all.
+                Equal(world.TooltipOf(CHARM, 0, 9), "(!) Quest 8106 => 1/1",
+                    label .. "names: a quest with no level known has no bracket")
+                Equal(Colour(world.rows[1].left), YELLOW, label .. "names: and the quest log's yellow")
+            end
+            world.NoErrors(label .. "names: ")
+
+            -- One quest more than the rows there are: that row is in the singular.
+            world = Names()
+            world.completed[8115] = true
+            Check(world.TooltipOf(BEAD, 0, 6):find(" | ( ) and 1 more quest | (!) Collected for quests => 1/4", 1, true) ~= nil,
+                label .. "names: one more quest (" .. world.TooltipOf(BEAD, 0, 6) .. ")")
+            -- As many as the rows: none is added.
+            world = Names()
+            world.completed[8114], world.completed[8115] = true, true
+            Check(world.TooltipOf(BEAD, 0, 6):find("more quest", 1, true) == nil and
+                world.TooltipOf(BEAD, 0, 6):find(Name(8113, "Beads 3") .. " => x1 | (!) Collected for quests => 1/3", 1, true) ~= nil,
+                label .. "names: three quests are three rows and the last (" .. world.TooltipOf(BEAD, 0, 6) .. ")")
+
+            -- The quests' rows switched off: the last row stands alone, with the quest icon,
+            -- for one quest as for several, and only where what the quests take is known.
+            world = Names(function(config) config.Tooltip.ShowQuestNames = false end)
+            Equal(world.At(0, 1), "quest", label .. "names off: the icon is as it was")
+            Equal(world.TooltipOf(CLOTH, 0, 1), "(!) Collected for quests => 32/10",
+                label .. "names off: one quest's item has what is held of what it takes, alone")
+            Equal(Colour(world.rows[1].left) .. ", " .. Colour(world.rows[1].right), WHITE .. ", " .. GREEN,
+                label .. "names off: in white, and what is held in green")
+            Equal(world.TooltipOf(BEAD, 0, 6), "(!) Collected for quests => 1/5", label .. "names off: five quests' item the same")
+            Equal(world.TooltipOf(CLOTH, 0, 2), "", label .. "names off: nothing on the pile left over")
+            Equal(world.TooltipOf(NOTE, 0, 8), "", label .. "names off: nothing for an item that only starts a quest")
+            if questie then
+                Equal(world.TooltipOf(CHARM, 0, 9), "(!) Collected for quests => 1/1+",
+                    label .. "names off: where a quest does not say how many, the least the others take")
+            end
+            world.NoErrors(label .. "names off: ")
+
+            -- The last row switched off: a lone quest's row has how many it takes again.
+            world = Names(function(config) config.Tooltip.ShowQuestTotal = false end)
+            Equal(world.TooltipOf(CLOTH, 0, 1), "(?) [8] " .. Name(8101, "Cloth for the Camp") .. " => x10",
+                label .. "total off: one quest's row has how many it takes")
+            Equal(world.TooltipOf(BEAD, 0, 6), table.concat({
+                "(!) [8] " .. Name(8111, "Beads 1") .. " => x1",
+                "(!) [8] " .. Name(8112, "Beads 2") .. " => x1",
+                "(!) [8] " .. Name(8113, "Beads 3") .. " => x1",
+                "( ) and 2 more quests" }, " | "), label .. "total off: several quests' rows, and no last row")
+            world.NoErrors(label .. "total off: ")
+
+            -- Both off, and the quest icon's own switch.
+            world = Names(function(config)
+                config.Tooltip.ShowQuestNames, config.Tooltip.ShowQuestTotal = false, false
+            end)
+            Equal(world.TooltipOf(CLOTH, 0, 1), "", label .. "both off: the tooltip has no row")
+            world = Names(function(config) config.Icon.ShowQuestItems = false end)
+            Equal(world.TooltipOf(CLOTH, 0, 1), "", label .. "icon off: nothing is told of a quest")
+            world.NoErrors(label .. "names off: ")
         end
 
         -- With no AllTheThings: the client's word alone does it, where QuestieDB names the

@@ -3372,6 +3372,8 @@ function DebugFrameMixin:BuildClipboardPayload(item)
             addKV(1, "Show Recipes For Other Toons", CaerdonWardrobeConfig.Icon.ShowRecipesForOtherToons ~= false)
             addKV(1, "Show Recipe Learners In Tooltip",
                 not (CaerdonWardrobeConfig.Tooltip and CaerdonWardrobeConfig.Tooltip.ShowRecipeLearners == false))
+            addKV(1, "And The Toons That Already Have A Copy",
+                (CaerdonWardrobeConfig.Tooltip and CaerdonWardrobeConfig.Tooltip.ShowToonsWithCopy == true) and true or false)
             if bindingResult and bindingResult.spareCopies then
                 addKV(1, "Mail Icon Held Back", string.format(
                     "this toon has %d to send already, for the %d other toons that could learn it and have none",
@@ -3474,6 +3476,11 @@ function DebugFrameMixin:BuildClipboardPayload(item)
         -- How many of it its quests take, and which of the toon's piles make that up: a
         -- pile left over is judged as though no quest took the item (CaerdonQuestPiles).
         if questItemInfo ~= nil and questItemInfo.hasQuestValue and item.GetQuestPileInfo and CaerdonQuestPiles then
+            if questItemInfo.neededAtLeast then
+                addKV(1, "What Its Quests Take At The Least", string.format(
+                    "%d (those that say how many, one turn of a quest that can be done again counted; the tooltip's last row)",
+                    questItemInfo.neededAtLeast))
+            end
             if questItemInfo.needed then
                 addKV(1, "How Many Its Quests Take", string.format(
                     "%d (each quest that counts says how many, and none of them can be done again)",
@@ -3514,6 +3521,23 @@ function DebugFrameMixin:BuildClipboardPayload(item)
         end
         addKV(1, "Show Quest Items", CaerdonWardrobeConfig.Icon.ShowQuestItems)
         addKV(1, "Show Upcoming Quest Items", CaerdonWardrobeConfig.Icon.ShowUpcomingQuestItems)
+        addKV(1, "Quest Names In The Tooltip", (CaerdonWardrobeConfig.Tooltip and
+            CaerdonWardrobeConfig.Tooltip.ShowQuestNames == false) and "switched off" or "switched on")
+        addKV(1, "Collected For Quests In The Tooltip", (CaerdonWardrobeConfig.Tooltip and
+            CaerdonWardrobeConfig.Tooltip.ShowQuestTotal == false) and "switched off" or "switched on")
+        -- The rows the tooltips last had, each line measured as it lies now: for an icon that
+        -- does not sit in line with its text.
+        if NS.Tooltip and NS.Tooltip.GetQuestRowsReport then
+            local rowLines = NS.Tooltip:GetQuestRowsReport()
+            addKV(1, "Quest Rows Last Added To A Tooltip", #rowLines == 0 and "none this session" or "")
+            for _, rowLine in ipairs(rowLines) do
+                addLine(2, rowLine)
+            end
+            local hostLook = NS.Tooltip.GetTooltipHostLook and NS.Tooltip:GetTooltipHostLook()
+            if hostLook then
+                addKV(1, "Daylight UI's Tooltip Look", hostLook)
+            end
+        end
         addKV(1, "Upcoming Level Window", questState.upcomingLevelWindow)
         addKV(1, "Include Trivial Quests", questState.includeTrivial)
         addKV(1, "Trivial Range", questState.trivialRange)
@@ -3619,7 +3643,9 @@ function DebugFrameMixin:BuildClipboardPayload(item)
                     countText = quest.count and string.format("; takes %d by %s%s", quest.count,
                         tostring(quest.countSource), quest.takesForEver and ", and can be done again" or "") or
                         (quest.countPending and "; how many it takes: the client is asked (the item's icon waits for the answer)" or
-                            "; how many it takes is not known")
+                            (quest.countAtLeast and string.format(
+                                "; takes at least %d (AllTheThings: what the quest takes is made of it, a making taken to give one)",
+                                quest.countAtLeast) or "; how many it takes is not known"))
                 end
                 addLine(2, string.format("- %d %s%s (%s%s): %s%s%s%s%s",
                     quest.questID,
@@ -3678,6 +3704,58 @@ function DebugFrameMixin:BuildClipboardPayload(item)
                 addKV(1, "Better Item Carried", string.format("%s (item %d, requires %d, restores %d)",
                     tostring(foodDrinkInfo.betterItem.name), foodDrinkInfo.betterItem.itemID,
                     foodDrinkInfo.betterItem.requiredLevel, foodDrinkInfo.betterItem.amount))
+            end
+        end
+    end
+
+    -- Potions: how a healing or mana potion was read and how many better ones are carried. A
+    -- potion of another sort says only that it has no restore line.
+    if CaerdonFoodDrink and item.GetPotionInfo then
+        local potionInfo = item:GetPotionInfo()
+        local potionState = CaerdonFoodDrink.GetDebugState and CaerdonFoodDrink:GetDebugState(item:GetItemID())
+        if not potionInfo and potionState and potionState.isPotion then
+            addLine(0, "")
+            addLine(0, "[Potions]")
+            addKV(1, "Kind", "none (no tooltip line has a number and one of the words below)")
+            addKV(1, "Health Words", potionState.healthWords)
+            addKV(1, "Mana Words", potionState.manaWords)
+        end
+        if potionInfo then
+            addLine(0, "")
+            addLine(0, "[Potions]")
+            addKV(1, "Show Outgrown Potions", CaerdonWardrobeConfig.Icon.ShowOutgrownPotions)
+            if potionState then
+                addKV(1, "Health Words", potionState.healthWords)
+                addKV(1, "Mana Words", potionState.manaWords)
+            end
+            addKV(1, "Kind", potionInfo.kind)
+            addKV(1, "Use Spell", potionInfo.spellName and
+                string.format("%s (spell %s)", potionInfo.spellName, tostring(potionInfo.spellID)) or "none named")
+            addKV(1, "Restore Amount", potionInfo.amount)
+            addKV(1, "Restore Line", potionInfo.text)
+            addKV(1, "Required Level", potionInfo.requiredLevel)
+            addKV(1, "Item Level", potionInfo.itemLevel)
+            addKV(1, "Rule", string.format("%d potions with the same kind and use spell are kept: every pile of the best, then piles of the next ones, the largest first; a pile after those is outgrown",
+                potionInfo.piecesKept))
+            addKV(1, "Better Pieces Carried", potionInfo.betterPieces)
+            for _, better in ipairs(potionInfo.betterItems) do
+                addLine(2, string.format("%s x%d (item %d, requires %d, restores %d)", tostring(better.potion.name),
+                    better.count, better.potion.itemID, better.potion.requiredLevel, better.potion.amount))
+            end
+            if #potionInfo.piles > 0 then
+                addKV(1, "Its Piles In The Bags", #potionInfo.piles)
+                for _, pile in ipairs(potionInfo.piles) do
+                    addLine(2, string.format("bag %d slot %d: x%d, %s%s", pile.bag, pile.slot, pile.count,
+                        pile.kept and "kept" or "outgrown", pile == potionInfo.pile and " (this copy)" or ""))
+                end
+            end
+            addKV(1, "This Copy", potionInfo.pile and "a pile in the bags" or "in no bag slot that is carried; judged as the item")
+            addKV(1, "Outdated", potionInfo.isOutdated)
+            addKV(1, "Reason", potionInfo.reason)
+            -- What the client says of the toon's mana. No verdict reads it.
+            if potionState and potionInfo.kind == "mana" then
+                addKV(1, "Toon's Mana Pool (UnitPowerMax, Mana)", potionState.manaPool)
+                addKV(1, "Toon's Power Type (UnitPowerType)", potionState.powerToken)
             end
         end
     end

@@ -107,6 +107,26 @@ local function LoadXml(client, addonName, folder, relative, namespace, skip, loa
     end
 end
 
+-- A tooltip row of the addon's as a scenario reads it: its icons as words. (mail) the mail
+-- icon, (gear) the gray gear, (has) the mark of a toon that has a copy, (unknown) the mark of
+-- one nothing is recorded of, ( ) the blank as wide as an icon, (nothing) the blank of one
+-- pixel on the right of a row with no fact.
+function H.PlainRowIcons(text)
+    text = tostring(text)
+    local function Either(atlas, file, word)
+        if atlas then
+            text = text:gsub("|A:" .. atlas .. ":%d+:%d+|a", word)
+        end
+        text = text:gsub("|T" .. file .. ":%d+:%d+[:%d]*|t", word)
+    end
+    Either("ui%-hud%-minimap%-mail%-up", "Interface\\MailFrame\\Mail%-Icon", "(mail)")
+    Either(nil, "Interface\\WorldMap\\Gear_64Grey", "(gear)")
+    Either("UI%-LFG%-ReadyMark", "Interface\\RaidFrame\\ReadyCheck%-Ready", "(has)")
+    Either("UI%-LFG%-PendingMark", "Interface\\RaidFrame\\ReadyCheck%-Waiting", "(unknown)")
+    text = text:gsub("|TInterface\\Common\\spacer:1:1|t", "(nothing)")
+    return (text:gsub("|TInterface\\Common\\spacer:%d+:%d+|t", "( )"))
+end
+
 -- Loads an addon of the repository. folder is where its TOC is; skip is a list of patterns
 -- for paths (relative to the folder, forward slashes) to leave out, or a function that says
 -- so for a path. Returns the addon's private table and the files loaded.

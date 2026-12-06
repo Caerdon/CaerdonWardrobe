@@ -41,6 +41,9 @@ local questGroups = {}
 -- once for it and not at every refresh. Whether a quest is hidden is asked at each call.
 local itemQuests = {}
 local itemQuestsOf   -- the app they were read from
+-- questID -> { itemID -> how many of the item what the quest takes is made of at the least,
+-- or false } (GetMadeCount). Kept as itemQuests is.
+local madeCounts = {}
 local NO_QUESTS = {}
 
 local UNOBTAINABLE_NEVER_IMPLEMENTED = 1
@@ -77,6 +80,7 @@ local function Listen(app)
             Source.readySeen = true
             wipe(questGroups)
             wipe(itemQuests)
+            wipe(madeCounts)
             if Source.OnReady then
                 Source.OnReady()
             end
@@ -262,6 +266,69 @@ function Source:GetCostCount(questID, itemID)
         end
     end)
     return ok and count or nil
+end
+
+-- How many of an item go at the least into what a quest takes, where the item is not handed
+-- in itself but is what the handed-in item is made of. A quest takes ten Morrowgrain; the
+-- Morrowgrain is listed inside a casing, inside a pouch whose own cost is two Un'Goro Soil
+-- ({ "i", itemID, 2 }): twenty soil at the least. "At the least" because a making is taken to
+-- give one of the item, every time: the data has neither how many come of one nor how often
+-- (the casing may hold another herb).
+--
+-- For each item of the quest's cost: among the places AllTheThings lists that item, the least
+-- count of `itemID` in the cost of the item's own group or of a group no more than MADE_DEPTH
+-- above it, times the count the quest takes. nil where nothing of the quest's cost is made of
+-- the item. Kept like what is listed under an item (it is the data as it was built).
+local MADE_DEPTH = 3
+
+local function MadeOf(app, madeID, itemID)
+    local least
+    local groups = app.GetRawField("itemID", madeID)
+    for _, group in ipairs(type(groups) == "table" and groups or {}) do
+        local above, depth = group, 0
+        while type(above) == "table" and depth <= MADE_DEPTH do
+            local cost = rawget(above, "cost")
+            for _, entry in pairs(type(cost) == "table" and cost or {}) do
+                if type(entry) == "table" and entry[1] == "i" and entry[2] == itemID and
+                    type(entry[3]) == "number" and entry[3] > 0 and (least == nil or entry[3] < least) then
+                    least = entry[3]
+                end
+            end
+            above, depth = rawget(above, "parent"), depth + 1
+        end
+    end
+    return least
+end
+
+function Source:GetMadeCount(questID, itemID)
+    local app = Resolve()
+    if not app or type(itemID) ~= "number" or type(questID) ~= "number" then
+        return nil
+    end
+    local ofQuest = madeCounts[questID]
+    if ofQuest and ofQuest[itemID] ~= nil then
+        return ofQuest[itemID] or nil
+    end
+    local total
+    local ok = pcall(function()
+        local quest = QuestGroup(app, questID)
+        local cost = quest and rawget(quest, "cost")
+        for _, entry in pairs(type(cost) == "table" and cost or {}) do
+            if type(entry) == "table" and entry[1] == "i" and type(entry[2]) == "number" and entry[2] ~= itemID and
+                type(entry[3]) == "number" and entry[3] > 0 then
+                local each = MadeOf(app, entry[2], itemID)
+                if each then
+                    total = (total or 0) + each * entry[3]
+                end
+            end
+        end
+    end)
+    if not ok then
+        return nil
+    end
+    madeCounts[questID] = madeCounts[questID] or {}
+    madeCounts[questID][itemID] = total or false
+    return total
 end
 
 -- Whether AllTheThings has the quest.

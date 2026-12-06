@@ -169,6 +169,8 @@ local function ShowItemTooltip(tooltip)
         end, geterrorhandler())
         xpcall(function() Tooltip:AddTaughtLearners(tooltip, shownItem) end, geterrorhandler())
         xpcall(function() Tooltip:AddOwnCopies(tooltip, shownItem) end, geterrorhandler())
+        -- The quest lines are of the copy too: a pile its quests leave over has none.
+        xpcall(function() Tooltip:AddQuestNames(tooltip, copyItem or shownItem) end, geterrorhandler())
         Tooltip:OweUpgradeLines(tooltip, shownItem, copyNote)
 
         Tooltip:ProcessTooltip(tooltip, shownItem, false)
@@ -272,17 +274,90 @@ local function TooltipSaysAlreadyKnown(tooltip)
     return false
 end
 
+-- The rows that name the player's toons (below): a row a toon, with few words, as the quest
+-- rows have it (AddQuestNames; author decision: a tooltip full of words is not read). In front
+-- an icon that says what the toon is to the item, as large as the tooltip's text
+-- (GetQuestRowIconSize); then the toon's name; on the right the one fact that goes with it.
+--   send     the addon's mail icon, as on the button: the item is one to send to this toon.
+--            The name green where it has its use of it now, gray where the use is a lesser one.
+--   later    the addon's gray gear, its mark for "not yet of the level or the skill": the toon
+--            could use it later. Gray.
+--   has      the client's mark of someone ready: the toon has a copy already. Gray.
+--   unknown  the client's mark of someone waited for: nothing is recorded of the toon. Gray.
+-- Every row has two sides, the right one a blank of one pixel where there is no fact
+-- (ROW_BLANK): Daylight UI draws a line with one side as a sentence that wraps, in which an
+-- icon sat above its text (AddQuestNames). No more than TOON_ROWS rows from one list, then
+-- how many more toons.
+-- The rows of the toons that have a copy already have a switch of their own, off as the
+-- settings start (Tooltip.ShowToonsWithCopy; author decision): they say why an item has no
+-- mail icon, which is of use only to someone who does not take the icon's word, and with
+-- many toons they are many rows that ask for nothing to be done.
+local TOON_ROWS = 5
+local ROW_BLANK = "|TInterface\\Common\\spacer:1:1|t"
+local ROW_NO_ICON = "Interface\\Common\\spacer"
+local TOON_GREEN = { 0.4, 1, 0 }
+local TOON_GRAY = { 0.6, 0.6, 0.6 }
+-- file, from, to: the part of a square file the icon is, as the button draws the gear.
+local ROW_ICONS = {
+    send = { atlas = "ui-hud-minimap-mail-up", texture = "Interface\\MailFrame\\Mail-Icon" },
+    later = { texture = "Interface\\WorldMap\\Gear_64Grey", file = 64, from = 6, to = 58 },
+    has = { atlas = "UI-LFG-ReadyMark", texture = "Interface\\RaidFrame\\ReadyCheck-Ready" },
+    unknown = { atlas = "UI-LFG-PendingMark", texture = "Interface\\RaidFrame\\ReadyCheck-Waiting" },
+}
+
+-- One of the row icons as text, with the space after it.
+function TooltipMixin:GetRowIcon(kind, size)
+    local icon = ROW_ICONS[kind]
+    if not icon then
+        return format("|T%s:%d:%d|t ", ROW_NO_ICON, size, size)
+    end
+    if icon.atlas and C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(icon.atlas) then
+        return format("|A:%s:%d:%d|a ", icon.atlas, size, size)
+    elseif icon.file then
+        return format("|T%s:%d:%d:0:0:%d:%d:%d:%d:%d:%d|t ", icon.texture, size, size, icon.file, icon.file, icon.from,
+            icon.to, icon.from, icon.to)
+    end
+    return format("|T%s:%d:%d|t ", icon.texture, size, size)
+end
+
+-- Adds rows to a tooltip. rows: a list of { icon = a kind of ROW_ICONS, left = text,
+-- right = text or nil, colour = the left text's }. capped: no more than TOON_ROWS of them.
+function TooltipMixin:AddRows(tooltip, rows, capped)
+    if #rows == 0 then
+        return
+    end
+    local size = self:GetQuestRowIconSize(tooltip)
+    local shown = capped and math.min(#rows, TOON_ROWS) or #rows
+    for index = 1, shown do
+        local row = rows[index]
+        local colour = row.colour or TOON_GRAY
+        local right = (row.right ~= nil and row.right ~= "") and row.right or ROW_BLANK
+        if colour == TOON_GREEN then
+            tooltip:AddDoubleLine(self:GetRowIcon(row.icon, size) .. row.left, right, colour[1], colour[2], colour[3], 1, 1, 1)
+        else
+            tooltip:AddDoubleLine(self:GetRowIcon(row.icon, size) .. row.left, right, colour[1], colour[2], colour[3],
+                colour[1], colour[2], colour[3])
+        end
+    end
+    if #rows > shown then
+        tooltip:AddLine(self:GetRowIcon(nil, size) .. format(L["and %d more of your toons"], #rows - shown),
+            TOON_GRAY[1], TOON_GRAY[2], TOON_GRAY[3])
+    end
+end
+
 -- Recipe items that can still be handed over: which of the player's other toons on this realm
--- could learn the recipe, from the saved per-toon profession data. The possible lines:
---   green: toons that have the profession at the rank the item asks for, lack this recipe and
---          have no copy of the item
---   gray:  toons that lack it and whose rank is below what the item asks for (they are a
---          reason for the mail icon too); toons that lack it and have a copy already, by the
---          ledger; and toons that have the profession but whose recipes were never recorded.
---          That last one only on a recipe this toon already knows, where it explains why
---          there is no sellable icon; anywhere else it would nag on every recipe of that
---          profession.
--- The number is the toon's rank in the profession, to hold against the "Requires" line.
+-- could learn the recipe, from the saved per-toon profession data. A row a toon (AddRows), on
+-- the right its rank in the profession, to hold against the "Requires" line:
+--   send, green   has the profession at the rank the item asks for, lacks this recipe and has
+--                 no copy of the item: "Cooking 125"
+--   later         lacks it and its rank is below what the item asks for (a reason for the mail
+--                 icon too): its rank of the rank asked for, "Cooking 100/125"
+--   has           lacks it and has a copy already, by the ledger: "has one". Only with
+--                 Tooltip.ShowToonsWithCopy.
+--   unknown       has the profession but its recipes were never recorded: "Cooking not
+--                 recorded". Only on a recipe this toon already knows, where it explains why
+--                 there is no sellable icon; anywhere else it would nag on every recipe of
+--                 that profession.
 -- With AddIngredientUsers and AddTaughtLearners the tooltip text that names the toons the
 -- mail icon is for; Tooltip.ShowRecipeLearners turns all three off.
 function TooltipMixin:AddRecipeLearners(tooltip, item)
@@ -299,51 +374,45 @@ function TooltipMixin:AddRecipeLearners(tooltip, item)
         return
     end
 
-    -- covered: the toons of the list that have a copy (true), or those that have none (false);
-    -- nil for all of them.
-    local function ListToons(toons, covered)
-        local parts = {}
-        for _, toon in ipairs(toons) do
-            if covered == nil or (toon.covered == true) == covered then
-                table.insert(parts, format("%s (%s %d)", toon.name, otherToons.professionName, toon.rank))
+    local profession = tostring(otherToons.professionName)
+    local rows = {}
+    for _, toon in ipairs(otherToons.missing) do
+        if not toon.covered then
+            rows[#rows + 1] = { icon = "send", left = toon.name, right = format("%s %d", profession, toon.rank),
+                colour = TOON_GREEN }
+        end
+    end
+    if otherToons.requirement then
+        for _, toon in ipairs(otherToons.tooLow) do
+            if not toon.covered then
+                rows[#rows + 1] = { icon = "later", left = toon.name,
+                    right = format("%s %d/%d", profession, toon.rank, otherToons.requirement.rank) }
             end
         end
-        return table.concat(parts, ", ")
     end
-
-    local wrap = true
-    local missing = ListToons(otherToons.missing, false)
-    if missing ~= "" then
-        tooltip:AddLine(format(L["Could be learned by: %s"], missing), 0.4, 1, 0, wrap)
+    local withCopy = tooltipConfig and tooltipConfig.ShowToonsWithCopy == true
+    for _, list in ipairs({ otherToons.missing, otherToons.tooLow }) do
+        for _, toon in ipairs(list) do
+            if withCopy and toon.covered == true then
+                rows[#rows + 1] = { icon = "has", left = toon.name, right = L["has one"] }
+            end
+        end
     end
-    local tooLow = ListToons(otherToons.tooLow, false)
-    if tooLow ~= "" and otherToons.requirement then
-        tooltip:AddLine(format(L["Needs %s %d first: %s"], otherToons.requirement.skillName, otherToons.requirement.rank,
-            tooLow), 0.6, 0.6, 0.6, wrap)
+    if #otherToons.unknown > 0 and TooltipSaysAlreadyKnown(tooltip) then
+        for _, toon in ipairs(otherToons.unknown) do
+            rows[#rows + 1] = { icon = "unknown", left = toon.name, right = format(L["%s not recorded"], profession) }
+        end
     end
-    local covered = ListToons(otherToons.missing, true)
-    local coveredLow = ListToons(otherToons.tooLow, true)
-    if covered ~= "" and coveredLow ~= "" then
-        covered = covered .. ", " .. coveredLow
-    elseif covered == "" then
-        covered = coveredLow
-    end
-    if covered ~= "" then
-        tooltip:AddLine(format(L["Already has one to learn: %s"], covered), 0.6, 0.6, 0.6, wrap)
-    end
-    local saysKnown = #otherToons.unknown > 0 and TooltipSaysAlreadyKnown(tooltip)
-    if #otherToons.unknown > 0 and saysKnown then
-        tooltip:AddLine(format(L["Recipes not recorded yet (open the profession on that toon): %s"],
-            ListToons(otherToons.unknown)), 0.6, 0.6, 0.6, wrap)
-    end
+    self:AddRows(tooltip, rows, true)
 end
 
 -- An ingredient this toon has no use for: which of the player's other toons on this realm
 -- have a recipe that takes it, from their saved recordings (CaerdonIngredients). The names
--- behind the mail icon, with each toon's rank as its last session left it.
---   green: toons a recipe still gives skill for
---   gray:  toons that know a recipe that takes it and get no skill from it, where the setting
---          counts those (Icon.IngredientsForOtherToons "any")
+-- behind the mail icon, a row a toon and profession (AddRows), on the right the profession
+-- with the toon's rank as its last session left it:
+--   send, green  a recipe still gives the toon skill: "Cooking 100"
+--   send, gray   it knows a recipe that takes it and gets no skill from it, where the setting
+--                counts those (Icon.IngredientsForOtherToons "any"): "Cooking 100, no skill"
 -- Only where the rule gives the mail icon (CaerdonItemMixin:GetIngredientStatus), so nothing
 -- while this toon has a use for the item itself. Tooltip.ShowRecipeLearners turns it off with
 -- the recipe lines.
@@ -362,43 +431,33 @@ function TooltipMixin:AddIngredientUsers(tooltip, item)
         return
     end
 
-    local function ListToons(toons, skip)
-        local parts = {}
-        for _, toon in ipairs(toons) do
-            local key = toon.name .. "\n" .. toon.professionName
-            if not (skip and skip[key]) then
-                table.insert(parts, format("%s (%s %s)", toon.name, toon.professionName, tostring(toon.rank)))
-            end
-        end
-        return table.concat(parts, ", ")
-    end
-
-    local wrap = true
-    local listed = {}
-    if #info.skillFor > 0 then
-        for _, toon in ipairs(info.skillFor) do
-            listed[toon.name .. "\n" .. toon.professionName] = true
-        end
-        tooltip:AddLine(format(L["Gives skill to: %s"], ListToons(info.skillFor)), 0.4, 1, 0, wrap)
+    local rows, listed = {}, {}
+    for _, toon in ipairs(info.skillFor) do
+        listed[toon.name .. "\n" .. toon.professionName] = true
+        rows[#rows + 1] = { icon = "send", left = toon.name,
+            right = format("%s %s", toon.professionName, tostring(toon.rank)), colour = TOON_GREEN }
     end
     if iconConfig.IngredientsForOtherToons == "any" then
-        local others = ListToons(info.usedBy, listed)
-        if others ~= "" then
-            tooltip:AddLine(format(L["Used in recipes of: %s"], others), 0.6, 0.6, 0.6, wrap)
+        for _, toon in ipairs(info.usedBy) do
+            if not listed[toon.name .. "\n" .. toon.professionName] then
+                rows[#rows + 1] = { icon = "send", left = toon.name,
+                    right = format(L["%s %s, no skill"], toon.professionName, tostring(toon.rank)) }
+            end
         end
     end
+    self:AddRows(tooltip, rows, true)
 end
 
 -- A class's spell book or a rune that can be handed over: which of the player's other toons
--- on this realm could learn it, each by its own saved answer (CaerdonLearners), a line a
--- toon, in the order the learner info has them:
---   green: can learn it now and has no copy
---   gray:  can learn it at a later level (with the level it had when last played), and one
---          that could learn it and has a copy already, with where the ledger last saw it
+-- on this realm could learn it, each by its own saved answer (CaerdonLearners), a row a toon
+-- (AddRows), in the order the learner info has them:
+--   send, green  can learn it now and has no copy; nothing on the right
+--   later        can learn it at a later level: the level it had when last played, "level 11"
+--   has          could learn it and has a copy already: where the ledger last saw it, "in its
+--                mailbox". Only with Tooltip.ShowToonsWithCopy.
 -- A toon of another class, one that has learned it and one that has not answered get no
--- line. No more than LEARNER_LINES toons, then how many more (author decision: five).
+-- row. No more than TOON_ROWS toons, then how many more (author decision: five).
 -- Tooltip.ShowRecipeLearners turns it off with the recipe and the ingredient lines.
-local LEARNER_LINES = 5
 function TooltipMixin:AddTaughtLearners(tooltip, item)
     local tooltipConfig = CaerdonWardrobeConfig and CaerdonWardrobeConfig.Tooltip
     if tooltipConfig and tooltipConfig.ShowRecipeLearners == false then
@@ -413,39 +472,36 @@ function TooltipMixin:AddTaughtLearners(tooltip, item)
         return
     end
 
-    local lines = {}
+    local withCopy = tooltipConfig and tooltipConfig.ShowToonsWithCopy == true
+    local rows = {}
     for _, entry in ipairs(info.toons) do
-        if entry.answer == "own" or entry.answer == "lowSkill" then
+        if (entry.answer == "own" or entry.answer == "lowSkill") and entry.covered and not withCopy then
+            -- No row: the toon wants for nothing.
+        elseif entry.answer == "own" or entry.answer == "lowSkill" then
             if entry.covered then
                 local where = ((entry.bags or 0) > 0 and L["in its bags"]) or
                     ((entry.bank or 0) > 0 and L["in its bank"]) or
                     ((entry.mail or 0) > 0 and L["in its mailbox"]) or L["on its way to it"]
-                lines[#lines + 1] = { format(L["%s already has one (%s)"], entry.toon, where), 0.6, 0.6, 0.6 }
+                rows[#rows + 1] = { icon = "has", left = entry.toon, right = where }
             elseif entry.answer == "own" then
-                lines[#lines + 1] = { format(L["Could be learned by: %s"], entry.toon), 0.4, 1, 0 }
-            elseif entry.level then
-                lines[#lines + 1] = { format(L["Could be learned at a later level by: %s (level %d)"], entry.toon, entry.level), 0.6, 0.6, 0.6 }
+                rows[#rows + 1] = { icon = "send", left = entry.toon, colour = TOON_GREEN }
             else
-                lines[#lines + 1] = { format(L["Could be learned at a later level by: %s"], entry.toon), 0.6, 0.6, 0.6 }
+                rows[#rows + 1] = { icon = "later", left = entry.toon,
+                    right = entry.level and format(L["level %d"], entry.level) or nil }
             end
         end
     end
-    local wrap = true
-    for index = 1, math.min(#lines, LEARNER_LINES) do
-        local line = lines[index]
-        tooltip:AddLine(line[1], line[2], line[3], line[4], wrap)
-    end
-    if #lines > LEARNER_LINES then
-        tooltip:AddLine(format(L["and %d more of your toons"], #lines - LEARNER_LINES), 0.6, 0.6, 0.6, wrap)
-    end
+    self:AddRows(tooltip, rows, true)
 end
 
 -- A copy the toon does not hold of something it could learn and already has a copy of: why
 -- it has no star (CaerdonItem.lua, GetCaerdonStatus: bindingResult.ownCopies), and where the
 -- copy is. And of something its other toons could learn, once it has a copy for each of them:
--- why it has no mail icon (bindingResult.spareCopies). Not on the copy it holds: a tooltip
--- filled from a copy of the toon's own names it (the data's guid), and then nothing is asked.
--- Tooltip.ShowRecipeLearners turns it off with the lines that name other toons.
+-- why it has no mail icon (bindingResult.spareCopies). A row each, with the mark of a toon that
+-- has a copy (AddRows): "You have one to learn" and on the right where, "in your bank". Not on
+-- the copy it holds: a tooltip filled from a copy of the toon's own names it (the data's
+-- guid), and then nothing is asked. Tooltip.ShowRecipeLearners turns it off with the rows that
+-- name other toons.
 function TooltipMixin:AddOwnCopies(tooltip, item)
     local tooltipConfig = CaerdonWardrobeConfig and CaerdonWardrobeConfig.Tooltip
     if tooltipConfig and tooltipConfig.ShowRecipeLearners == false then
@@ -466,15 +522,299 @@ function TooltipMixin:AddOwnCopies(tooltip, item)
         return (copies.bags > 0 and L["in your bags"]) or (copies.bank > 0 and L["in your bank"]) or
             (copies.mail > 0 and L["in your mailbox"]) or L["on its way to your mailbox"]
     end
+    local rows = {}
     local copies = bindingResult.ownCopies
     if copies then
-        tooltip:AddLine(format(L["You already have one to learn (%s)"], Where(copies)), 0.6, 0.6, 0.6, true)
+        rows[#rows + 1] = { icon = "has", left = L["You have one to learn"], right = Where(copies) }
     end
     local spare = bindingResult.spareCopies
     if spare and spare.spare == 1 and not copies then
-        tooltip:AddLine(format(L["You already have one to send (%s)"], Where(spare)), 0.6, 0.6, 0.6, true)
+        rows[#rows + 1] = { icon = "has", left = L["You have one to send"], right = Where(spare) }
     elseif spare then
-        tooltip:AddLine(format(L["You already have %d to send"], spare.spare), 0.6, 0.6, 0.6, true)
+        rows[#rows + 1] = { icon = "has", left = format(L["You have %d to send"], spare.spare) }
+    end
+    self:AddRows(tooltip, rows)
+end
+
+-- An item a quest takes, or one that starts a quest: which quest, and how many. The quest icon
+-- does not say, and the client's tooltip names no quest for an item that is not a quest's by
+-- its class: a trade good with the icon for a gray quest of another race's first zone, counted
+-- because the player's options count gray quests, looked like an icon for nothing.
+--
+-- From the item's quest info (CaerdonItemMixin:GetQuestItemInfo), a row a quest, in its order
+-- (the log first): the quests that give it quest value, and the quest it would start (the
+-- quest info's starts). Few words, since a tooltip full of them is not read (author decision):
+--   the icon   the addon's quest icon for a quest not taken, as on the button; the client's
+--              mark of a quest in progress for one in the log
+--   the name   as the quest log of WoW Forever writes it, "[53] Chasing A-Me 01", in the
+--              colour the client gives a quest of that level (gray for a trivial one). A quest
+--              with no level known has no bracket and the quest log's yellow.
+--   the right  how many the quest takes, "x2", where a source says so; "x20+" where the
+--              item is what the quest's own items are made of and that many go into them at
+--              the least (the entry's countAtLeast); where neither, a
+--              blank of one pixel (QUEST_NO_COUNT), so that the row has two sides all the same
+--   the last   "Collected for quests 1/3", with the addon's quest icon: what the toon holds
+--              in its bags and banks against what the quests take all told (the quest info's
+--              needed), green once that is made up. In white and of some length: a short gray
+--              "You have" was lost under the names above it. With one quest the row itself
+--              has it in place of "x2", and there is no last row. Where a quest does not
+--              say how many, or can be done again, the row is "7/25+": what the quests that
+--              do say take between them (the quest info's neededAtLeast), never green, and
+--              only where there is more than the one quest's row to add up.
+-- The quests' rows and the last row have a switch each (author decision: the last row is a
+-- line more; AllTheThings names the quests too, and its rows may be the ones wanted beside
+-- this count; and the count alone says how many to keep). So the last row stands by itself
+-- with the quests' rows off, which is why it has the icon and names quests in its words; a
+-- lone quest's row has "x2" again with the last row off.
+-- The addon's quest icon fills its file to the edge, and drawn from edge to edge it came out
+-- cut off on the left, above and below, at the text's height and smaller alike. So it is
+-- drawn as the button draws it (STATUS_ICONS' FULL_COORDS in CaerdonWardrobe.lua): from
+-- beyond the file's edges, here by QUEST_ICON_MARGIN of its 32 pixels on each side. The
+-- icons' size is that of the tooltip's own text (GetQuestRowIconSize).
+-- Every quest's row has two sides, with or without a count. Daylight UI draws the lines of a
+-- tooltip itself (its Rich look hides the game's own): a line with two sides as a row, a line
+-- with one as a sentence that wraps, with room between its lines. In such a sentence the mark
+-- of a quest in the log sat above its text, where the same mark in a row was in line (WoW
+-- Forever: a necklace that starts its quest, whose row has no count, against a quest's item
+-- with "1/1"). The game's own tooltip draws both alike.
+-- Nothing for a pile the quests leave over, which has no quest icon (as GetCaerdonStatus:
+-- never so for a quest's item by its class); nothing while the client's word on a quest is
+-- waited for, and nothing with the quest icon switched off. No more than QUEST_LINES quests,
+-- then how many more. Tooltip.ShowQuestNames turns the quests' rows off, Tooltip.ShowQuestTotal
+-- the last row.
+--
+-- A row cannot be a link: the client's item tooltip takes no clicks and leaves with the mouse.
+local QUEST_LINES = 3
+local QUEST_ICON = "Interface\\MINIMAP\\MapQuestHub_Icon32"
+local QUEST_IN_LOG_ICON = "Interface\\GossipFrame\\ActiveQuestIcon"
+-- As wide as an icon, for a row that is no quest's.
+local QUEST_NO_ICON = ROW_NO_ICON
+-- The right side of a quest's row that has no count: nothing to see, and not nothing.
+local QUEST_NO_COUNT = ROW_BLANK
+-- An icon's height as a share of the text's, and the least it is.
+local QUEST_ICON_SHARE = 1
+local QUEST_ICON_LEAST = 8
+-- The quest icon's file is 32 pixels a side; how far beyond each edge it is drawn from.
+local QUEST_ICON_FILE = 32
+local QUEST_ICON_MARGIN = 2
+
+-- How large the quest rows' icons are in a tooltip, and the height of its text that follows
+-- from: of its second line, where it has its lines by the client's names (the first is the
+-- larger header), or else of the game tooltip's second line. Third value: where the height
+-- is from.
+function TooltipMixin:GetQuestRowIconSize(tooltip)
+    local height, from
+    local function Of(tooltipName)
+        local line = type(tooltipName) == "string" and _G[tooltipName .. "TextLeft2"] or nil
+        local size = type(line) == "table" and line.GetFont and select(2, line:GetFont()) or nil
+        return type(size) == "number" and size > 0 and size or nil
+    end
+    height, from = Of(tooltip and tooltip.GetName and tooltip:GetName()), "its second line"
+    if not height then
+        height, from = Of("GameTooltip"), "the game tooltip's second line"
+    end
+    if type(height) ~= "number" or height <= 0 then
+        height, from = 12, "nothing that says it"
+    end
+    return math.max(QUEST_ICON_LEAST, math.floor(height * QUEST_ICON_SHARE + 0.5)), height, from
+end
+
+-- For the export: the quest rows last added to each tooltip, by the number of the line each
+-- became, so that the export can measure those lines as they lie (GetQuestRowsReport).
+local questRowsAdded = {}
+
+-- One of a tooltip's texts as it lies now: its font, how high its text and its region are,
+-- and how far below the tooltip's top it begins. No text is read.
+local function MeasureText(tooltip, text)
+    if type(text) ~= "table" or not text.GetFont then
+        return "not found"
+    end
+    local function Number(value)
+        return type(value) == "number" and format("%.1f", value) or "?"
+    end
+    local top = tooltip.GetTop and tooltip:GetTop()
+    local own = text.GetTop and text:GetTop()
+    return format("font %s, text %s high, region %s high, line height %s, spacing %s, justified %s, begins %s below the tooltip's top, %s",
+        Number(select(2, text:GetFont())), Number(text.GetStringHeight and text:GetStringHeight()),
+        Number(text.GetHeight and text:GetHeight()), Number(text.GetLineHeight and text:GetLineHeight()),
+        Number(text.GetSpacing and text:GetSpacing()), tostring(text.GetJustifyV and text:GetJustifyV()),
+        Number(type(top) == "number" and type(own) == "number" and top - own or nil),
+        (text.IsShown and text:IsShown()) and "shown" or "hidden")
+end
+
+-- For the export: which of its two looks Daylight UI's tooltips have, by its public API
+-- (API.TooltipStyle), or nil where it is not loaded or has no such call. With the Rich look
+-- the game's own lines are hidden, and measuring them says nothing of what is on screen.
+function TooltipMixin:GetTooltipHostLook()
+    local host = _G["DaylightUI"]
+    local API = type(host) == "table" and host.API or nil
+    if type(API) ~= "table" or type(API.TooltipStyle) ~= "function" then
+        return nil
+    end
+    local ok, style = pcall(API.TooltipStyle)
+    if not ok then
+        return "not said (its call raised an error)"
+    elseif style == "rich" then
+        return "rich (it draws the lines itself and hides the game's, so the game's lines measure nothing on screen)"
+    elseif style == "simple" then
+        return "simple (the game's tooltip in its look)"
+    end
+    return "off (its tooltips are switched off, or another addon draws them)"
+end
+
+-- The quest rows last added to each tooltip, measured now: lines for the export.
+function TooltipMixin:GetQuestRowsReport()
+    local seen = {}
+    for tooltip, noted in pairs(questRowsAdded) do
+        seen[#seen + 1] = { name = tostring(tooltip.GetName and tooltip:GetName() or tooltip), tooltip = tooltip,
+            noted = noted }
+    end
+    table.sort(seen, function(left, right)
+        if left.name ~= right.name then
+            return left.name < right.name
+        end
+        return left.noted.at > right.noted.at
+    end)
+    local lines = {}
+    for _, entry in ipairs(seen) do
+        local name, tooltip, noted = entry.name, entry.tooltip, entry.noted
+        lines[#lines + 1] = format("%s: item %s, %.1f s ago, icons of %d for text of %s (%s); %s, %s lines now",
+            name, tostring(noted.itemID), GetTime() - noted.at, noted.size, tostring(noted.textHeight),
+            tostring(noted.from), (tooltip.IsShown and tooltip:IsShown()) and "shown now" or "not shown now",
+            tostring(tooltip.NumLines and tooltip:NumLines()))
+        for _, row in ipairs(noted.rows) do
+            if not row.line then
+                lines[#lines + 1] = format("  %s, %s: the tooltip does not say which line it became", row.kind, row.sides)
+            else
+                lines[#lines + 1] = format("  line %d, %s, %s", row.line, row.kind, row.sides)
+                lines[#lines + 1] = "    left: " .. MeasureText(tooltip, _G[name .. "TextLeft" .. row.line])
+                if row.sides ~= "one side" then
+                    lines[#lines + 1] = "    right: " .. MeasureText(tooltip, _G[name .. "TextRight" .. row.line])
+                end
+                if row.line > 1 then
+                    lines[#lines + 1] = "    the line before, left: " ..
+                        MeasureText(tooltip, _G[name .. "TextLeft" .. (row.line - 1)])
+                end
+            end
+        end
+    end
+    return lines
+end
+
+function TooltipMixin:AddQuestNames(tooltip, item)
+    local tooltipConfig = CaerdonWardrobeConfig and CaerdonWardrobeConfig.Tooltip
+    local showNames = not (tooltipConfig and tooltipConfig.ShowQuestNames == false)
+    local showTotal = not (tooltipConfig and tooltipConfig.ShowQuestTotal == false)
+    if not (showNames or showTotal) then
+        return
+    end
+    local iconConfig = CaerdonWardrobeConfig and CaerdonWardrobeConfig.Icon
+    if not iconConfig or not iconConfig.ShowQuestItems or not item or item:IsItemEmpty() or not item.GetQuestItemInfo then
+        return
+    end
+    local info = item:GetQuestItemInfo()
+    if not info or info.waitingFor then
+        return
+    end
+    local starter = info.starts and info.starts.questID or nil
+    if not (info.hasQuestValue or starter) then
+        return
+    end
+    local leftOver = info.hasQuestValue and item:GetItemTypeID() ~= Enum.ItemClass.Questitem and
+        item:GetQuestPileInfo(info)
+
+    local rows = {}
+    for _, entry in ipairs(info.quests) do
+        if not entry.pending and (entry.questID == starter or (entry.counts and not leftOver)) then
+            rows[#rows + 1] = entry
+        end
+    end
+    if #rows == 0 then
+        return
+    end
+
+    -- What the toon holds against what the quests take, where every one of them says how many;
+    -- and where one does not, against what the others take at the least.
+    local needed = showTotal and not leftOver and info.needed or nil
+    local atLeast = showTotal and not leftOver and not needed and info.neededAtLeast or nil
+    if atLeast and showNames and #rows < 2 then
+        atLeast = nil
+    end
+    local have = (needed or atLeast) and CaerdonQuestItems:GetHeldCount(item:GetItemID()) or nil
+    local function Held()
+        if not needed then
+            return format("%d/%d+", have, atLeast), 1, 1, 1
+        elseif have >= needed then
+            return format("%d/%d", have, needed), 0.1, 1, 0.1
+        end
+        return format("%d/%d", have, needed), 1, 1, 1
+    end
+    local single = showNames and #rows == 1 and needed ~= nil and rows[1].count == needed
+
+    local size, textHeight, heightFrom = self:GetQuestRowIconSize(tooltip)
+    local noted = { itemID = item:GetItemID(), at = GetTime(), size = size, textHeight = textHeight, from = heightFrom,
+        rows = {} }
+    questRowsAdded[tooltip] = noted
+    local function Note(kind, sides)
+        noted.rows[#noted.rows + 1] = { line = tooltip.NumLines and tooltip:NumLines() or nil, kind = kind, sides = sides }
+    end
+    local function Icon(texture)
+        if texture == QUEST_ICON then
+            return format("|T%s:%d:%d:0:0:%d:%d:%d:%d:%d:%d|t ", texture, size, size, QUEST_ICON_FILE, QUEST_ICON_FILE,
+                -QUEST_ICON_MARGIN, QUEST_ICON_FILE + QUEST_ICON_MARGIN, -QUEST_ICON_MARGIN,
+                QUEST_ICON_FILE + QUEST_ICON_MARGIN)
+        end
+        return format("|T%s:%d:%d|t ", texture, size, size)
+    end
+
+    for index = 1, showNames and math.min(#rows, QUEST_LINES) or 0 do
+        local entry = rows[index]
+        local name = entry.name
+        if type(name) ~= "string" or name == "" then
+            name = format(L["quest %d"], entry.questID)
+        end
+        local level = entry.questLevel
+        if entry.isActive then
+            level = CaerdonQuestItems:GetLogQuestLevel(entry.questID)
+        end
+        local r, g, b = 1, 0.82, 0
+        if type(level) == "number" and level > 0 then
+            name = format("[%d] %s", level, name)
+            local colour = GetQuestDifficultyColor(level)
+            if type(colour) == "table" then
+                r, g, b = colour.r, colour.g, colour.b
+            end
+        end
+        local left = Icon(entry.isActive and QUEST_IN_LOG_ICON or QUEST_ICON) .. name
+        local kind = entry.isActive and "a quest in the log" or "a quest not taken"
+        if single then
+            local text, hr, hg, hb = Held()
+            tooltip:AddDoubleLine(left, text, r, g, b, hr, hg, hb)
+            Note(kind, "two sides")
+        elseif entry.counts and type(entry.count) == "number" then
+            tooltip:AddDoubleLine(left, format(L["x%d"], entry.count), r, g, b, 1, 1, 1)
+            Note(kind, "two sides")
+        elseif entry.counts and type(entry.countAtLeast) == "number" then
+            tooltip:AddDoubleLine(left, format(L["x%d+"], entry.countAtLeast), r, g, b, 1, 1, 1)
+            Note(kind, "two sides")
+        else
+            tooltip:AddDoubleLine(left, QUEST_NO_COUNT, r, g, b, 1, 1, 1)
+            Note(kind, "two sides, the right one blank")
+        end
+    end
+    if not showNames then
+        -- The last row alone.
+    elseif #rows == QUEST_LINES + 1 then
+        tooltip:AddLine(Icon(QUEST_NO_ICON) .. L["and 1 more quest"], 0.6, 0.6, 0.6)
+        Note("how many more quests", "one side")
+    elseif #rows > QUEST_LINES then
+        tooltip:AddLine(Icon(QUEST_NO_ICON) .. format(L["and %d more quests"], #rows - QUEST_LINES), 0.6, 0.6, 0.6)
+        Note("how many more quests", "one side")
+    end
+    if (needed and not single) or atLeast then
+        local text, hr, hg, hb = Held()
+        tooltip:AddDoubleLine(Icon(QUEST_ICON) .. L["Collected for quests"], text, 1, 1, 1, hr, hg, hb)
+        Note("collected for quests", "two sides")
     end
 end
 

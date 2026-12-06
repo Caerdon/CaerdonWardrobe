@@ -15,6 +15,10 @@
 --     a Forever client's own, from the fixtures). Its "Use:" words are not always the
 --     client's, which the food code does not read. Italian is English there, as in the
 --     Forever client's strings.
+--   * A potion's restore line likewise. The lines below are Wowhead's Classic tooltips of
+--     Healing Potion (929) and Mana Potion (3827), fetched 2026-12-05 from the same place and
+--     unchanged (the enUS lines are a Forever client's own, from the fixtures, which have no
+--     cooldown note at their end; the code drops one).
 --   * A recipe item's name. The names below are the same fetch's, of Recipe: Elixir of Minor
 --     Agility (2553). Whether the space before the French colon is a no-break space could
 --     not be told from the fetch, so both are tried.
@@ -57,6 +61,32 @@ return function(H, S)
     }
     RESTORE_LINES.esMX = RESTORE_LINES.esES
 
+    -- locale -> { the healing potion's line, the mana potion's line }, and the amounts where
+    -- they are not 360 and 585: the upper end of what is restored where the word for health
+    -- or mana stands after the numbers, the lower end where it stands before them (Korean).
+    -- Either is the same end for every potion of a client, which is all a comparison asks.
+    local POTION_LINES = {
+        enUS = { "Use: Restores 280 to 360 health.", "Use: Restores 455 to 585 mana." },
+        deDE = { "Benutzen: Stellt 280 bis 360 Punkt(e) Gesundheit wieder her. (2 Min Abklingzeit)",
+            "Benutzen: Stellt 455 bis 585 Punkt(e) Mana wieder her. (2 Min Abklingzeit)" },
+        esES = { "Uso: Restaura 280 al 360 p. de salud. (2 Min Reutilización)",
+            "Uso: Restaura 455 al 585 p. de maná. (2 Min Reutilización)" },
+        frFR = { "Utilise: Rend 280 à 360 points de vie. (2 Min Recharge)",
+            "Utilise: Rend 455 à 585 points de mana. (2 Min Recharge)" },
+        itIT = { "Usa: Restores 280 a 360 health. (2 Min Recupero)", "Usa: Restores 455 a 585 mana. (2 Min Recupero)",
+            forever = true },
+        koKR = { "사용 효과: 생명력이 280 에서 360만큼 회복됩니다. (2 분 재사용 대기시간)",
+            "사용 효과: 마나가 455 에서 585만큼 회복됩니다. (2 분 재사용 대기시간)", 280, 455 },
+        ptBR = { "Uso: Restaura 280 para 360 pontos de vida. (2 Min Recarga)",
+            "Uso: Restaura 455 para 585 pontos de mana. (2 Min Recarga)" },
+        ruRU = { "Использование: Восполнение 280 в 360 ед. здоровья. (2 Мин Восстановление)",
+            "Использование: Восполнение 455 в 585 ед. маны. (2 Мин Восстановление)" },
+        -- The cooldown note has a zero-width space after its number.
+        zhCN = { "使用:  恢复280至360点生命值。 (2\226\128\139分钟 冷却)", "使用:  恢复455至585点法力值。 (2\226\128\139分钟 冷却)" },
+        zhTW = { "使用:  恢復280至360點生命力。 (2\226\128\139分鐘 冷卻)", "使用:  恢復455至585點法力。 (2\226\128\139分鐘 冷卻)" },
+    }
+    POTION_LINES.esMX = POTION_LINES.esES
+
     -- A recipe item's name and the recipe it names.
     local RECIPE_NAMES = {
         { "Recipe: Elixir of Minor Agility", "Elixir of Minor Agility" },
@@ -98,6 +128,7 @@ return function(H, S)
     end
 
     local RECIPE, BAG, FOOD, DRINK, CHARM = 980001, 980010, 980020, 980021, 980030
+    local HEALING_POTION, MANA_POTION = 980022, 980023
     local NOTES = {} -- what the strings are like, printed with CAERDON_LOCALE_NOTES set
     local SKILL = "First Aid"
 
@@ -115,6 +146,12 @@ return function(H, S)
                 subType = "Food & Drink", stack = 20, equipLoc = "", price = 6, classID = 0, subClassID = 5, tooltip = {} },
             [DRINK] = { name = "Test Water", quality = 1, level = 15, minLevel = 5, type = "Consumable",
                 subType = "Food & Drink", stack = 20, equipLoc = "", price = 6, classID = 0, subClassID = 5, tooltip = {} },
+            [HEALING_POTION] = { name = "Test Healing Potion", quality = 1, level = 22, minLevel = 12, type = "Consumable",
+                subType = "Potions", stack = 5, equipLoc = "INVTYPE_NON_EQUIP_IGNORE", price = 75, classID = 0, subClassID = 1,
+                spell = { name = "Healing Potion", id = 441 }, tooltip = {} },
+            [MANA_POTION] = { name = "Test Mana Potion", quality = 1, level = 32, minLevel = 22, type = "Consumable",
+                subType = "Potions", stack = 5, equipLoc = "INVTYPE_NON_EQUIP_IGNORE", price = 120, classID = 0, subClassID = 1,
+                spell = { name = "Restore Mana", id = 2023 }, tooltip = {} },
             [CHARM] = { name = "Test Charm", quality = 2, level = 31, minLevel = 26, type = "Armor",
                 subType = "Miscellaneous", stack = 1, equipLoc = "INVTYPE_HOLDABLE", price = 537, classID = 4,
                 subClassID = 0, bindType = 2, tooltip = {} },
@@ -221,6 +258,19 @@ return function(H, S)
             Equal(drink and drink.kind, "drink", where .. ": the water restores mana")
             Equal(drink and drink.amount, restore[4] or 151, where .. ": the water's amount")
             Equal(drink and drink.isBuff, false, where .. ": the water is a plain drink")
+        end
+
+        -- The restore line of a healing potion and of a mana potion.
+        local potionLines = POTION_LINES[locale]
+        if potionLines and (not potionLines.forever or flavor == "forever") then
+            ITEMS[HEALING_POTION].tooltip = { { text = potionLines[1], type = 44 } }
+            ITEMS[MANA_POTION].tooltip = { { text = potionLines[2], type = 44 } }
+            local healing = env.CaerdonFoodDrink:ClassifyPotion(HEALING_POTION, game.Link(HEALING_POTION))
+            local mana = env.CaerdonFoodDrink:ClassifyPotion(MANA_POTION, game.Link(MANA_POTION))
+            Equal(healing and healing.kind, "healing", where .. ": the healing potion restores health")
+            Equal(healing and healing.amount, potionLines[3] or 360, where .. ": the healing potion's amount")
+            Equal(mana and mana.kind, "mana", where .. ": the mana potion restores mana")
+            Equal(mana and mana.amount, potionLines[4] or 585, where .. ": the mana potion's amount")
         end
 
         -- WoW Forever's "Equip:" stats: each of the client's stat strings, written with numbers,

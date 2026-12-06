@@ -1457,6 +1457,22 @@ function CaerdonItemMixin:GetFoodDrinkInfo()
     return CaerdonFoodDrink:GetItemInfo(itemID, self:GetItemLink())
 end
 
+-- A potion that restores health or mana: what kind it is, how many better ones of that kind
+-- are carried, and for a copy in a bag slot whether its pile is one of those kept. nil for
+-- anything else. See CaerdonFoodDrink:GetPotionInfo for the fields.
+function CaerdonItemMixin:GetPotionInfo()
+    local itemID = self:GetItemID()
+    if not itemID then
+        return nil
+    end
+    local bag, slot
+    local itemLocation = self:GetItemLocation()
+    if itemLocation and itemLocation:IsBagAndSlot() then
+        bag, slot = itemLocation:GetBagAndSlot()
+    end
+    return CaerdonFoodDrink:GetPotionInfo(itemID, self:GetItemLink(), bag, slot)
+end
+
 -- A tool of a profession this toon has (Mining Pick, Blacksmith Hammer, Arclight Spanner):
 -- nil for anything else. See CaerdonProfessionTools:GetItemInfo for the fields.
 function CaerdonItemMixin:GetProfessionToolInfo()
@@ -2553,10 +2569,18 @@ local function StatusCacheKey(item, itemLink)
             key = key .. "|k" .. tostring(extraData.keySuffix)
         end
     end
+    local itemLocation = item:GetItemLocation()
+    -- A pile of a healing or mana potion that is outgrown while other piles of the same
+    -- potion are kept (CaerdonFoodDrink.lua) does not share an entry with those.
+    if CaerdonWardrobeConfig.Icon.ShowOutgrownPotions and itemLocation and itemLocation:IsBagAndSlot() then
+        local potionPart = CaerdonFoodDrink:PotionPileKeyPart(item:GetItemID(), itemLocation:GetBagAndSlot())
+        if potionPart then
+            key = key .. potionPart
+        end
+    end
     -- A pile the item's quests leave over is judged without them, and the piles they need
     -- keep the quest icon. Last in the key: the verdict that finds a pile left over adds the
     -- mark itself, for the first of them judged after a refresh (GetCaerdonStatus).
-    local itemLocation = item:GetItemLocation()
     if itemLocation and itemLocation:IsBagAndSlot() then
         local pilePart = CaerdonQuestPiles:KeyPart(item:GetItemID(), itemLocation:GetBagAndSlot())
         if pilePart then
@@ -3320,6 +3344,17 @@ function CaerdonItemMixin:GetCaerdonStatus(feature, locationInfo)
         (mogStatus == nil or mogStatus == "" or mogStatus == "collected") then
         local foodDrinkInfo = self:GetFoodDrinkInfo()
         if foodDrinkInfo and foodDrinkInfo.isOutdated then
+            mogStatus = "sellable"
+        end
+    end
+
+    -- Healing and mana potions the toon has outgrown: enough better ones of the kind are in
+    -- the bags, or for a pile in a bag slot enough with larger piles of its own
+    -- (docs/dev-notes.md, Outgrown Potions).
+    if caerdonType == CaerdonItemType.Consumable and CaerdonWardrobeConfig.Icon.ShowOutgrownPotions and
+        (mogStatus == nil or mogStatus == "" or mogStatus == "collected") then
+        local potionInfo = self:GetPotionInfo()
+        if potionInfo and potionInfo.isOutdated then
             mogStatus = "sellable"
         end
     end

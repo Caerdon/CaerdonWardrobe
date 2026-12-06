@@ -172,6 +172,14 @@ function H.StockGame(toon, items)
     Set("UnitRace", function() return toon.race, toon.race, 3 end)
     Set("UnitSex", function() return 2 end)
     Set("UnitLevel", function() return toon.level end)
+    -- The toon's mana, for the export alone (toon.mana; a toon without the field has a pool).
+    Set("UnitPowerType", function()
+        if toon.mana == 0 then
+            return 1, "RAGE"
+        end
+        return 0, "MANA"
+    end)
+    Set("UnitPowerMax", function() return toon.mana or 1000 end)
     Set("UnitFactionGroup", function() return toon.faction, toon.faction end)
     Set("GetProfessions", function() return nil end)
     Set("GetProfessionInfo", function() return nil end)
