@@ -3700,10 +3700,24 @@ function DebugFrameMixin:BuildClipboardPayload(item)
             addKV(1, "Item Level", foodDrinkInfo.itemLevel)
             addKV(1, "Outdated", foodDrinkInfo.isOutdated)
             addKV(1, "Reason", foodDrinkInfo.reason)
-            if foodDrinkInfo.betterItem then
+            if foodDrinkInfo.betterItem and foodDrinkInfo.asGood then
+                addKV(1, "As Good, And Kept In Its Place", string.format("%s x%d against x%d of this (item %d, requires %d, restores %d): %s",
+                    tostring(foodDrinkInfo.betterItem.name), foodDrinkInfo.betterCount or 0, foodDrinkInfo.count or 0,
+                    foodDrinkInfo.betterItem.itemID, foodDrinkInfo.betterItem.requiredLevel,
+                    foodDrinkInfo.betterItem.amount, tostring(foodDrinkInfo.asGoodWhy)))
+            elseif foodDrinkInfo.betterItem then
                 addKV(1, "Better Item Carried", string.format("%s (item %d, requires %d, restores %d)",
                     tostring(foodDrinkInfo.betterItem.name), foodDrinkInfo.betterItem.itemID,
                     foodDrinkInfo.betterItem.requiredLevel, foodDrinkInfo.betterItem.amount))
+            end
+            if foodDrinkInfo.keptBefore then
+                local names = {}
+                for _, other in ipairs(foodDrinkInfo.keptBefore) do
+                    names[#names + 1] = string.format("%s (item %d)", tostring(other.name), other.itemID)
+                end
+                table.sort(names)
+                addKV(1, "As Good, And This Is Kept In Their Place", string.format("%s; x%d of this carried",
+                    table.concat(names, ", "), foodDrinkInfo.count or 0))
             end
         end
     end

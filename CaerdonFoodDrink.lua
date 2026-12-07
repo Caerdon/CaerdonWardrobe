@@ -11,6 +11,10 @@
 --           (RestoreWords). The amount is the number before that word.
 --   buff:   food with an extra effect ("well fed") is only ever compared with other buff food.
 --   better: a higher required level, or the same required level and a larger restore amount.
+--   as good: the same required level and amount. Of those one is kept and the others are
+--           outdated as by a better one: the one there is most of in the bags, then one kept
+--           for the pet, then the lower item ID. Not among buff food, whose effects may
+--           differ, and not with food a vendor pays nothing for (conjured).
 --
 -- Hunters feed food to their pet. Where the client says what the pet eats (WoW Forever), the
 -- food kept for it is chosen from everything carried that it eats, raw meat included: the
@@ -89,7 +93,8 @@ local potionClassifications = {}
 -- itemID -> whether the toon can use a bandage now, by its tooltip. Dropped with the carried
 -- set at every refresh: a rank of the skill is gained in play.
 local usableNow = {}
--- Carried food and drink: { items = { [itemID] = classification }, signature = "...",
+-- Carried food and drink: { items = { [itemID] = classification }, counts = { [itemID] =
+-- pieces in the bags }, signature = "...",
 -- petFood = nil or { candidates = { { itemID, count, level, bag, slot, forAnotherToon } },
 -- kept = { [itemID] = true } },
 -- potions = { [itemID] = { potion = classification, count = pieces carried, better = pieces
@@ -266,7 +271,7 @@ local function ReadItem(itemID, itemLink)
     if not itemLink then
         return nil
     end
-    local name, _, _, itemLevel, requiredLevel, _, _, _, _, _, _, _, _, _, _, _, isCraftingReagent =
+    local name, _, _, itemLevel, requiredLevel, _, _, _, _, _, sellPrice, _, _, _, _, _, isCraftingReagent =
         C_Item.GetItemInfo(itemLink)
     if not name then
         return nil
@@ -286,6 +291,7 @@ local function ReadItem(itemID, itemLink)
         text = restore.text,
         requiredLevel = requiredLevel or 0,
         itemLevel = itemLevel or 0,
+        sellPrice = tonumber(sellPrice) or 0,
         isCraftingReagent = isCraftingReagent == true
     }, itemLink
 end
@@ -472,6 +478,46 @@ local function IsBetter(candidate, item)
     return candidate.amount > item.amount
 end
 
+-- Whether two foods or two drinks are as good as each other: the same kind, required level
+-- and amount. Not food with an extra effect: two of those may differ in the effect, which is
+-- not read. Not one a vendor pays nothing for either: conjured food is gone at the next
+-- login, and should neither be marked for sale nor mark what was bought.
+local function IsAsGood(candidate, item)
+    return candidate.kind == item.kind and not candidate.isBuff and not item.isBuff and
+        candidate.requiredLevel == item.requiredLevel and candidate.amount == item.amount and
+        candidate.sellPrice > 0 and item.sellPrice > 0
+end
+
+-- Of two that are as good as each other, whether `candidate` is kept before `item`, and why:
+-- the one there is more of in the bags, then one kept for the pet, then the lower item ID.
+-- set: the carried set (counts, petFood).
+local function KeptBefore(candidate, item, set)
+    local candidateCount, itemCount = set.counts[candidate.itemID] or 0, set.counts[item.itemID] or 0
+    if candidateCount ~= itemCount then
+        return candidateCount > itemCount, "more of it is carried"
+    end
+    local kept = set.petFood and set.petFood.kept
+    local candidateKept = kept ~= nil and kept[candidate.itemID] == true
+    local itemKept = kept ~= nil and kept[item.itemID] == true
+    if candidateKept ~= itemKept then
+        return candidateKept, "as much of it is carried, and it is kept for the pet"
+    end
+    return candidate.itemID < item.itemID, "as much of it is carried, and the lower item ID decides"
+end
+
+-- Whether carrying `candidate` makes `item` one to sell: it is better, or as good and the one
+-- kept of the two. Second: true where it is only as good; third: why it is the one kept then.
+local function Outdoes(candidate, item, set)
+    if IsBetter(candidate, item) then
+        return true, false
+    end
+    if IsAsGood(candidate, item) then
+        local before, why = KeptBefore(candidate, item, set)
+        return before, true, why
+    end
+    return false, false
+end
+
 local function SlotKey(bag, slot)
     return bag * 1000 + slot
 end
@@ -641,6 +687,7 @@ end
 
 local function BuildCarried()
     local items = {}
+    local counts = {}
     local parts = {}
     local seen = {}
     local lastBag = NUM_TOTAL_EQUIPPED_BAG_SLOTS or NUM_BAG_SLOTS or 4
@@ -691,6 +738,7 @@ local function BuildCarried()
                     local classification = CaerdonFoodDrink:Classify(itemID, C_Container.GetContainerItemLink(bag, slot))
                     if classification then
                         items[itemID] = classification
+                        counts[itemID] = C_Item.GetItemCount(itemID) or 0
                         parts[#parts + 1] = itemID
                     end
                 end
@@ -726,6 +774,30 @@ local function BuildCarried()
         signature = signature .. "|pet:" .. table.concat(keptIDs, ",")
     end
 
+    -- Of food as good as each other one is kept, and which one goes by the counts: every
+    -- carried food that is kept before another as good and has none kept before it.
+    local set = { items = items, counts = counts, petFood = petFood }
+    local first = {}
+    for itemID, item in pairs(items) do
+        local before, behind = false, false
+        for otherID, other in pairs(items) do
+            if otherID ~= itemID and IsAsGood(other, item) then
+                if KeptBefore(other, item, set) then
+                    behind = true
+                    break
+                end
+                before = true
+            end
+        end
+        if before and not behind then
+            first[#first + 1] = itemID
+        end
+    end
+    if #first > 0 then
+        table.sort(first)
+        signature = signature .. "|first:" .. table.concat(first, ",")
+    end
+
     local spare = PlanPotions(potions)
     if next(potions) then
         local spareKeys = {}
@@ -737,7 +809,8 @@ local function BuildCarried()
             "|spare:" .. table.concat(spareKeys, ",")
     end
 
-    return { items = items, signature = signature, petFood = petFood, potions = potions, spare = spare }
+    set.signature, set.potions, set.spare = signature, potions, spare
+    return set
 end
 
 local function GetCarried()
@@ -786,7 +859,10 @@ end
 -- The verdict for one item, or nil when it is not food or drink (or not readable yet).
 --   isOutdated: mark it sellable
 --   reason: why, in words
---   betterItem: the carried item that beats it, when there is one
+--   betterItem: the carried item that beats it, when there is one; asGood: true where that
+--   one is only as good and kept in its place, with asGoodWhy and both counts (count,
+--   betterCount)
+--   keptBefore: the carried ones as good that this one is kept in the place of
 function CaerdonFoodDrink:GetItemInfo(itemID, itemLink)
     local item = self:Classify(itemID, itemLink)
     if not item then
@@ -817,44 +893,59 @@ function CaerdonFoodDrink:GetItemInfo(itemID, itemLink)
         return info
     end
 
-    local better
-    for otherID, other in pairs(GetCarried().items) do
+    -- The carried one that is better, or as good and kept in this one's place; and those as
+    -- good that this one is kept in the place of.
+    local set = GetCarried()
+    local better, asGood, why
+    for otherID, other in pairs(set.items) do
         if otherID ~= itemID and other.kind == item.kind and other.isBuff == item.isBuff and
-            other.requiredLevel <= playerLevel and IsBetter(other, item) then
-            if not better or IsBetter(other, better) then
-                better = other
+            other.requiredLevel <= playerLevel then
+            local outdoes, equal, reason = Outdoes(other, item, set)
+            if outdoes then
+                if not better or Outdoes(other, better, set) then
+                    better, asGood, why = other, equal, reason
+                end
+            elseif IsAsGood(other, item) then
+                info.keptBefore = info.keptBefore or {}
+                info.keptBefore[#info.keptBefore + 1] = other
             end
         end
     end
+    info.count = set.counts[itemID] or 0
 
     if not better then
-        info.reason = "nothing better of this kind in the bags"
+        info.reason = info.keptBefore and "nothing better of this kind in the bags, and of those as good this is the one kept" or
+            "nothing better of this kind in the bags"
         return info
     end
     info.betterItem = better
+    info.betterCount = set.counts[better.itemID] or 0
+    info.asGood = asGood
+    info.asGoodWhy = asGood and why or nil
+    local one = asGood and "one as good carried" or "better one carried"
+    local food = asGood and "food as good carried" or "better food carried"
 
     local _, classFile = UnitClass("player")
-    local petFood = GetCarried().petFood
+    local petFood = set.petFood
     if classFile == "HUNTER" and item.kind == "food" and petFood then
         if petFood.kept[itemID] then
-            info.reason = "better food carried, but this is kept for the pet"
+            info.reason = food .. ", but this is kept for the pet"
             return info
         end
         info.isOutdated = true
-        info.reason = petEats[itemID] and "better one carried, and the pet has better food" or
-            "better one carried, and the pet does not eat it"
+        info.reason = one .. (petEats[itemID] and ", and the pet has better food" or ", and the pet does not eat it")
         return info
     elseif classFile == "HUNTER" and item.kind == "food" then
         info.hunterLevelGap = HUNTER_FOOD_LEVEL_GAP
         if item.itemLevel >= playerLevel - HUNTER_FOOD_LEVEL_GAP then
-            info.reason = string.format("better food carried, but a hunter's pet still eats this (item level %d, cut-off below %d)",
-                item.itemLevel, playerLevel - HUNTER_FOOD_LEVEL_GAP)
+            info.reason = string.format("%s, but a hunter's pet still eats this (item level %d, cut-off below %d)",
+                food, item.itemLevel, playerLevel - HUNTER_FOOD_LEVEL_GAP)
             return info
         end
     end
 
     info.isOutdated = true
-    info.reason = "better one carried"
+    info.reason = one
     return info
 end
 
