@@ -4026,6 +4026,15 @@ function DebugFrameMixin:BuildClipboardPayload(item)
             if bagInfo.replacesBag then
                 addKV(1, "Would Replace Container", bagInfo.replacesBag)
             end
+            if bagInfo.bankJudged then
+                addKV(1, "The Bank's Place For It", string.format("%s (held as %s)",
+                    bagInfo.bankPlace == "free" and "a bought bag slot with no bag in it, to fill now" or
+                    bagInfo.bankPlace == "smaller" and string.format("bag slot %s, whose bag is smaller, to fill now",
+                        tostring(bagInfo.replacesBankSlot)) or
+                    bagInfo.bankPlace == "unknown" and "kept for a bought bag slot whose bag's room is not known yet" or
+                    bagInfo.bankPlace == "unbought" and "kept for a bag slot still to be bought" or "none",
+                    bagInfo.bankJudged))
+            end
             if bagInfo.hasUse ~= nil then
                 addKV(1, "Toon Has A Use For It", string.format("%s (takes %s; %s)", tostring(bagInfo.hasUse),
                     tostring(bagInfo.usedBy), tostring(bagInfo.usedByHave)))
@@ -4051,6 +4060,44 @@ function DebugFrameMixin:BuildClipboardPayload(item)
                 (#group.slots == 0 and ": none on this client" or (group.pending and " (contents pending):" or ":")))
             for _, slotText in ipairs(group.slots) do
                 addLine(2, "- " .. slotText)
+            end
+        end
+        -- What the spare rule reads of the bank and makes of the spare bags carried.
+        local bankPlan = CaerdonBagSlots:GetBankPlanDebugState()
+        if not bankPlan then
+            addLine(1, "Bank's Bag Slots, As The Rule Reads Them: none (this client's bank takes no bags)")
+        else
+            addLine(1, string.format(
+                "Bank's Bag Slots, As The Rule Reads Them: %d bought (%d with no bag, %d with one not known yet), %d still to buy; the smallest ordinary bag worn: %s",
+                bankPlan.bought, bankPlan.free, bankPlan.unknown, bankPlan.unbought,
+                bankPlan.smallestWorn and (bankPlan.smallestWorn .. " slots") or "none worn"))
+            for _, text in ipairs(bankPlan.slots) do
+                addLine(2, "- " .. text)
+            end
+            addLine(1, "Spare Ordinary Bags Carried, The Biggest First:" .. (#bankPlan.spares == 0 and " none" or ""))
+            for _, text in ipairs(bankPlan.spares) do
+                addLine(2, "- " .. text)
+            end
+        end
+        -- The bank's bag slots (WoW Forever: the tabs that are bought and hold a bag), as the
+        -- client says them now and as it said them while the bank was last open: whether it
+        -- answers the same with the bank closed is what a rule about them has to stand on.
+        local bankState = CaerdonBagSlots:GetBankDebugState()
+        addLine(1, string.format("Bank's Bag Slots, As The Client Says Now (bank window %s; opened %d times this session):",
+            bankState.open and "open" or "closed", bankState.opens))
+        for _, text in ipairs(bankState.lines) do
+            addLine(2, text)
+        end
+        if not bankState.seenOpen then
+            addLine(1, "Bank's Bag Slots, While The Bank Was Last Open: not read (the bank was not open this session)")
+        elseif bankState.same then
+            addLine(1, string.format("Bank's Bag Slots, While The Bank Was Last Open (%.1f s ago): the same, line for line",
+                GetTime() - bankState.seenOpen.at))
+        else
+            addLine(1, string.format("Bank's Bag Slots, While The Bank Was Last Open (%.1f s ago): NOT the same:",
+                GetTime() - bankState.seenOpen.at))
+            for _, text in ipairs(bankState.seenOpen.lines) do
+                addLine(2, text)
             end
         end
         addKV(1, "Slot Count Format", string.format("\"%s\"%s, pattern \"%s\"", tostring(bagState.format),

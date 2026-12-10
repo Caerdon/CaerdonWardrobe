@@ -1486,10 +1486,16 @@ end
 -- A bag (ordinary, reagent or profession bag) held against the bag slots it fits: whether it
 -- belongs in one now (a slot is empty or holds a bag it improves on) or is a spare. nil for
 -- anything else. Quivers are bags here too. See CaerdonBagSlots:GetItemInfo for the fields.
+-- A spare ordinary bag is held against the bank's bag slots as the copy in its slot, where it
+-- lies in one: the bank's places go to one bag each.
 function CaerdonItemMixin:GetBagSlotInfo()
     local itemID = self:GetItemID()
     if not itemID then
         return nil
+    end
+    local itemLocation = self:GetItemLocation()
+    if itemLocation and itemLocation:IsBagAndSlot() then
+        return CaerdonBagSlots:GetItemInfo(itemID, self:GetItemLink(), itemLocation:GetBagAndSlot())
     end
     return CaerdonBagSlots:GetItemInfo(itemID, self:GetItemLink())
 end
@@ -2579,6 +2585,14 @@ local function StatusCacheKey(item, itemLink)
             key = key .. potionPart
         end
     end
+    -- A spare bag in a slot that the bank has a place for is no spare, and another of its link
+    -- may be one, or have another kind of place (CaerdonBagSlots.lua).
+    if itemLocation and itemLocation:IsBagAndSlot() then
+        local bagPart = CaerdonBagSlots:KeyPart(item:GetItemID(), itemLocation:GetBagAndSlot())
+        if bagPart then
+            key = key .. bagPart
+        end
+    end
     -- A pile the item's quests leave over is judged without them, and the piles they need
     -- keep the quest icon. Last in the key: the verdict that finds a pile left over adds the
     -- mark itself, for the first of them judged after a refresh (GetCaerdonStatus).
@@ -3279,7 +3293,9 @@ function CaerdonItemMixin:GetCaerdonStatus(feature, locationInfo)
     -- belongs in a slot now (a slot it fits is empty or holds a bag it improves on) gets the
     -- learnable icon, wherever it is seen; one that would improve none of them, with every
     -- slot filled, is a spare to sell (the auction step below decides between the vendor and
-    -- the auction house).
+    -- the auction house). An ordinary bag the bank has a place for is no spare: it
+    -- belongs in a slot where the place is one to fill now, and has no icon from this where
+    -- it is kept for a slot still to be bought.
     if (mogStatus == nil or mogStatus == "" or mogStatus == "oldexpansion") and
         (itemClassID == Enum.ItemClass.Container or itemClassID == Enum.ItemClass.Quiver) then
         local bagInfo = self:GetBagSlotInfo()

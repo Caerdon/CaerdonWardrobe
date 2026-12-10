@@ -132,6 +132,10 @@ return {
         ["C_SpecializationInfo.GetCombatConfigIDForSpecGroup"] = { "forever", "tested before the call in ReadTalentTrees" },
         ["Enum.ItemContainerSubclass"] = { "forever", "`and ... or <number>` in CaerdonBagSlots" },
         ["Enum.ItemQuiverSubclass"] = { "forever", "`and ... or <number>` in CaerdonBagSlots" },
+        -- Forever's bank tabs hold bags.
+        ["C_Bank.ShouldUsePlayerBagsInBank"] = { "forever", "read into a local and tested before the call in ReadBankSlots and ReadBank (CaerdonBagSlots.lua)" },
+        ["C_Bank.FetchMaxNumBankTabs"] = { "forever", "read into a local and tested before the call in ReadBankSlots and ReadBank (CaerdonBagSlots.lua)" },
+        ["C_Bank.BankBagTypeAndIDToInvSlot"] = { "forever", "read into a local and tested before the call in DescribeBankSlot (CaerdonBagSlots.lua)" },
 
         -- Forever's skill list (weapon skills, proficiencies). Retail has no such table.
         ["C_SkillInfo"] = { "forever", "read into a local and tested before use in CaerdonRefresh's ReadSkills" },
