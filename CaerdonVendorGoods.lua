@@ -6,7 +6,7 @@
 --
 -- The client has no answer to "does a vendor sell this" away from the vendor's own window. So
 -- the answer is QuestieDB's, where that is loaded: its item data names the NPCs that sell an
--- item (LibQuestieDB.Item, field "vendors"). Without it nothing is known and nothing is said.
+-- item (its library's Item, field "vendors"). Without it nothing is known and nothing is said.
 --
 -- "Common" is by the number of vendors. The data does not say whether a vendor's stock is
 -- limited, and the materials a few vendors sell a handful of (leather, herbs, enchanting dust)
@@ -18,33 +18,20 @@
 
 CaerdonVendorGoods = {}
 
--- The version of QuestieDB's contract this was written for: the quest module's, so the two ask
--- the library the same question (CaerdonQuestItems.lua).
-local QUESTIEDB_CONTRACT = 2
 -- From this many vendors on, an item is one any toon buys for itself.
 local COMMON_VENDOR_COUNT = 20
 
--- Kept once it is found. Not finding it is not kept: QuestieDB loads after this addon.
-local library
-
--- QuestieDB's item data, or nil and why not.
+-- QuestieDB's item data, or nil and why not. The library is the one the quest module reads,
+-- asked for once for both (CaerdonQuestieDB.lua), which also keeps it.
 local function ResolveItems()
-    if library then
-        return library.Item
+    local lib, reason = CaerdonQuestieDB:Get()
+    if not lib then
+        return nil, reason == "missing" and "QuestieDB is not loaded" or "this QuestieDB is not one the addon can read"
     end
-    local lib = _G.LibQuestieDB
-    if type(lib) ~= "table" then
-        return nil, "QuestieDB is not loaded"
-    end
-    if type(lib.RequireContract) ~= "function" then
-        return nil, "this QuestieDB is not one the addon can read"
-    end
-    local ok, compatible = pcall(lib.RequireContract, QUESTIEDB_CONTRACT)
     local items = lib.Item
-    if not (ok and compatible) or type(items) ~= "table" or type(items.Get) ~= "function" then
+    if type(items) ~= "table" or type(items.Get) ~= "function" then
         return nil, "this QuestieDB is not one the addon can read"
     end
-    library = lib
     return items
 end
 

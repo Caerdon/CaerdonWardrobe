@@ -148,12 +148,29 @@ Keys.ALSO_NAMES = {
     "Auctionator.API.v1.GetAuctionAgeByItemLink", "Auctionator.API.v1.RegisterForDBUpdate",
     -- And Daylight UI's table of prices, whose calls it also takes off a local.
     "DaylightUI.AuctionPrices.Item", "DaylightUI.AuctionPrices.Shown", "DaylightUI.AuctionPrices.Offer",
-    -- CaerdonQuestItems does the same with QuestieDB and Questie.
+    -- CaerdonQuestItems does the same with QuestieDB and Questie. QuestieDB's library is a
+    -- table the addon is handed (CaerdonQuestieDB.lua); here it goes by the name of the global
+    -- it was read from before, whether a client still has that global or not (HANDS_OVER).
+    "GetLibQuestieDB",
     "LibQuestieDB.RequireContract", "LibQuestieDB.Quest", "LibQuestieDB.Quest.Get", "LibQuestieDB.Quest.GetAllIds",
     "LibQuestieDB.Enum", "Questie.API.RegisterOnReady", "QuestieLoader.ImportModule",
     -- CaerdonVendorGoods reads who sells an item off the same library.
     "LibQuestieDB.Item", "LibQuestieDB.Item.Get",
 }
+
+-- A function that answers with another addon's table, which a recording has under a name of
+-- its own: its members are names like any other. The recorder keeps that name where the table
+-- was (Keys.Named), not a copy of the table, and a replay hands over the table it has for
+-- the name. So the code that reads the table off the function's answer finds in a replay what
+-- it found in the client.
+Keys.HANDS_OVER = {
+    -- QuestieDB's library, for the contract and the addon it is asked for.
+    GetLibQuestieDB = "LibQuestieDB",
+}
+
+function Keys.Named(name)
+    return "<named " .. name .. ">"
+end
 
 -- A hooked function tells the recorder what it was asked, not what it answered, so the
 -- recorder asks again. That is only safe for a function that reads, and a function is taken
@@ -175,9 +192,13 @@ Keys.ALSO = {
 -- What the addon asks once a session and never again, with the arguments it asks with. A
 -- replay starts a session of its own and asks again, so the recorder puts these questions at
 -- the end of every run. When the addon changes what it asks, a replay names the new question.
+-- A question with `unless` is left out in a client that has that name: the addon does not ask
+-- it there either.
 Keys.ONCE_A_SESSION = {
-    -- CaerdonQuestItems: QUESTIEDB_CONTRACT, the version of QuestieDB's contract it was written for.
-    { "LibQuestieDB.RequireContract", 2 },
+    -- CaerdonQuestieDB: the contract the addon is written for, and its name.
+    { "GetLibQuestieDB", 6, "CaerdonWardrobe" },
+    -- And what it asks of a QuestieDB from before that function.
+    { "LibQuestieDB.RequireContract", 2, unless = "GetLibQuestieDB" },
 }
 
 -- Seams: functions of the addon itself whose answer for one item stands in for data that

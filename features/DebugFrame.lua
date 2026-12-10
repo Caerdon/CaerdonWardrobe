@@ -3569,7 +3569,23 @@ function DebugFrameMixin:BuildClipboardPayload(item)
             providerText = providerText .. string.format(", %d items across %d quests indexed in %.0fms",
                 providerState.itemCount or 0, providerState.questCount or 0, providerState.buildMs or 0)
         end
+        -- How QuestieDB was asked for its library (CaerdonQuestieDB.lua): by its function, or
+        -- off the global of a QuestieDB from before that. A contract below the one an upcoming
+        -- QuestieDB will still take is one QuestieDB tells the player about.
+        local libraryState = providerState.library
+        if libraryState and libraryState.way then
+            providerText = providerText .. string.format("; asked for contract %s with %s",
+                tostring(libraryState.asked), libraryState.way)
+            if libraryState.plannedMinContract and libraryState.asked and
+                libraryState.plannedMinContract > libraryState.asked then
+                providerText = providerText .. string.format(", which an upcoming QuestieDB will not take (%s and later)",
+                    tostring(libraryState.plannedMinContract))
+            end
+        end
         addKV(1, "Quest Database", providerText)
+        if libraryState and libraryState.refusal then
+            addKV(1, "Quest Database Refused", tostring(libraryState.refusalDetail))
+        end
         if providerState.error then
             addKV(1, "Quest Database Error", providerState.error)
         end

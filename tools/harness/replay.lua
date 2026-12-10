@@ -181,8 +181,15 @@ function Provider:Function(name, owner)
             end
         end
         local results = {}
+        -- Another addon's table the recording has under a name (RecordKeys.HANDS_OVER): the
+        -- table of that name is handed over, as the global of that name reads here.
+        local named = Keys.HANDS_OVER[name]
         for index = 1, answer.n or #answer do
-            results[index] = Revive(answer[index], self.client.env)
+            if named and answer[index] == Keys.Named(named) then
+                results[index] = self:Table(named)
+            else
+                results[index] = Revive(answer[index], self.client.env)
+            end
         end
         return unpack(results, 1, answer.n or #answer)
     end

@@ -5,7 +5,8 @@
 --
 --   1. The quest log. Item objectives of the quests the toon is on, matched by item name
 --      ("Flagon of Dwarven Honeymead: 0/1"). Always available, no dependency.
---   2. QuestieDB, when it is loaded (LibQuestieDB, read through its public contract). It maps
+--   2. QuestieDB, when it is loaded (its library, asked for by its public contract:
+--      CaerdonQuestieDB.lua). It maps
 --      item IDs to the quests that take them, which also covers quests that have not been
 --      accepted yet - the "guide has you buy it early" case. Its own item -> quest field
 --      (Item.relatedQuests) only covers a fraction of the pairs, so a reverse index is built
@@ -30,9 +31,6 @@
 local ADDON_NAME, NS = ...
 
 CaerdonQuestItems = {}
-
--- The QuestieDB contract this was written for (the first with WoW Forever data).
-local QUESTIEDB_CONTRACT = 2
 
 -- A quest that is not in the log counts as "upcoming" when the toon can take it within this
 -- many levels and it is not trivial (gray) for the toon yet.
@@ -400,20 +398,16 @@ end
 -- QuestieDB
 ----------------------------------------------------------------------------------------------
 
--- QuestieDB, when its contract and shape are the ones this was written for.
+-- QuestieDB, when its contract and shape are the ones this was written for. How it is asked
+-- for, and with which contract, is CaerdonQuestieDB.lua.
 local function ResolveLibrary()
-    local lib = _G.LibQuestieDB
-    if type(lib) ~= "table" then
-        return nil, "missing"
-    end
-    if type(lib.RequireContract) ~= "function" then
-        return nil, "unsupported"
+    local lib, reason = CaerdonQuestieDB:Get()
+    if not lib then
+        return nil, reason
     end
 
-    local ok, compatible = pcall(lib.RequireContract, QUESTIEDB_CONTRACT)
     local quest = lib.Quest
-    if not (ok and compatible) or type(quest) ~= "table" or type(quest.Get) ~= "function" or
-        type(quest.GetAllIds) ~= "function" then
+    if type(quest) ~= "table" or type(quest.Get) ~= "function" or type(quest.GetAllIds) ~= "function" then
         return nil, "unsupported"
     end
 
@@ -1653,6 +1647,8 @@ function CaerdonQuestItems:GetDebugState()
             state = provider.state,
             contractVersion = lib and lib.contractVersion,
             readMode = lib and lib.readMode,
+            -- How the library was asked for, and what QuestieDB said where it refused.
+            library = CaerdonQuestieDB:GetDebugState(),
             itemCount = provider.itemCount,
             questCount = provider.questCount,
             buildMs = provider.buildMs,

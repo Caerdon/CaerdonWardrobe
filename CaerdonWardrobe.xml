@@ -21,6 +21,7 @@
     </Frame>
 
 	<Script file="CaerdonItem.lua" />
+	<Script file="CaerdonQuestieDB.lua" />
 	<Script file="CaerdonQuestClient.lua" />
 	<Script file="CaerdonQuestSourceATT.lua" />
 	<Script file="CaerdonQuestItems.lua" />

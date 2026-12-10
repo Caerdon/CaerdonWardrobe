@@ -164,7 +164,19 @@ return function(H, S)
             [7002] = { name = "The Sealed Crate", objectives = { [3] = { { 900010 } } }, startedBy = { [3] = { 900011 } },
                 requiredLevel = 25, questLevel = 28 },
         }
-        game:Set("LibQuestieDB.RequireContract", function() return true end)
+        -- QuestieDB hands its library to the addon that asks for it by contract and name. It
+        -- has the global of before as well, which neither the addon nor the recorder reads.
+        game:Set("GetLibQuestieDB", function(contract, addonName)
+            game.libraryAsked = (game.libraryAsked or 0) + 1
+            if contract == 6 and addonName == "CaerdonWardrobe" then
+                return game:Table("LibQuestieDB")
+            end
+            return nil, "QuestieDB contract mismatch"
+        end)
+        game:Set("LibQuestieDB.RequireContract", function()
+            game.contractAskedOfTheGlobal = true
+            return true
+        end)
         game:Set("LibQuestieDB.Quest.GetAllIds", function()
             game.readAllQuests = (game.readAllQuests or 0) + 1
             return { 7001, 7002 }
@@ -301,6 +313,15 @@ return function(H, S)
         "record: what the addon's index says about the item is kept, without the module as part of the question")
     Check(fang.calls and fang.calls["LibQuestieDB.Quest.Get"] ~= nil and fang.calls["LibQuestieDB.Quest.GetAllIds"] == nil,
         "record: with what the quest database says about that quest, and not the whole of it")
+    -- The quest database's library is a table the addon is handed. The recording has the
+    -- name its members go by where the table was, and the global was left alone.
+    local handed = fang.calls and fang.calls["GetLibQuestieDB"]
+    handed = handed and handed[H.Keys.Args(2, 6, "CaerdonWardrobe")]
+    Equal(handed and handed[1][1], H.Keys.Named("LibQuestieDB"),
+        "record: the library the addon was handed is kept as the name its members go by")
+    Check(fang.calls and fang.calls["LibQuestieDB.RequireContract"] == nil and not game.contractAskedOfTheGlobal,
+        "record: what a QuestieDB from before is asked is not asked of this one")
+    Check(rawget(client.env, "LibQuestieDB") == nil, "record: neither the addon nor the recorder read the global")
     Check(vest.calls and vest.calls["C_TransmogCollection.GetSourceInfo"] ~= nil, "record: the transmog answers are in it")
     Check(vest.calls and vest.calls["UnitLevel"] ~= nil, "record: so is the toon, asked for at the end of the run")
     Check(vest.calls and vest.calls["C_Item.GetItemQualityByID"] ~= nil or vest.calls["C_Item.GetItemInfo"] ~= nil,
