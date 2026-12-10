@@ -322,9 +322,13 @@ end
 -- Daylight UI's bags answer the calls Baganator's plugins make (a `Baganator` table of its
 -- own while Baganator is off, marked `DaylightUI`), and show one widget per corner, the one
 -- with the lowest priority number that says it shows. This feature registers a widget there
--- that draws nothing, in Pawn's corner and ahead of it, which says it shows where this addon
--- has drawn an upgrade on the slot: Pawn's arrow is then not shown, and is where this addon
--- draws none (its arrow switched off, or a verdict that differs). What is on a slot is known
+-- that draws nothing, in Pawn's corner and ahead of it, which says it shows where the slot's
+-- arrow is this addon's to say: it has drawn an upgrade on the slot, or the slot holds a piece
+-- of equipment it has drawn with its arrow switched on and no upgrade, which is its verdict
+-- that the piece is none. Pawn's arrow is then not shown. It was, where the verdicts differed,
+-- and stood on a piece the addon had just called no upgrade (a gear set's own piece that beats
+-- what is worn in its place). Pawn's arrow stays with this addon's arrow switched off, and on
+-- a slot this addon has not drawn. What is on a slot is known
 -- once it is drawn (CaerdonWardrobe:NoteDrawsFor), so a draw that changes the answer asks
 -- Daylight UI to go over its slots again. Which corner Pawn's arrow has there is Daylight
 -- UI's code and not its API: moved, both arrows show again, and nothing else follows.
@@ -516,6 +520,13 @@ function BagSlotsMixin:OnSlotDrawn(slot, item)
         return
     end
     local _, _, _, upgrade = CaerdonWardrobe:GetDrawnParts(slot)
+    -- A piece of equipment this addon drew no upgrade on, with its arrow switched on, is one it
+    -- calls no upgrade: Pawn's arrow there would say the opposite (a piece that beats what is
+    -- worn on a scale whose gear set has it already).
+    if not upgrade and item and CaerdonWardrobeConfig.Icon.ShowUpgradeIcon ~= false and
+        item:GetCaerdonItemType() == CaerdonItemType.Equipment then
+        upgrade = true
+    end
     local drawn = drawnOnSlots[slot]
     if not drawn then
         drawn = {}

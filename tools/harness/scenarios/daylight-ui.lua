@@ -1670,6 +1670,42 @@ return function(H, S)
             bare:SetSize(37, 37)
             AskAs(bare, 32, "upgrade")
             Equal(passes, 3, label .. "one arrow: a slot Daylight UI has not asked the widget for asks for no pass")
+            -- A piece of equipment drawn with no upgrade is one this addon calls none: Pawn's
+            -- arrow would say the opposite there, so the corner is taken as for an upgrade.
+            do
+                local function AskPiece(slot, index, status)
+                    local item = world.env.CaerdonItem:CreateFromBagAndSlot(0, index)
+                    function item:GetCaerdonItemType() return world.env.CaerdonItemType.Equipment end
+                    function item:IsItemEmpty() return false end
+                    function item:IsItemDataCached() return true end
+                    function item:GetItemID() return KNIFE end
+                    function item:GetCaerdonStatus() return true, status, nil, {}, nil end
+                    core:UpdateButton(slot, item, late, { bag = 0, slot = index }, { fixedStatusPosition = true, statusProminentSize = 16 })
+                    core:GetCaerdonButton(slot).caerdonHasUpgradeIcon = status == "upgrade"
+                    world.client:Tick(3)
+                end
+                local iconConfig = world.env.CaerdonWardrobeConfig.Icon
+                local slot27 = world.client:NewFrame("Button")
+                slot27:SetSize(37, 37)
+                local claim27 = widget.onInit(slot27)
+                Equal(widget.onUpdate(claim27, { itemID = KNIFE }), false, label .. "one arrow, a piece: not drawn yet, the corner is Pawn's")
+                local before = passes
+                AskPiece(slot27, 34, "collected")
+                Equal(select(4, core:GetDrawnParts(slot27)), false, label .. "one arrow, a piece: (no upgrade is drawn on it)")
+                Equal(passes, before + 1, label .. "one arrow, a piece: drawn with no upgrade, Daylight UI is asked to go over its slots")
+                Equal(widget.onUpdate(claim27, { itemID = KNIFE }), true, label .. "one arrow, a piece: and Pawn's arrow is not shown on a piece this addon calls no upgrade")
+                AskPiece(slot27, 34, "upgrade")
+                Equal(passes, before + 1, label .. "one arrow, a piece: an upgrade on it changes nothing about the corner")
+                Equal(widget.onUpdate(claim27, { itemID = KNIFE }), true, label .. "one arrow, a piece: (still taken)")
+                -- This addon's arrow switched off: it says nothing of upgrades, and Pawn's stays.
+                iconConfig.ShowUpgradeIcon = false
+                AskPiece(slot27, 34, "collected")
+                Equal(passes, before + 2, label .. "one arrow, a piece: with this addon's arrow switched off the slots are gone over again")
+                Equal(widget.onUpdate(claim27, { itemID = KNIFE }), false, label .. "one arrow, a piece: and the corner is Pawn's")
+                iconConfig.ShowUpgradeIcon = true
+                core:ClearButton(slot27)
+                core:ClearButtonState(slot27)
+            end
             Equal(#world.client.errors, 0, label .. "one arrow: no error")
         end
 

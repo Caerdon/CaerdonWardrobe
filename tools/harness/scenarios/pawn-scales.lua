@@ -3672,6 +3672,84 @@ return function(H, S)
                 named = named or (entry.name == "Arena" and entry.worn == nil and entry.percent == 500)
             end
             Equal(named, true, "tied, trees: a tied set that is not worn is a loadout of its own")
+
+            -- Two sets saved with the same pieces are both on in full, one for each of two
+            -- trees. The gear cannot tell them apart: the leading tree's is the one worn, and a
+            -- change of tree that changes no piece changes which.
+            local TREE3 = "\"MrRobot\":DRUID4"
+            world.scales[TREE3] = { ClassID = CLASS_ID, SpecID = 4, Provider = "MrRobot", LocalizedName = "Druid: Restoration" }
+            world.scaleValues[TREE3] = { [940001] = 40, [940002] = 10 }
+            world.setWorn = { [31] = { 10, 10 }, [41] = { 10, 10 } }
+            world.setLocations[41] = {}
+            Tie({ [31] = GUARDIAN, [41] = TREE3 })
+            PawnChanged(world)
+            local function WornAs()
+                world.env.CaerdonWardrobe:RefreshItems("test")
+                local gains = equipment:GetReplacementGains(piece, wornJerkin)
+                return gains and gains[1] and (tostring(gains[1].name) .. " " .. tostring(gains[1].percent)) or "none"
+            end
+            local function PutOn(setID)
+                world.client:Fire("EQUIPMENT_SWAP_FINISHED", true, setID)
+                world.client:Tick(10)
+            end
+            Equal(WornAs(), "Bear 150", "two sets on, trees: with no set seen put on, the leading tree's is the one worn, not the first listed")
+            -- The other tree's set is scored on its scale by a tie, which is no spec's by a
+            -- number: Pawn's note and its marks for that scale, which are against the worn
+            -- gear, give way to the set all the same.
+            do
+                local hadVisible, hadOthers = world.visible, icon.ShowOtherSpecUpgrades
+                world.visible, icon.ShowOtherSpecUpgrades = { [GUARDIAN] = true, [TREE3] = true }, true
+                world.env.CaerdonWardrobe:RefreshItems("test")
+                Equal((equipment:GetPawnScalesGivenToSets() or {})[TREE3], true,
+                    "tied, trees: Pawn's note for the scale of a tied set kept beside what is worn gives way to the set")
+                Equal((equipment:GetPawnScalesGivenToSets() or {})[GUARDIAN], nil, "tied, trees: (not the worn set's own scale by this rule)")
+                Equal((equipment:GetPawnScalesJudged() or {})[TREE3], true, "tied, trees: and so do Pawn's marks for it")
+                icon.ShowOtherSpecUpgrades = false
+                world.env.CaerdonWardrobe:RefreshItems("test")
+                Equal((equipment:GetPawnScalesGivenToSets() or {})[TREE3], nil, "tied, trees: with the arrows for other gear off the note is Pawn's")
+                Equal((equipment:GetPawnScalesJudged() or {})[TREE3], nil, "tied, trees: and the marks")
+                world.visible, icon.ShowOtherSpecUpgrades = hadVisible, hadOthers
+            end
+            PutOn(31)
+            Equal(WornAs(), "Bear 150", "two sets on, trees: and it is the one put on")
+            api.GetPrimaryTalentTree = function() return 3, "Restoration", 11, 3 end
+            Equal(WornAs(), "Arena 300", "two sets on, trees: the tree changes and no piece does: the new tree's set is the one worn")
+            Check(tostring(equipment:GetActiveSetDescription()):find("\"Arena\" (on in full as the set last put on is, " ..
+                "which was put on for something else than is played now; the set last put on: 31, put on while spec or " ..
+                "tree 2 was played, now 3)", 1, true) ~= nil,
+                "two sets on, trees: with the reason in the export: " .. tostring(equipment:GetActiveSetDescription()))
+            -- The gear comes first: the new tree's set with a piece off is not the one worn.
+            world.setWorn[41] = { 10, 9 }
+            Equal(WornAs(), "Bear 150", "two sets on, trees: a set that is not on in full does not take the place of the one put on")
+            -- A piece changed by hand that neither set was saved with: as much of each is on
+            -- as of the other, and the tree still says which.
+            world.setWorn[31] = { 10, 9 }
+            Equal(WornAs(), "Arena 300", "two sets on, trees: with the same piece of both off, the leading tree's set is the one worn")
+            Check(tostring(equipment:GetActiveSetDescription()):find("\"Arena\" (as much of it is on as of the set last put on, " ..
+                "which was put on for something else than is played now; the set last put on: 31, put on while spec or " ..
+                "tree 2 was played, now 3)", 1, true) ~= nil,
+                "two sets on, trees: with the reason in the export: " .. tostring(equipment:GetActiveSetDescription()))
+            world.setWorn[41] = { 10, 8 }
+            Equal(WornAs(), "Bear 150", "two sets on, trees: with less of it on than of the one put on, it is not")
+            world.setWorn[31], world.setWorn[41] = { 10, 10 }, { 10, 10 }
+            -- A set put on while the tree leads is the player's choice, beside the tree's own.
+            PutOn(31)
+            Equal(WornAs(), "Bear 150", "two sets on, trees: a set put on while the tree leads stands beside the tree's own")
+            Check(tostring(equipment:GetActiveSetDescription()):find("\"Bear\" (the set last put on; the set last put on: 31)", 1, true) ~= nil,
+                "two sets on, trees: and the export says no more than that: " .. tostring(equipment:GetActiveSetDescription()))
+            api.GetPrimaryTalentTree = function() return 2, "Feral Combat", 11, 3 end
+            Equal(WornAs(), "Bear 150", "two sets on, trees: and back on its own tree it is that tree's")
+            -- The other tree's set put on by hand there, and then the tree changes to its own.
+            PutOn(41)
+            Equal(WornAs(), "Arena 300", "two sets on, trees: the other tree's set, put on, is the one worn")
+            api.GetPrimaryTalentTree = function() return 3, "Restoration", 11, 3 end
+            Equal(WornAs(), "Arena 300", "two sets on, trees: and stays so as its own tree leads")
+            api.GetPrimaryTalentTree = function() return 2, "Feral Combat", 11, 3 end
+            do
+                local kept = world.env.CaerdonRefreshData[TOON.realm][TOON.name]
+                kept.chosenGearSet, kept.chosenGearSetFor = nil, nil
+            end
+            world.scales[TREE3], world.scaleValues[TREE3] = nil, nil
             api.GetTalentTrees, api.GetPrimaryTalentTree = hadTrees, hadPrimary
 
             Tie(nil)
@@ -3725,6 +3803,47 @@ return function(H, S)
         world.client:Tick(10)
         step = Shown({ GUARDIAN }, { GUARDIAN })
         Equal(table.concat(shown.lines, " | "), "pawn: " .. GUARDIAN, "chosen set: the set put on stands, on in full, beside the played spec's own")
+        -- A set put on for one spec does not speak for the next. Feral is played now and its
+        -- own set is on in full beside the one put on while Guardian was: Feral's is worn.
+        world.setWorn[21] = { 10, 10 }
+        world.spec = 2
+        world.env.CaerdonWardrobe:RefreshItems("test")
+        Check(tostring(equipment:GetActiveSetDescription()):find("\"Cat\" (on in full as the set last put on is, which " ..
+            "was put on for something else than is played now; the set last put on: 41, put on while spec or tree 3 " ..
+            "was played, now 2)", 1, true) ~= nil,
+            "chosen set: put on for another spec, it gives way to the played spec's own on in full: " ..
+            tostring(equipment:GetActiveSetDescription()))
+        -- With a piece of Feral's set off, the gear says which: the set put on.
+        world.setWorn[21] = { 10, 9 }
+        world.env.CaerdonWardrobe:RefreshItems("test")
+        Check(tostring(equipment:GetActiveSetDescription()):find("\"Arena\" (the set last put on;", 1, true) ~= nil,
+            "chosen set: and stands where that spec's own is not on in full: " .. tostring(equipment:GetActiveSetDescription()))
+        -- The same piece of both changed by hand: as much of each is on, and the spec says which.
+        world.setWorn[41], world.setWorn[31] = { 10, 9 }, { 10, 8 }
+        world.env.CaerdonWardrobe:RefreshItems("test")
+        Check(tostring(equipment:GetActiveSetDescription()):find("\"Cat\" (as much of it is on as of the set last put on, which " ..
+            "was put on for something else than is played now;", 1, true) ~= nil,
+            "chosen set: with as much of the played spec's own on, that one is worn: " .. tostring(equipment:GetActiveSetDescription()))
+        -- A third set on in full is the gear's own word, before either.
+        world.setWorn[31] = { 10, 10 }
+        world.env.CaerdonWardrobe:RefreshItems("test")
+        Check(tostring(equipment:GetActiveSetDescription()):find("\"Bear\" (on in full, where the set last put on is not;", 1, true) ~= nil,
+            "chosen set: and a set on in full comes before both: " .. tostring(equipment:GetActiveSetDescription()))
+        world.setWorn[41] = { 10, 10 }
+        world.setWorn[21] = { 10, 10 }
+        world.spec = 3
+        world.env.CaerdonWardrobe:RefreshItems("test")
+        Check(tostring(equipment:GetActiveSetDescription()):find("\"Arena\" (the set last put on; the set last put on: 41)", 1, true) ~= nil,
+            "chosen set: back on the spec it was put on for, it stands again: " .. tostring(equipment:GetActiveSetDescription()))
+        -- A choice kept before what was played was kept with it: not known to be for this spec.
+        saved[TOON.realm][TOON.name].chosenGearSetFor = nil
+        world.env.CaerdonWardrobe:RefreshItems("test")
+        Check(tostring(equipment:GetActiveSetDescription()):find("\"Bear\" (on in full as the set last put on is, which " ..
+            "was put on for something else than is played now; the set last put on: 41, put on before it was noted " ..
+            "what was played, now 3)", 1, true) ~= nil,
+            "chosen set: one noted without what was played gives way to the played spec's own: " ..
+            tostring(equipment:GetActiveSetDescription()))
+        world.setWorn[21] = { 10, 9 }
         world.client:Fire("EQUIPMENT_SWAP_FINISHED", true, 31)
         world.client:Tick(10)
         world.setWorn[41], world.setWorn[31] = { 10, 2 }, { 10, 8 }
