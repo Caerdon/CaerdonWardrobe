@@ -610,6 +610,7 @@ function Counters:Attach()
     Probe("CaerdonItemMixin", CaerdonItemMixin, "GetPotionInfo")
     Probe("CaerdonItemMixin", CaerdonItemMixin, "GetProfessionToolInfo")
     Probe("CaerdonItemMixin", CaerdonItemMixin, "GetBagSlotInfo")
+    Probe("CaerdonItemMixin", CaerdonItemMixin, "GetWeaponSkillInfo")
     Probe("CaerdonItemMixin", CaerdonItemMixin, "GetUnneededRecipeStatus")
     Probe("CaerdonItemMixin", CaerdonItemMixin, "GetLearnerStatus")
     -- Not part of the verdict, but done inside it: a set piece's tooltip read for its bonuses.

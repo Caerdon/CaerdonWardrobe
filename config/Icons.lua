@@ -349,6 +349,28 @@ function CaerdonWardrobeConfigIcons:Register()
     self:AddCheckbox({ key = "showLooksAfterChange", text = "Mark gear that can become a look I do not have", tooltip = "Marks a piece of this season's gear whose own look you know when raising it on its upgrade track, or converting it at the Catalyst, would give a look you have not learned. The icon says where to take it: the Catalyst's mark, or the upgrade vendor's for a piece that has to be raised. The vendor's mark with a small Catalyst's mark on it means both have a part. An upgrade keeps its arrow, and shows the mark where the arrow is switched off. Not shown on a gear set's piece. Shown wherever the learnable icon is. With this off such a piece is judged like any other whose look you know, so it can get the sellable or auction icon.", configSection = "Icon", configValue = "ShowLooksAfterChange" })
 
     ---------------------------------------------------------------------------------------------
+    -- Only on a client whose weapon skills are trained by use: elsewhere there is no choice.
+    if CaerdonWeaponSkills:IsAvailable() then
+        self:AddIconHeader({
+            title = "A weapon to train with",
+            description = "The weapon to train a weapon skill with that is not at its cap yet: the best one of that skill " ..
+                "in your bags and your bank, while you wear no weapon of the skill. It is not marked for sale; " ..
+                "other weapons of the skill are judged as before. An upgrade, a look to learn and a weapon in a gear set " ..
+                "keep their own icon. The bank counts as it was when you last had it open. " ..
+                "It is gone once the skill is at its cap. Shown wherever the sellable icon is.",
+            atlas = "UI-HUD-UnitFrame-Player-CombatIcon",
+            texture = "Interface\\CharacterFrame\\UI-StateIcon",
+            coords = { 0.5, 1, 0, 0.484375 }
+        })
+        self:AddDropdown({ key = "weaponToTrain", text = "Such a weapon:", configSection = "Icon", configValue = "WeaponToTrain", width = 190 }, {
+            { title = "Mark it with this icon",  value = "mark", tooltip = "Shows this icon on the weapon: in place of the sellable or auction icon, or where it would have none." },
+            { title = "Keep it, with no icon",   value = "keep", tooltip = "The weapon is not marked for sale, and has no icon of its own." },
+            { title = "Like any other weapon",   value = "sell", tooltip = "Weapon skills are left out of it: the weapon is marked for sale where you have no other use for it." }
+        })
+        self:AddCheckbox({ key = "showWeaponToTrain", text = "Say in its tooltip which skill it is kept for", tooltip = "Adds a row to the tooltip of a weapon that has this icon: the weapon skill it is kept to train, and that skill's rank against its cap, such as 250/300.", configSection = "Tooltip", configValue = "ShowWeaponToTrain" })
+    end
+
+    ---------------------------------------------------------------------------------------------
     self:AddIconHeader({
         title = "Learning for another toon",
         description = "This toon cannot use it, but it can still be learned for your collection or by another toon. " ..

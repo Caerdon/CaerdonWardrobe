@@ -141,6 +141,7 @@ return {
         ["C_SkillInfo"] = { "forever", "read into a local and tested before use in CaerdonRefresh's ReadSkills" },
         ["C_SkillInfo.GetNumSkillLines"] = { "forever", "tested with the table in ReadSkills" },
         ["C_SkillInfo.GetSkillLineInfo"] = { "forever", "tested with the table in ReadSkills" },
+        ["C_SkillInfo.GetSkillLineInfoByID"] = { "forever", "read into a local and tested before the call in SkillInfoByID and IsAvailable (CaerdonWeaponSkills.lua)" },
 
         -- Forever's hunter pets eat (classic happiness). Retail has none of the three.
         ["C_PetInfo.CanPetEatItem"] = { "forever", "tested with the other two before the call in GetPetFoodDebugState" },

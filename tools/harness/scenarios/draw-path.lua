@@ -828,7 +828,7 @@ return function(H, S)
         return item
     end
 
-    local STATUSES = { "own", "ownPlus", "transform", "other", "otherPlus", "send", "otherNoLoot", "otherPlusNoLoot", "otherSpec",
+    local STATUSES = { "own", "ownPlus", "transform", "train", "other", "otherPlus", "send", "otherNoLoot", "otherPlusNoLoot", "otherSpec",
         "otherSpecPlus", "lowSkill", "lowSkillPlus", "upgrade", "upgradeLowSkill", "upgradeNonEquipment", "sellable",
         "auction", "auctionGoods", "quest", "collected", "oldexpansion", "openable", "locked", "readable",
         "refundable", "canCombine", "readyToCombine", "needForProfession", "housingOwned", "waiting", "notAStatus" }
@@ -1176,6 +1176,29 @@ return function(H, S)
         for _, variant in ipairs(VARIANTS) do
             direct[variant.name] = DrawVariant(world, variant, true)
         end
+        -- A client that has the atlases: an icon with one is the atlas, and the cut of the file
+        -- that stands in for it is not set (a cut is laid over an atlas's own: a Forever
+        -- client drew one blade's tip of the swords). Not part of what is written down.
+        local logged = #world.log
+        local plainTextures = rawget(env, "C_Texture")
+        rawset(env, "C_Texture", { GetAtlasInfo = function() return {} end })
+        local withAtlas = DrawVariant(world, { name = "a client with atlases" }, true)
+        rawset(env, "C_Texture", plainTextures)
+        local inTrain, fileCut = false, nil
+        for index = logged + 1, #world.log do
+            local line = world.log[index]
+            if line:sub(1, 3) == "== " then
+                inTrain = line == "== a client with atlases / train"
+            elseif inTrain and line:find(":SetTexCoord(0.5, 1, 0, ", 1, true) then
+                fileCut = line
+            end
+        end
+        for index = #world.log, logged + 1, -1 do
+            world.log[index] = nil
+        end
+        Equal(withAtlas.train.texture, "UI-HUD-UnitFrame-Player-CombatIcon", "atlas: the swords are the atlas where the client has it")
+        Equal(fileCut, nil, "atlas: and the file's cut is not laid over it")
+
         NoErrors(world, "drawing")
         Check(splitAt > 5000, "drawing: the drawing was written down (" .. tostring(splitAt) .. " lines)")
 
@@ -1583,6 +1606,14 @@ return function(H, S)
         Equal(results["in the bags"].auction.hasIcon, true, "rules: the auction icon shows in the bags")
         Equal(plain.auction.hasIcon, true, "rules: elsewhere an auction status falls back to the sell icon")
         Equal(plain.auction.texture, "Interface\\Store\\category-icon-bag", "rules: which is the bag")
+
+        -- A weapon to train its skill with: the swords, as a minor icon, where the sell
+        -- icon is shown. The mocked client has no atlas, so it is the file here.
+        Equal(plain.train.texture, "Interface\\CharacterFrame\\UI-StateIcon", "train: the swords")
+        Equal(plain.train.width, plain.sellable.width, "train: as a minor icon")
+        Equal(plain.train.playing, false, "train: and still")
+        Equal(plain.train.badge, false, "train: with nothing on it")
+        Equal(off.train.hasIcon, false, "train: not where a window shows no sell icon")
 
         -- A piece kept for a look it would gain says where it is taken.
         -- The mocked client has no atlas, so each mark is its plain texture here.

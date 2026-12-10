@@ -3999,6 +3999,45 @@ function DebugFrameMixin:BuildClipboardPayload(item)
         end
     end
 
+    -- Weapon skills: every one as the client has it, and for a weapon whether it is the one
+    -- kept to train its skill with. Printed for every item on a client with weapon skills:
+    -- what the client answers for a skill the toon has not is how that gets found out.
+    if CaerdonWeaponSkills and item.GetWeaponSkillInfo then
+        local weaponState = CaerdonWeaponSkills:GetDebugState()
+        addLine(0, "")
+        addLine(0, "[Weapon Skills]")
+        if not weaponState then
+            addKV(1, "Weapon Skills", "none on this client (no C_SkillInfo.GetSkillLineInfoByID)")
+        else
+            local weaponInfo = item:GetWeaponSkillInfo()
+            addKV(1, "A Weapon To Train With (the setting)", weaponState.setting)
+            if weaponInfo then
+                addKV(1, "Trains", string.format("skill %s %s: rank %s of %s (modifier %s)", tostring(weaponInfo.skillID),
+                    tostring(weaponInfo.skillName), tostring(weaponInfo.rank), tostring(weaponInfo.maxRank),
+                    tostring(weaponInfo.modifier)))
+                addKV(1, "The Toon Has The Skill", weaponInfo.learned)
+                addKV(1, "Below Its Cap", weaponInfo.short)
+                addKV(1, "A Weapon Of The Skill Is Worn", weaponInfo.worn)
+                addKV(1, "Of Its Level", string.format("%s (item level %s, asks for level %s)", tostring(weaponInfo.usable),
+                    tostring(weaponInfo.level), tostring(weaponInfo.minLevel)))
+                addKV(1, "This Copy Lies In A Slot Of The Toon's", weaponInfo.inSlot)
+                addKV(1, "The One To Train With", weaponInfo.isKept)
+                addKV(1, "Reason", weaponInfo.reason)
+                addKV(1, "Status Cache Key Part", tostring(item:GetItemLocation() and item:GetItemLocation():IsBagAndSlot() and
+                    CaerdonWeaponSkills:KeyPart(item:GetItemID(), item:GetItemLocation():GetBagAndSlot()) or nil))
+            else
+                addKV(1, "Trains", "no weapon skill (not a weapon of a kind that has one)")
+            end
+            addKV(1, "The Bank's Weapons", weaponState.bank)
+            addLine(1, "The Skills, As The Client Has Them:")
+            for _, text in ipairs(weaponState.skills) do
+                addLine(2, "- " .. text)
+            end
+            addKV(1, "Skills The Refresh Watcher Reads The Cap Of", #weaponState.read > 0 and
+                table.concat(weaponState.read, ", ") or "none yet (no weapon was judged by one)")
+        end
+    end
+
     -- Bags: what is in each bag slot right now, and, for a bag, how it compares with them.
     -- Printed for every item: which bags a slot accepts and what a bag holds is not documented,
     -- so the slots and the item's bag family are how that gets found out.

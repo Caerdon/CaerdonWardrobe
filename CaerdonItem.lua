@@ -93,7 +93,7 @@ local statusCache = {}
 local QUEST_REPLACES = {
     collected = true, sellable = true, send = true, oldexpansion = true,
     own = true, ownPlus = true, other = true, otherPlus = true, otherNoLoot = true,
-    lowSkill = true, lowSkillPlus = true, transform = true,
+    lowSkill = true, lowSkillPlus = true, transform = true, train = true,
 }
 local copySpellCache = {} -- item link -> combine facts of its use spell, see GetCopySpellFacts
 local copySpellLoads = {} -- spell ID -> "asked" or "answered": its data was asked for this session
@@ -1500,6 +1500,22 @@ function CaerdonItemMixin:GetBagSlotInfo()
     return CaerdonBagSlots:GetItemInfo(itemID, self:GetItemLink())
 end
 
+-- A weapon that trains a weapon skill (WoW Forever): the skill with its rank and cap, and
+-- whether this copy is the one to keep for training it. nil for anything else and on a client
+-- without weapon skills. See CaerdonWeaponSkills:GetItemInfo for the fields. The verdict is a
+-- copy's in its slot: one weapon is kept for a skill, the best in the bags and the bank.
+function CaerdonItemMixin:GetWeaponSkillInfo()
+    local itemID = self:GetItemID()
+    if not itemID then
+        return nil
+    end
+    local itemLocation = self:GetItemLocation()
+    if itemLocation and itemLocation:IsBagAndSlot() then
+        return CaerdonWeaponSkills:GetItemInfo(itemID, self:GetItemLink(), itemLocation:GetBagAndSlot())
+    end
+    return CaerdonWeaponSkills:GetItemInfo(itemID, self:GetItemLink())
+end
+
 -- An ingredient of a recipe, as recorded when the profession windows were open: this toon's
 -- recipes that take it and whether one still gives skill, and the other toons whose recipes
 -- do. nil when no recorded recipe takes it. See CaerdonIngredients:GetItemInfo for the fields.
@@ -2593,6 +2609,14 @@ local function StatusCacheKey(item, itemLink)
             key = key .. bagPart
         end
     end
+    -- The weapon in a slot that is the one to train its skill with is kept, and another of
+    -- its link is not, nor is the bare link (CaerdonWeaponSkills.lua).
+    if itemLocation and itemLocation:IsBagAndSlot() then
+        local weaponPart = CaerdonWeaponSkills:KeyPart(item:GetItemID(), itemLocation:GetBagAndSlot())
+        if weaponPart then
+            key = key .. weaponPart
+        end
+    end
     -- A pile the item's quests leave over is judged without them, and the piles they need
     -- keep the quest icon. Last in the key: the verdict that finds a pile left over adds the
     -- mark itself, for the first of them judged after a refresh (GetCaerdonStatus).
@@ -3182,6 +3206,22 @@ function CaerdonItemMixin:GetCaerdonStatus(feature, locationInfo)
                     -- Asked last, so only of a piece that would be marked.
                     not self:GetUnshownSpellID(linkTooltip) then
                     mogStatus = "sellable"
+                end
+                -- A weapon whose skill the toon has still to train, where none of that skill
+                -- is worn and this is the best of it in the bags and the bank, is the one to
+                -- train with (CaerdonWeaponSkills.lua): marked for it or, by the player's
+                -- choice, kept with no icon. One that would be sold, and one with no icon:
+                -- a weapon kept for its use (Rusty Propeller Blade 275729, the toon's one
+                -- two-handed sword) is the one to train with all the same, and unmarked it
+                -- looked as though the skill had no weapon. Not a profession's tool, which
+                -- is carried for the profession.
+                local weaponToTrain = CaerdonWeaponSkills:GetSetting()
+                if weaponToTrain ~= "sell" and (mogStatus == "sellable" or mogStatus == "collected") and
+                    itemClassID == Enum.ItemClass.Weapon and not isProfessionTool then
+                    local weaponSkillInfo = self:GetWeaponSkillInfo()
+                    if weaponSkillInfo and weaponSkillInfo.isKept then
+                        mogStatus = weaponToTrain == "keep" and "collected" or "train"
+                    end
                 end
             end
         end

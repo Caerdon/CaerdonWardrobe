@@ -171,6 +171,8 @@ local function ShowItemTooltip(tooltip)
         xpcall(function() Tooltip:AddOwnCopies(tooltip, shownItem) end, geterrorhandler())
         -- The quest lines are of the copy too: a pile its quests leave over has none.
         xpcall(function() Tooltip:AddQuestNames(tooltip, copyItem or shownItem) end, geterrorhandler())
+        -- The weapon line is of the copy alone: one weapon is kept for a skill.
+        xpcall(function() Tooltip:AddWeaponToTrain(tooltip, copyItem) end, geterrorhandler())
         Tooltip:OweUpgradeLines(tooltip, shownItem, copyNote)
 
         Tooltip:ProcessTooltip(tooltip, shownItem, false)
@@ -297,8 +299,12 @@ local ROW_BLANK = "|TInterface\\Common\\spacer:1:1|t"
 local ROW_NO_ICON = "Interface\\Common\\spacer"
 local TOON_GREEN = { 0.4, 1, 0 }
 local TOON_GRAY = { 0.6, 0.6, 0.6 }
--- file, from, to: the part of a square file the icon is, as the button draws the gear.
+-- file, from, to: the part of a square file the icon is, as the button draws the gear. coords:
+-- the part where it is not the same both ways (left, right, top, bottom).
 local ROW_ICONS = {
+    -- The swords of a weapon to train a skill with, as on the button (STATUS_ICONS.train).
+    train = { atlas = "UI-HUD-UnitFrame-Player-CombatIcon", texture = "Interface\\CharacterFrame\\UI-StateIcon",
+        file = 64, coords = { 32, 64, 0, 31 } },
     send = { atlas = "ui-hud-minimap-mail-up", texture = "Interface\\MailFrame\\Mail-Icon" },
     later = { texture = "Interface\\WorldMap\\Gear_64Grey", file = 64, from = 6, to = 58 },
     has = { atlas = "UI-LFG-ReadyMark", texture = "Interface\\RaidFrame\\ReadyCheck-Ready" },
@@ -313,6 +319,9 @@ function TooltipMixin:GetRowIcon(kind, size)
     end
     if icon.atlas and C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(icon.atlas) then
         return format("|A:%s:%d:%d|a ", icon.atlas, size, size)
+    elseif icon.coords then
+        return format("|T%s:%d:%d:0:0:%d:%d:%d:%d:%d:%d|t ", icon.texture, size, size, icon.file, icon.file,
+            icon.coords[1], icon.coords[2], icon.coords[3], icon.coords[4])
     elseif icon.file then
         return format("|T%s:%d:%d:0:0:%d:%d:%d:%d:%d:%d|t ", icon.texture, size, size, icon.file, icon.file, icon.from,
             icon.to, icon.from, icon.to)
@@ -534,6 +543,35 @@ function TooltipMixin:AddOwnCopies(tooltip, item)
         rows[#rows + 1] = { icon = "has", left = format(L["You have %d to send"], spare.spare) }
     end
     self:AddRows(tooltip, rows)
+end
+
+-- A weapon with the swords (status "train"): why it is marked. The icon does not say which
+-- skill, nor how far it is. One row, with the swords as on the button: "Kept to train Polearms", and on the right the skill's rank against
+-- its cap, "250/300", as the client's own damage tooltip writes it. The skill's name is the
+-- client's. White, as the row that counts what is collected for quests is.
+-- Only for the copy that has the mark: the verdict is a copy's in its slot
+-- (CaerdonWeaponSkills.lua), so a tooltip of a link, or of another copy, has no row. None
+-- where the weapon is kept with no icon: there is no mark to explain. Tooltip.ShowWeaponToTrain
+-- turns it off.
+function TooltipMixin:AddWeaponToTrain(tooltip, copyItem)
+    local tooltipConfig = CaerdonWardrobeConfig and CaerdonWardrobeConfig.Tooltip
+    if tooltipConfig and tooltipConfig.ShowWeaponToTrain == false then
+        return
+    end
+    if not copyItem or copyItem:IsItemEmpty() or not copyItem.GetWeaponSkillInfo or not CaerdonWeaponSkills:IsAvailable() then
+        return
+    end
+    local info = copyItem:GetWeaponSkillInfo()
+    if not (info and info.isKept) then
+        return
+    end
+    local isReady, status = copyItem:GetCaerdonStatus()
+    if not isReady or status ~= "train" then
+        return
+    end
+    local size = self:GetQuestRowIconSize(tooltip)
+    tooltip:AddDoubleLine(self:GetRowIcon("train", size) .. format(L["Kept to train %s"], tostring(info.skillName)),
+        format("%d/%d", info.rank, info.maxRank), 1, 1, 1, 1, 1, 1)
 end
 
 -- An item a quest takes, or one that starts a quest: which quest, and how many. The quest icon

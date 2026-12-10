@@ -268,6 +268,9 @@ function CaerdonWardrobeConfigMixin:OnEvent(event, ...)
         if CaerdonWardrobeConfig.Icon.ShowLooksAfterChange == nil then
             CaerdonWardrobeConfig.Icon.ShowLooksAfterChange = NS:GetDefaultConfig().Icon.ShowLooksAfterChange
         end
+        if CaerdonWardrobeConfig.Icon.WeaponToTrain == nil then
+            CaerdonWardrobeConfig.Icon.WeaponToTrain = NS:GetDefaultConfig().Icon.WeaponToTrain
+        end
         if CaerdonWardrobeConfig.Icon.ShowOutdatedFood == nil then
             CaerdonWardrobeConfig.Icon.ShowOutdatedFood = NS:GetDefaultConfig().Icon.ShowOutdatedFood
         end
@@ -312,6 +315,9 @@ function CaerdonWardrobeConfigMixin:OnEvent(event, ...)
         end
         if CaerdonWardrobeConfig.Tooltip.ShowSetBonusChanges == nil then
             CaerdonWardrobeConfig.Tooltip.ShowSetBonusChanges = NS:GetDefaultConfig().Tooltip.ShowSetBonusChanges
+        end
+        if CaerdonWardrobeConfig.Tooltip.ShowWeaponToTrain == nil then
+            CaerdonWardrobeConfig.Tooltip.ShowWeaponToTrain = NS:GetDefaultConfig().Tooltip.ShowWeaponToTrain
         end
         if CaerdonWardrobeConfig.Tooltip.ShowToonsWithCopy == nil then
             CaerdonWardrobeConfig.Tooltip.ShowToonsWithCopy = NS:GetDefaultConfig().Tooltip.ShowToonsWithCopy
@@ -568,6 +574,10 @@ function NS:GetDefaultConfig()
             -- A piece whose own look is known and which would have an unknown one raised on
             -- its upgrade track or converted at the Catalyst (CaerdonTransformLooks.lua).
             ShowLooksAfterChange = true,
+            -- A weapon that would be sold, of a weapon skill the toon has still to train
+            -- (CaerdonWeaponSkills.lua): "mark" keeps it with the mark for it, "keep" with no
+            -- icon, "sell" leaves it to the other rules.
+            WeaponToTrain = "mark",
             ShowOutdatedFood = true,
             -- The sell icon on a healing or mana potion once enough better ones of its kind
             -- are carried (CaerdonFoodDrink.lua).
@@ -663,6 +673,9 @@ function NS:GetDefaultConfig()
             KeepPawnUpgradeNotes = false,
             -- The line under a piece that would bring or end a set bonus of what is worn.
             ShowSetBonusChanges = true,
+            -- The row under a weapon kept to train its weapon skill with: the skill and its
+            -- rank against its cap.
+            ShowWeaponToTrain = true,
             -- Among the rows that name toons (ShowRecipeLearners), those of the toons that already
             -- have a copy. Off: they only say why an item has no mail icon.
             ShowToonsWithCopy = false,

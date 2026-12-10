@@ -1026,6 +1026,15 @@ local STATUS_ICONS = {
     -- below: it is a thing to sell where its own icon is off (anything but bags and bank).
     auctionGoods = { shownBy = "auctionIcon", alpha = 0.9, atlas = "Auctioneer", texture = "Interface\\MoneyFrame\\UI-GoldIcon" },
 
+    -- A weapon to train a weapon skill with: the toon has the skill still to train and wears
+    -- none of it. The crossed swords the client's own player frame has in combat: not the
+    -- arrow, which says "wear this", and not the plus, which is a pile to combine. It often
+    -- stands where the sell icon would, so it is shown where that is; whether such a weapon
+    -- is marked at all is part of the verdict (CaerdonWeaponSkills.lua). The file is the
+    -- same swords for a client without the atlas, and the cut is that file's.
+    train = { shownBy = "sellableIcon", alpha = 0.9, atlas = "UI-HUD-UnitFrame-Player-CombatIcon",
+        texCoord = { 0.5, 1, 0, 0.484375 }, texture = "Interface\\CharacterFrame\\UI-StateIcon" },
+
     -- A copy in a bag slot.
     openable = { prominent = true, motion = "bounce", ring = "Interface\\Store\\category-icon-free" },
     locked = { prominent = true, motion = "bounce", ring = "Interface\\Store\\category-icon-key" },
@@ -1079,12 +1088,15 @@ local function SetStatusIcon(texture, entry)
     if entry.ring then
         isRingIcon = SetRingIcon(texture, entry.ring)
     else
-        if entry.texCoord then
-            texture:SetTexCoord(unpack(entry.texCoord))
-        end
         if entry.atlas and texture.SetAtlas and C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(entry.atlas) then
+            -- The cut is the file's. An atlas has its own, and a cut set on the texture is
+            -- laid over that: the swords of a weapon to train with were one blade's tip (WoW
+            -- Forever).
             texture:SetAtlas(entry.atlas, false)
         else
+            if entry.texCoord then
+                texture:SetTexCoord(unpack(entry.texCoord))
+            end
             texture:SetTexture(entry.texture)
         end
     end
@@ -3489,6 +3501,7 @@ function CaerdonWardrobeMixin:RefreshItems(reason, detail, changed)
     CaerdonFoodDrink:InvalidateCaches()
     CaerdonProfessionTools:InvalidateCaches()
     CaerdonBagSlots:InvalidateCaches()
+    CaerdonWeaponSkills:InvalidateCaches()
     CaerdonIngredients:InvalidateCaches(changed)
     CaerdonAuctionValue:InvalidateCaches()
     self.refreshGeneration = self.refreshGeneration + 1

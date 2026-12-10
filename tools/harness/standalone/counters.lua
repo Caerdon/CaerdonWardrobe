@@ -271,8 +271,8 @@ local function StartSession(options)
     CaerdonItemType = { Equipment = "Equipment", Empty = "Empty" }
     CaerdonItem = { InvalidateStatusCache = function() statusCache = {} end }
     local invalidate = { InvalidateCaches = function() end, NoteCollectionChanged = function() end }
-    CaerdonFoodDrink, CaerdonProfessionTools, CaerdonBagSlots, CaerdonIngredients =
-        invalidate, invalidate, invalidate, invalidate
+    CaerdonFoodDrink, CaerdonProfessionTools, CaerdonBagSlots, CaerdonIngredients, CaerdonWeaponSkills =
+        invalidate, invalidate, invalidate, invalidate, invalidate
     -- The equipment code, with the one function of its own that the counters wrap.
     CaerdonEquipment = { InvalidateCaches = function() end, NoteCollectionChanged = function() end,
         GetEquipmentSetsOf = function() end }
@@ -349,7 +349,7 @@ local function StartSession(options)
     -- What else a verdict asks, which the counters wrap by name (the link's tooltip, the item's
     -- data, each signal's entry point): there to be found, and not called by this stand-in.
     for _, name in ipairs({ "GetLinkTooltip", "GetItemData", "GetTransformLookInfo", "GetQuestItemInfo", "GetAuctionValueInfo",
-        "GetIngredientStatus", "GetFoodDrinkInfo", "GetPotionInfo", "GetProfessionToolInfo", "GetBagSlotInfo", "GetUnneededRecipeStatus", "GetLearnerStatus",
+        "GetIngredientStatus", "GetFoodDrinkInfo", "GetPotionInfo", "GetProfessionToolInfo", "GetBagSlotInfo", "GetWeaponSkillInfo", "GetUnneededRecipeStatus", "GetLearnerStatus",
         "IsSellable", "IsEquippableJunk", "IsCollectible", "GetHasUse", "IsOtherClassConsumable" }) do
         CaerdonItemMixin[name] = function() end
     end

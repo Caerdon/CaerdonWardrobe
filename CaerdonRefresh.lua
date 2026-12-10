@@ -204,6 +204,8 @@ end
 -- item asks for such a skill by wanting the toon to have it, which is the line being there.
 -- Whether one also asks for a rank of it is a server's rule, so the item code says when a
 -- tooltip does (NoteSkillRequirement), and from then on that line is read with its rank too.
+-- A weapon kept to train its skill with goes by the rank being below the cap, which is one
+-- fact and not a number: the module that keeps it adds that to the reading (ReadSkills).
 local RAISED_BY_USE = {
     [43] = true,   -- Swords
     [44] = true,   -- Axes
@@ -290,6 +292,12 @@ local function ReadSkills()
     -- toon's rank and the saved one at the same check.
     if CaerdonRecipe and CaerdonRecipe.AddSkillReading then
         CaerdonRecipe:AddSkillReading(reading)
+    end
+
+    -- Whether a weapon skill is below its cap, for the skills a weapon was kept or not kept
+    -- by (CaerdonWeaponSkills.lua). Read by the skill's ID, so a folded header hides nothing.
+    if CaerdonWeaponSkills and CaerdonWeaponSkills.AddSkillReading then
+        CaerdonWeaponSkills:AddSkillReading(reading)
     end
 
     return reading
