@@ -656,6 +656,8 @@ function Counters:Attach()
     Probe("CaerdonQuestItems", CaerdonQuestItems, "CompareWithAnswers")
     -- And a run of the client's answers about quests it was asked to load.
     Probe("CaerdonQuestItems", CaerdonQuestItems, "CompareWithClient")
+    -- And a change of reputation: the answered quests with a mark of reputation judged again.
+    Probe("CaerdonQuestItems", CaerdonQuestItems, "CompareWithReputation")
     -- The client's word on a quest, asked inside a verdict, and the requests put for the
     -- quests it had none for, which a timer puts.
     Probe("QuestClient", NS and NS.QuestClient, "GetFacts")

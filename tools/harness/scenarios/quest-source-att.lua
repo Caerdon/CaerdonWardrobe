@@ -7,11 +7,11 @@
 -- GetRawFieldContainer over its caches "questID", "itemIDAsCost" and "qItemID",
 -- GetRelativeValue up the parents, AddEventHandler, and quests as tables with key = "questID"
 -- and the raw fields cost, qis, qss, providers, lvl, races, r, c, u, e, sourceQuests, altQuests,
--- the repeating flags. It proves what the addon does with such data, and nothing about
--- AllTheThings itself: no client has run this.
+-- the repeating flags, minReputation and maxReputation. It proves what the addon does with such
+-- data, and nothing about AllTheThings itself: no client has run this.
 --
--- Real code: the addon's item side and features/DebugFrame.lua, Blizzard's base files from
--- the mirror.
+-- Real code: the addon's item side, features/DebugFrame.lua and features/Tooltip.lua, Blizzard's
+-- base files from the mirror.
 
 return function(H, S)
     local Check, Equal = S.Check, S.Equal
@@ -30,6 +30,13 @@ return function(H, S)
         994001, 994002, 994003, 994004, 994005, 994006, 994007, 994008, 994009, 994010, 994011, 994012, 994013,
         994014, 994015, 994016
     local SLIP, SUMMONS = 994017, 994018
+    -- The items of quests with a mark of reputation, and the factions: two ordinary ones, a
+    -- friendship and one with renown.
+    local FEATHER, SIGIL, BADGE, GIFT, CHARM, RELIC = 994019, 994020, 994021, 994022, 994023, 994024
+    local FURBOLGS, CLAN, FARMER, COUNCIL = 576, 471, 1273, 2507
+    local FLOORS = { -42000, -6000, -3000, 0, 3000, 9000, 21000, 42000, 43000 }
+    local STANDINGS = { "Hated", "Hostile", "Unfriendly", "Neutral", "Friendly", "Honored", "Revered", "Exalted" }
+    local FACTION_NAMES = { [FURBOLGS] = "The Furbolgs", [CLAN] = "The Clan" }
     local ITEMS = {
         -- Starts a quest that can be done again, and one of the other faction.
         [SLIP] = QuestItem("Daily Slip"),
@@ -54,6 +61,12 @@ return function(H, S)
         [EITHER] = QuestItem("Token of Two Paths"),
         -- Handed in at the fifth step of a chain.
         [SEAL] = QuestItem("Seal for the Fifth Step"),
+        [FEATHER] = QuestItem("Feather for the Furbolgs"),
+        [SIGIL] = QuestItem("Sigil for the Furbolgs"),
+        [BADGE] = QuestItem("Badge of the Clan"),
+        [GIFT] = QuestItem("Gift for the Farmer"),
+        [CHARM] = QuestItem("Charm for the Farmer"),
+        [RELIC] = QuestItem("Relic for the Council"),
     }
 
     -- AllTheThings' data, as its caches hold it.
@@ -93,6 +106,15 @@ return function(H, S)
         [9139] = Quest(9139, {}),
         -- An event's quest that takes the cloth too.
         [9120] = Quest(9120, { cost = { { "i", CLOTH, 5 } }, parent = eventHeader }),
+        -- Marks of reputation. A turn-in that is a way to gain reputation up to Revered, and one
+        -- up to Exalted; a quest that asks for Friendly; a daily for a friendship up to its
+        -- last rank, and one up to its third; a quest that asks for a renown level.
+        [9141] = Quest(9141, { cost = { { "i", FEATHER, 5 } }, repeatable = 1, maxReputation = { FURBOLGS, 21000 } }),
+        [9142] = Quest(9142, { cost = { { "i", SIGIL, 1 } }, repeatable = 1, maxReputation = { FURBOLGS, 42000 } }),
+        [9143] = Quest(9143, { cost = { { "i", BADGE, 1 } }, lvl = 30, minReputation = { CLAN, 3000 } }),
+        [9144] = Quest(9144, { cost = { { "i", GIFT, 1 } }, isDaily = 1, maxReputation = { FARMER, 6 } }),
+        [9145] = Quest(9145, { cost = { { "i", CHARM, 1 } }, isDaily = 1, maxReputation = { FARMER, 3 } }),
+        [9146] = Quest(9146, { cost = { { "i", RELIC, 1 } }, lvl = 30, minReputation = { COUNCIL, 12 } }),
     }
     -- A quest's objective names the item, and its parent is the quest (WoW Forever's data).
     local earObjective = { key = "objectiveID", objectiveID = 1, parent = QUESTS[9109], providers = { { "i", EAR } } }
@@ -128,7 +150,10 @@ return function(H, S)
     -- A world: the game, AllTheThings in it, and the addon. questie: the quests QuestieDB has.
     local function World(flavor, questie)
         local world = { ready = true, handlers = {}, completed = {}, onQuest = {}, trivial = {}, haveData = {},
-            caches = Caches(), walks = {} }
+            caches = Caches(), walks = {},
+            -- Where the toon stands: the points with an ordinary faction, the rank of a
+            -- friendship (of six), the level with a faction that has renown (of 25).
+            points = { [FURBOLGS] = 9000, [CLAN] = 0 }, ranks = { [FARMER] = 4 }, renown = { [COUNCIL] = 10 } }
         local game = H.StockGame(TOON, ITEMS)
         local app = {}
         function app.GetRawField(field, id)
@@ -169,6 +194,50 @@ return function(H, S)
         game:Set("C_QuestLog.IsQuestFlaggedCompleted", function(questID) return world.completed[questID] == true end)
         game:Set("C_QuestLog.GetTitleForQuestID", function(questID) return "Quest " .. tostring(questID) end)
         game:Set("C_QuestLog.IsQuestTrivial", function(questID) return world.trivial[questID] == true end)
+        -- The client on factions. Of a friendship and of a faction with renown the reputation
+        -- list's own data is left out here: neither is read from it.
+        game:Set("C_Reputation.GetFactionDataByID", function(factionID)
+            local has = world.points[factionID]
+            if not has then
+                return nil
+            end
+            local reaction = 1
+            for index = 1, #STANDINGS do
+                if has >= FLOORS[index] then
+                    reaction = index
+                end
+            end
+            return { factionID = factionID, name = FACTION_NAMES[factionID], currentStanding = has, reaction = reaction,
+                currentReactionThreshold = FLOORS[reaction], nextReactionThreshold = FLOORS[reaction + 1] }
+        end)
+        game:Set("C_Reputation.IsMajorFaction", function(factionID) return world.renown[factionID] ~= nil end)
+        game:Set("C_MajorFactions.GetMajorFactionData", function(factionID)
+            local level = world.renown[factionID]
+            return level and { factionID = factionID, name = "The Council", renownLevel = level, maxLevel = 25,
+                renownReputationEarned = 700, renownLevelThreshold = 2500 } or nil
+        end)
+        game:Set("C_GossipInfo.GetFriendshipReputation", function(factionID)
+            local rank = world.ranks[factionID]
+            if not rank then
+                return { friendshipFactionID = 0, standing = 0, maxRep = 0, text = "", texture = 0, reaction = "",
+                    reactionThreshold = 0, reversedColor = false }
+            end
+            return { friendshipFactionID = factionID, name = "The Old Farmer", reaction = rank >= 6 and "Best Friend" or "Good Friend",
+                standing = 8400 * (rank - 1), maxRep = 42000, reactionThreshold = 8400 * (rank - 1),
+                nextThreshold = rank < 6 and 8400 * rank or nil, text = "", texture = 0, reversedColor = false }
+        end)
+        game:Set("C_GossipInfo.GetFriendshipReputationRanks", function(factionID)
+            return { currentLevel = world.ranks[factionID] or 0, maxLevel = world.ranks[factionID] and 6 or 0 }
+        end)
+        game:Set("GetText", function(key)
+            local index = tonumber(tostring(key):match("^FACTION_STANDING_LABEL(%d)$"))
+            return index and STANDINGS[index] or nil
+        end)
+        game:Set("UnitSex", function() return 2 end)
+        -- What the tooltip feature hooks as its file loads; the rows are asked for directly.
+        game:Set("TooltipDataProcessor.AddTooltipPostCall", function() end)
+        game:Set("TooltipDataProcessor.AddLinePreCall", function() end)
+        game:Set("GetQuestDifficultyColor", function(level) return { r = level / 100, g = 0.5, b = 0.5 } end)
         game:Set("HaveQuestData", function(questID) return world.haveData[questID] == true end)
         -- What an item of the Quest type asks as it loads (types/QuestMixin.lua).
         game:Set("C_QuestLog.IsWorldQuest", function() return false end)
@@ -192,6 +261,7 @@ return function(H, S)
         client:Fire("PLAYER_ENTERING_WORLD", true, false)
         client:Tick(40)
         client:LoadAddonFile("CaerdonWardrobe", H.addonDir, "features/DebugFrame.lua", namespace)
+        client:LoadAddonFile("CaerdonWardrobe", H.addonDir, "features/Tooltip.lua", namespace)
         world.client, world.env, world.namespace = client, client.env, namespace
 
         function world.Loaded(item)
@@ -220,6 +290,26 @@ return function(H, S)
         function world.After(event)
             client:Fire(event)
             client:Tick(60)
+        end
+        -- The quest rows the tooltip code adds for an item, a row "left => right": (!) for the
+        -- addon's quest icon, ( ) for the blank as wide as one, (nothing) for the blank of one
+        -- pixel on the right of a row with no count.
+        function world.Rows(id)
+            local lines = {}
+            local function Plain(line)
+                line = tostring(line):gsub("|TInterface\\MINIMAP\\MapQuestHub_Icon32:[^|]*|t", "(!)")
+                line = line:gsub("|TInterface\\Common\\spacer:1:1|t", "(nothing)")
+                line = line:gsub("|TInterface\\Common\\spacer:%d+:%d+|t", "( )")
+                return (line:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
+            end
+            local tooltip = {}
+            function tooltip:AddLine(line) lines[#lines + 1] = Plain(line) end
+            function tooltip:AddDoubleLine(left, right) lines[#lines + 1] = Plain(left) .. " => " .. Plain(right) end
+            function tooltip:GetName() return "ScenarioTooltip" end
+            local item = world.Loaded(world.env.CaerdonItem:CreateFromItemID(id))
+            client:TickUntil(function() return (item:GetCaerdonStatus()) end, 10)
+            namespace.Tooltip:AddQuestNames(tooltip, item)
+            return table.concat(lines, " | ")
         end
         function world.Row(id, label)
             local feature = world.env.CaerdonWardrobe:GetFeature("DebugFrame")
@@ -397,6 +487,104 @@ return function(H, S)
         Equal(quest.over, true, "events: for good")
         Equal(Status(EITHER), "sellable", "events: and its item is one to get rid of")
 
+        -- Marks of reputation: what AllTheThings says a quest asks for with a faction, and how
+        -- far it is a way to gain reputation with one.
+        do
+            local Rows = world.Rows
+            -- A turn-in up to a mark below Exalted is offered below that mark.
+            quest = Only(FEATHER)
+            Check(quest.reason == "repeatable" and quest.over == false,
+                "reputation: below its mark a turn-in is one to do again (" .. tostring(quest.reason) .. ")")
+            local mark = quest.reputation and quest.reputation[1] or {}
+            Check(mark.below == 21000 and mark.have == 9000 and mark.kind == "points" and mark.source == "AllTheThings",
+                "reputation: the mark is one the quest is offered below, in points, by AllTheThings")
+            Equal(Status(FEATHER), "quest", "reputation: its item keeps the quest icon")
+            Equal(Rows(FEATHER), "(!) Quest 9141 => (nothing) | ( ) The Furbolgs => Honored 0/12000, until Revered",
+                "rows: the turn-in and where the toon stands with its faction")
+            world.points[FURBOLGS] = 20999
+            world.After("UPDATE_FACTION")
+            Equal(Status(FEATHER), "quest", "reputation: a point below the mark the icon stays")
+            world.points[FURBOLGS] = 21000
+            world.After("UPDATE_FACTION")
+            quest = Only(FEATHER)
+            Check(quest.reason == "repeatable" and quest.over == true,
+                "reputation: at the mark the quest is behind the toon, the reason shown being the first found")
+            Equal(Status(FEATHER), "sellable", "reputation: and its item is one to get rid of")
+            Equal(Rows(FEATHER), "", "rows: with no quest named")
+
+            -- A mark at Exalted says how far the quest pays reputation, and not that it ends there.
+            world.points[FURBOLGS] = 41000
+            world.After("UPDATE_FACTION")
+            quest = Only(SIGIL)
+            mark = quest.reputation and quest.reputation[1] or {}
+            Check(mark.upTo == 42000 and mark.below == nil, "reputation: a mark at Exalted is no bound")
+            Equal(Rows(SIGIL), "(!) Quest 9142 => (nothing) | ( ) The Furbolgs => Revered 20000/21000, until Exalted",
+                "rows: it is named as how far the quest is for the faction")
+            world.points[FURBOLGS] = 42000
+            world.After("UPDATE_FACTION")
+            quest = Only(SIGIL)
+            Check(quest.reason == "repeatable" and quest.over == false, "reputation: at Exalted that quest is not behind the toon")
+            Equal(Status(SIGIL), "quest", "reputation: and its item keeps the quest icon")
+            Equal(Rows(SIGIL), "(!) Quest 9142 => (nothing) | ( ) The Furbolgs => Exalted 0/1000",
+                "rows: with the standing alone")
+
+            -- A standing a quest asks for.
+            quest = Only(BADGE)
+            Check(quest.reason == "needs reputation" and quest.eligible == false and quest.over == false and
+                quest.optedOut ~= true, "reputation: a standing not reached keeps a quest out for now (" .. tostring(quest.reason) .. ")")
+            Equal(Status(BADGE), "quest", "reputation: its item has the quest icon by its class")
+            Equal(Rows(BADGE), "(!) Quest 9143 => (nothing) | ( ) The Clan => Neutral 0/3000, from Friendly",
+                "rows: with the standing it asks for")
+            world.points[CLAN] = 3000
+            world.After("UPDATE_FACTION")
+            Check(Only(BADGE).eligible == true, "reputation: the standing reached, the quest is still to come")
+
+            -- A friendship is counted in ranks. A mark at its last rank is no bound either.
+            quest = Only(GIFT)
+            mark = quest.reputation and quest.reputation[1] or {}
+            Check(mark.upTo == 6 and mark.have == 4 and mark.kind == "rank",
+                "reputation: a friendship's mark is a rank, and the toon's standing its rank")
+            Equal(Rows(GIFT), "(!) Quest 9144 => (nothing) | ( ) The Old Farmer => Good Friend 4/6, until 6",
+                "rows: a friendship by its rank")
+            -- One below it is: the toon is past the third rank.
+            quest = Only(CHARM)
+            Check(quest.over == true and quest.reputation and quest.reputation[1].below == 3,
+                "reputation: a daily offered below a rank the toon has is behind it")
+            Equal(Status(CHARM), "sellable", "reputation: and its item one to get rid of")
+            world.ranks[FARMER] = 2
+            world.After("UPDATE_FACTION")
+            Equal(Status(CHARM), "quest", "reputation: below that rank the daily keeps its item's icon")
+            -- A daily done today is flagged as done, and is behind the toon at its mark all the same.
+            world.completed[9145] = true
+            world.After("QUEST_TURNED_IN")
+            quest = Only(CHARM)
+            Check(quest.reason == "completed" and quest.over == false, "reputation: a daily done below its mark is one to do again")
+            world.ranks[FARMER] = 3
+            world.After("UPDATE_FACTION")
+            quest = Only(CHARM)
+            Check(quest.reason == "completed" and quest.over == true, "reputation: and behind the toon once the mark is reached")
+            Equal(Status(CHARM), "sellable", "reputation: its item then one to get rid of")
+            world.completed[9145] = nil
+            world.After("QUEST_REMOVED")
+
+            -- A faction with renown is counted in levels.
+            quest = Only(RELIC)
+            mark = quest.reputation and quest.reputation[1] or {}
+            Check(quest.reason == "needs reputation" and mark.from == 12 and mark.have == 10 and mark.kind == "renown",
+                "reputation: a renown level not reached keeps a quest out for now (" .. tostring(quest.reason) .. ")")
+            Equal(Rows(RELIC), "(!) Quest 9146 => (nothing) | ( ) The Council => Renown 10, from 12", "rows: renown by its level")
+            world.renown[COUNCIL] = 12
+            world.After("MAJOR_FACTION_RENOWN_LEVEL_CHANGED")
+            Check(Only(RELIC).eligible == true, "reputation: the level reached, the quest is still to come")
+
+            local row = world.Row(RELIC, "9146 Quest 9146") or ""
+            Check(row:find("offered from renown 12 with The Council (faction 2507) by AllTheThings, where the toon has renown 12", 1, true) ~= nil,
+                "export: a mark, what it is counted in, who said so and where the toon stands (" .. row .. ")")
+            row = world.Row(SIGIL, "9142 Quest 9142") or ""
+            Check(row:find("a way to gain reputation up to 42000 with The Furbolgs (faction 576) by AllTheThings, where the toon has 42000", 1, true) ~= nil,
+                "export: a mark that is no bound is said as what it is (" .. row .. ")")
+        end
+
         -- The export.
         local row = world.Row(CLOTH, "AllTheThings:") or ""
         Check(row:find("ready", 1, true) ~= nil, "export: the source's state (" .. row .. ")")
@@ -446,6 +634,13 @@ return function(H, S)
             [9101] = { name = "Cloth for the Quartermaster", requiredLevel = 60, questLevel = 60, startedBy = { { 5 } } },
             [9300] = { name = "Fangs for the Hunter", requiredLevel = 30, questLevel = 33, startedBy = { { 5 } },
                 objectives = { [3] = { { FANG } } } },
+            -- Quests AllTheThings has marks of reputation for: one QuestieDB has no mark for,
+            -- one it has another mark for, one it has the same for.
+            [9141] = { name = "Feathers Again", requiredLevel = 28, questLevel = 33, specialFlags = 1, startedBy = { { 5 } } },
+            [9143] = { name = "A Badge for the Clan", requiredLevel = 28, questLevel = 33, startedBy = { { 5 } },
+                requiredMinRep = { CLAN, 1500 } },
+            [9142] = { name = "Sigils Again", requiredLevel = 28, questLevel = 33, specialFlags = 1, startedBy = { { 5 } },
+                requiredMaxRep = { FURBOLGS, 42000 } },
         })
         -- The index is built after the first question, over the next frames.
         world.Info(FANG)
@@ -471,6 +666,36 @@ return function(H, S)
             "both: QuestieDB's own quest for the fang is still to come")
         Check(byQuest[9102] ~= nil and byQuest[9102].source == "AllTheThings" and byQuest[9102].eligible == true,
             "both: and the one only AllTheThings has is judged from it")
+
+        -- Marks of reputation beside QuestieDB: its own come first, and AllTheThings' fill in
+        -- where it has none of that kind.
+        local quest = world.Only(FEATHER)
+        local mark = quest.reputation and quest.reputation[1] or {}
+        Check(quest.source == nil and mark.below == 21000 and mark.source == "AllTheThings",
+            "both: a quest of QuestieDB's with no mark there has AllTheThings' mark")
+        world.points[FURBOLGS] = 21000
+        world.After("UPDATE_FACTION")
+        Check(world.Only(FEATHER).over == true, "both: and is behind the toon at it")
+        Equal(world.Status(FEATHER), "sellable", "both: its item then one to get rid of")
+        local row = world.Row(FEATHER, "9141 Feathers Again") or ""
+        Check(row:find("offered below 21000 with The Furbolgs (faction 576) by AllTheThings, where the toon has 21000", 1, true) ~= nil,
+            "both: the export says whose mark it is (" .. row .. ")")
+        -- QuestieDB's mark stands where the two differ, and the export has the other.
+        world.points[CLAN] = 2000
+        world.After("UPDATE_FACTION")
+        quest = world.Only(BADGE)
+        mark = quest.reputation and quest.reputation[1] or {}
+        Check(mark.from == 1500 and mark.source == "QuestieDB" and quest.eligible == true,
+            "both: where both have a mark QuestieDB's is the one judged by (" .. tostring(quest.reason) .. ")")
+        row = world.Row(BADGE, "9143 A Badge for the Clan") or ""
+        Check(row:find("offered from 1500 with The Clan (faction 471), where the toon has 2000 (AllTheThings has 3000 with faction 471)", 1, true) ~= nil,
+            "both: and the export has AllTheThings' beside it (" .. row .. ")")
+        -- QuestieDB's upper mark is the game's bound, at Exalted too.
+        world.points[FURBOLGS] = 42000
+        world.After("UPDATE_FACTION")
+        quest = world.Only(SIGIL)
+        Check(quest.over == true and quest.reputation and quest.reputation[1].below == 42000 and
+            quest.reputation[1].other == nil, "both: QuestieDB's mark at Exalted is a bound, and the same mark of AllTheThings' is not noted")
         Equal(#world.client.errors, 0, "both: no error reached the error handler")
         for _, message in ipairs(world.client.errors) do
             Check(false, "error: " .. message)

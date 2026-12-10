@@ -288,7 +288,7 @@ local function StartSession(options)
     -- The quest module's check after a run of quest events is one of the profile's functions.
     CaerdonQuestPiles = { InvalidateCaches = function() end, OnPilesChanged = function() end }
     CaerdonQuestItems = { InvalidateCaches = function() end, CompareWithAnswers = function() end,
-        CompareWithClient = function() end }
+        CompareWithClient = function() end, CompareWithReputation = function() end }
     CaerdonWardrobeConfig = nil -- saved variables arrive after the files
     -- What the addon runs with no window open, as far as the counters time it: the two
     -- handlers of an item tooltip and the auction module's look at the bags.

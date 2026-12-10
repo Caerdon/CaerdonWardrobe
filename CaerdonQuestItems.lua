@@ -204,7 +204,7 @@ end
 --
 -- changed: what the refresh is about (CaerdonWardrobe:RefreshItems), nil for anything. A quest
 -- is judged from the log, the completion flags, the quest data and the toon's level, race,
--- class, faction and professions, and the client's word on the quest's level and on trivial
+-- class, faction, professions and reputation, and the client's word on the quest's level and on trivial
 -- (JudgeQuest, UpcomingBlocker), and the log's objectives name
 -- items whatever is worn or learned. So a refresh about what is worn or about something
 -- learned keeps all of it: no quest is judged again and the log is not read again. The answers
@@ -764,6 +764,152 @@ ChainQuestBegun = function(questID, Get, seen, budget)
     return (select(2, PrerequisitesBegun(questID, Get, seen, budget)))
 end
 
+-- Where Exalted begins, in points: the top of an ordinary faction's scale.
+local EXALTED_POINTS = 42000
+
+-- Where the toon stands with a faction: { kind, value, top, points, name, floor, ceiling, ... }.
+-- value is what the quest data's marks for the faction are counted in, and top the highest it
+-- goes, by the faction's kind:
+--   "points"  an ordinary faction: the client's running total, 0 where Neutral begins and 3000
+--             where Friendly does, below 0 for the standings under Neutral. QuestieDB's limits
+--             are in it, Questie compares them with the same number (the bar value of the
+--             reputation list), and so are AllTheThings'. reaction is the standing's number
+--             (4 Neutral, 5 Friendly), floor and ceiling the points that standing begins and
+--             ends at.
+--   "rank"    a friendship: its rank, the first being 1; rankName is the client's word for it
+--   "renown"  a faction with renown: the renown level
+-- The last two are AllTheThings' marks alone (retail), compared as it compares them itself.
+-- nil where the client has no word on the faction. A method, so that a recording of an item
+-- has the answer.
+function CaerdonQuestItems:GetFactionStanding(factionID)
+    local data = C_Reputation.GetFactionDataByID(factionID)
+    if type(data) ~= "table" then
+        data = nil
+    end
+
+    if C_Reputation.IsMajorFaction and C_MajorFactions and C_MajorFactions.GetMajorFactionData and
+        C_Reputation.IsMajorFaction(factionID) then
+        local major = C_MajorFactions.GetMajorFactionData(factionID)
+        if type(major) == "table" and type(major.renownLevel) == "number" then
+            return { kind = "renown", value = major.renownLevel,
+                top = type(major.maxLevel) == "number" and major.maxLevel > 0 and major.maxLevel or nil,
+                name = major.name or (data and data.name), points = major.renownReputationEarned,
+                floor = 0, ceiling = major.renownLevelThreshold }
+        end
+    end
+
+    local friend = C_GossipInfo and C_GossipInfo.GetFriendshipReputation and
+        C_GossipInfo.GetFriendshipReputationRanks and C_GossipInfo.GetFriendshipReputation(factionID)
+    if type(friend) == "table" and type(friend.friendshipFactionID) == "number" and friend.friendshipFactionID ~= 0 then
+        local ranks = C_GossipInfo.GetFriendshipReputationRanks(factionID)
+        if type(ranks) == "table" and type(ranks.currentLevel) == "number" then
+            return { kind = "rank", value = ranks.currentLevel,
+                top = type(ranks.maxLevel) == "number" and ranks.maxLevel > 0 and ranks.maxLevel or nil,
+                name = friend.name or (data and data.name), rankName = friend.reaction, points = friend.standing,
+                floor = friend.reactionThreshold, ceiling = friend.nextThreshold }
+        end
+    end
+
+    if not data or type(data.currentStanding) ~= "number" then
+        return nil
+    end
+    return { kind = "points", value = data.currentStanding, top = EXALTED_POINTS, points = data.currentStanding,
+        name = data.name, reaction = data.reaction, floor = data.currentReactionThreshold,
+        ceiling = data.nextReactionThreshold }
+end
+
+-- The standings with a faction a quest is tied to, by both sources of quest data, each with
+-- where the toon stands now: { factionID, name, kind, have, source, standing } and one of
+--   below  the quest is offered below this mark, and behind the toon at it
+--   from   the quest is offered from this mark on
+--   upTo   the quest is a way to gain reputation up to this mark, and offered past it
+-- have is the toon's standing in what the mark is counted in (GetFactionStanding's value), nil
+-- where the client has no word on the faction. other is the other source's mark where it
+-- differs, for the export.
+--
+-- QuestieDB's marks come first, for a quest it has (Get: its reader, nil for a quest it lacks):
+-- requiredMaxRep and requiredMinRep are the game's own two bounds, in points. AllTheThings'
+-- fill in where QuestieDB has none of that kind, and are all there is without QuestieDB. Its
+-- lower one (minReputation) is a bound as QuestieDB's is. Its upper one (maxReputation) says
+-- how far the quest is a way to gain reputation, which is a bound only below the top of the
+-- faction's scale: it has the mark at Exalted on quests that are taken at Exalted (a week's
+-- event, a battleground's), and below Exalted its marks are QuestieDB's bounds nearly
+-- everywhere both have one (WoW Forever's data: the fair's turn-ins). So at the top it keeps
+-- no quest out.
+local function ReputationMarks(questID, Get)
+    local marks
+    local function Add(factionID, field, mark, source)
+        local standing = CaerdonQuestItems:GetFactionStanding(factionID)
+        local entry = { factionID = factionID, source = source, standing = standing,
+            name = standing and standing.name, kind = standing and standing.kind or "points",
+            have = standing and standing.value }
+        entry[field] = mark
+        marks = marks or {}
+        marks[#marks + 1] = entry
+        return entry
+    end
+    local function Pair(pair)
+        if type(pair) == "table" and type(pair[1]) == "number" and type(pair[2]) == "number" then
+            return pair[1], pair[2]
+        end
+        return nil
+    end
+
+    local below, from
+    if Get then
+        local factionID, mark = Pair(Get(questID, "requiredMaxRep"))
+        if factionID then
+            below = Add(factionID, "below", mark, "QuestieDB")
+        end
+        factionID, mark = Pair(Get(questID, "requiredMinRep"))
+        if factionID then
+            from = Add(factionID, "from", mark, "QuestieDB")
+        end
+    end
+
+    local secondFrom, secondUpTo = SecondSource:GetReputationMarks(questID)
+    if secondUpTo then
+        if below then
+            if below.factionID ~= secondUpTo[1] or below.below ~= secondUpTo[2] then
+                below.other = secondUpTo
+            end
+        else
+            local entry = Add(secondUpTo[1], "below", secondUpTo[2], "AllTheThings")
+            if secondUpTo[2] >= (entry.standing and entry.standing.top or EXALTED_POINTS) then
+                entry.below, entry.upTo = nil, secondUpTo[2]
+            end
+        end
+    end
+    if secondFrom then
+        if from then
+            if from.factionID ~= secondFrom[1] or from.from ~= secondFrom[2] then
+                from.other = secondFrom
+            end
+        else
+            Add(secondFrom[1], "from", secondFrom[2], "AllTheThings")
+        end
+    end
+    return marks
+end
+
+-- What a quest's marks of reputation keep it from, said to Block as UpcomingBlocker's rules
+-- say it: at a mark the quest is offered below it is behind the toon, though it can be done
+-- again and may be an event's; a mark it is offered from and that is not reached keeps it out
+-- for now, as a level does, and is no choice of the player's. Points only go up with nearly
+-- every faction; where they fall again the check after a change of reputation finds it
+-- (CompareWithReputation). Where the client has no word on the faction nothing is kept out.
+local function BlockByReputation(marks, Block)
+    for _, mark in ipairs(marks or {}) do
+        if mark.have then
+            if mark.below and mark.have >= mark.below then
+                Block("reputation past it", true)
+            elseif mark.from and mark.have < mark.from then
+                Block("needs reputation")
+            end
+        end
+    end
+end
+
 -- Why a quest that is neither in the log nor completed will not be picked up, or nil when it
 -- still can be. Second value: the answer depends on bag contents and must not be cached.
 -- Third: the quest is behind this toon for good (another faction's, a chain that has gone
@@ -851,6 +997,11 @@ local function UpcomingBlocker(questID, verdict, Get)
     if IsQuestDone(Get(questID, "availableUntilCompleted")) then
         Block("no longer offered", true)
     end
+
+    -- A standing with a faction the quest is offered up to, or from (ReputationMarks): a
+    -- turn-in for reputation is taken only while the toon stands below a mark with the faction.
+    verdict.reputation = ReputationMarks(questID, Get)
+    BlockByReputation(verdict.reputation, Block)
 
     local requiredLevel = Get(questID, "requiredLevel") or 0
     local questLevel = Get(questID, "questLevel") or 0
@@ -999,9 +1150,29 @@ local function JudgeQuest(questID)
             verdict.repeating = (Get ~= nil and IsRepeating(questID, Get)) or
                 (second ~= nil and second:IsRepeating(questID))
             verdict.over = (Get ~= nil or second ~= nil) and not verdict.repeating
+            -- One to do again is named in its item's tooltip, with its level as any other.
+            if verdict.repeating and Get then
+                verdict.questLevel = Get(questID, "questLevel")
+                verdict.requiredLevel = Get(questID, "requiredLevel")
+            end
+            -- One to do again is behind the toon all the same at the standing it is offered
+            -- below: a daily is flagged as done for the day it was done on.
+            if verdict.repeating then
+                verdict.reputation = ReputationMarks(questID, Get)
+                BlockByReputation(verdict.reputation, function(_, behind)
+                    verdict.over = verdict.over or behind == true
+                end)
+            end
         elseif second then
             local blocker, forGood, repeating, minLevel, _, optedOut, client, onlyRepeats =
                 second:Blocker(questID, GetPlayerContext())
+            -- Its marks of reputation, as for a quest of QuestieDB's (UpcomingBlocker).
+            verdict.reputation = ReputationMarks(questID, nil)
+            BlockByReputation(verdict.reputation, function(reason, behind)
+                blocker = blocker or reason
+                forGood = forGood or behind == true
+                onlyRepeats = false
+            end)
             verdict.eligible = blocker == nil
             verdict.reason = blocker or "upcoming"
             verdict.over = blocker ~= nil and forGood == true
@@ -1215,6 +1386,76 @@ function CaerdonQuestItems:CompareWithClient(questIDs)
     return what
 end
 
+-- The check after a change of reputation: the quests answered since the caches were last
+-- dropped that are offered from or up to a standing with a faction are judged again, and what
+-- differs for an icon is said in words, or nil. A standing's points change with every kill
+-- and turn-in, and they decide about a quest only where they cross its mark, which is no
+-- change of the standing's name (CaerdonRefresh.lua watches those). Only these quests: a
+-- quest's reputation decides about no other quest.
+function CaerdonQuestItems:CompareWithReputation()
+    local before, after = {}, {}
+    for questID, answer in pairs(answered) do
+        if answer.reputation then
+            local verdict, volatile = JudgeQuest(questID)
+            local key = "quest " .. questID
+            if not answer.pending then
+                before[key], after[key] = StateOf(answer), StateOf(verdict)
+            end
+            answered[questID] = verdict
+            verdicts[questID] = not volatile and verdict or nil
+        end
+    end
+    return NS.Refresh:Difference(before, after)
+end
+
+-- The reputation a quest is about, for showing it under the quest's name: the factions of its
+-- marks by either source of quest data (ReputationMarks: below, from, upTo), then those
+-- QuestieDB says it gives reputation with (reward: the points), a faction once, each with
+-- where the toon stands now (GetFactionStanding's table, with factionID). Read when asked,
+-- since a standing's points move without any verdict changing. nil where neither source has
+-- any of it for the quest, or the client has no word on the factions.
+function CaerdonQuestItems:GetQuestReputation(questID)
+    local Get = provider.lib and provider.lib.Quest.Get
+    if Get and provider.known ~= nil and not provider.known[questID] then
+        Get = nil
+    end
+    local list, byFaction = {}, {}
+    local function Of(factionID, standing)
+        local known = byFaction[factionID]
+        if known == nil then
+            known = standing or self:GetFactionStanding(factionID) or false
+            byFaction[factionID] = known
+            if known then
+                known.factionID = factionID
+                list[#list + 1] = known
+            end
+        end
+        return known or nil
+    end
+    local ok = pcall(function()
+        for _, mark in ipairs(ReputationMarks(questID, Get) or {}) do
+            local standing = mark.standing and Of(mark.factionID, mark.standing)
+            if standing then
+                standing.below = standing.below or mark.below
+                standing.from = standing.from or mark.from
+                standing.upTo = standing.upTo or mark.upTo
+            end
+        end
+        local rewards = Get and Get(questID, "reputationReward")
+        if type(rewards) == "table" then
+            for _, pair in ipairs(rewards) do
+                if type(pair) == "table" and type(pair[1]) == "number" and type(pair[2]) == "number" and pair[2] > 0 then
+                    local standing = Of(pair[1])
+                    if standing then
+                        standing.reward = pair[2]
+                    end
+                end
+            end
+        end
+    end)
+    return ok and #list > 0 and list or nil
+end
+
 -- Through the table, so that the counters' wrapper is the one called.
 QuestClient.OnAnswers = function(questIDs)
     CaerdonQuestItems:CompareWithClient(questIDs)
@@ -1402,6 +1643,7 @@ function CaerdonQuestItems:GetItemQuestInfo(itemID, itemName, startsQuestID)
             questLevel = verdict.questLevel,
             levelFromClient = verdict.levelFromClient == true,
             clientState = verdict.clientState,
+            reputation = verdict.reputation,
             pending = verdict.pending == true,
             starts = starts == true,
             startable = verdict.startable == true,
@@ -1751,6 +1993,18 @@ NS.Refresh:Watch({
     events = { "QUEST_ACCEPTED", "QUEST_REMOVED", "QUEST_TURNED_IN" },
     compare = function()
         return CaerdonQuestItems:CompareWithAnswers()
+    end,
+    delay = REFRESH_DELAY,
+})
+
+-- Reputation gained or lost: UPDATE_FACTION comes for every point, and only the answered
+-- quests with a mark of reputation are judged again, which is none for most of what a bag
+-- holds (CompareWithReputation). A renown level has an event of its own.
+NS.Refresh:Watch({
+    name = "quest reputation",
+    events = { "UPDATE_FACTION", "MAJOR_FACTION_RENOWN_LEVEL_CHANGED" },
+    compare = function()
+        return CaerdonQuestItems:CompareWithReputation()
     end,
     delay = REFRESH_DELAY,
 })

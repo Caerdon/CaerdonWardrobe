@@ -676,8 +676,31 @@ end
 -- then how many more. Tooltip.ShowQuestNames turns the quests' rows off, Tooltip.ShowQuestTotal
 -- the last row.
 --
+-- A quest's item by its class has the quest icon without any of that: no quest takes it that is
+-- still to come, and the icon is its class's, kept by a quest that is not behind the toon (one
+-- that can be done again, an event's, one that asks for a standing with a faction). An icon
+-- with no quest named looked like an icon for nothing there too (WoW Forever: the plumes of a
+-- fair's turn-in). So those quests are named the same way, with the addon's quest icon and no
+-- count, and under each what it has to do with reputation, which is what such a quest is
+-- nearly always for (author decision): a row a faction, no more than REPUTATION_LINES,
+--   the left   the faction's name, under the quest's name
+--   the right  where the toon stands, as the reputation window writes it, "Neutral 1700/3000";
+--              then the standing the quest is offered up to, ", until 2500" (a number of the
+--              toon's own standing, or a standing's name), or the one it is offered from and
+--              that the toon has not reached, ", from Friendly"
+-- The factions are the ones the quest is offered up to or from a standing with, or is a way to
+-- gain reputation with up to one, by QuestieDB and by AllTheThings, then the ones it gives
+-- reputation with (CaerdonQuestItems:GetQuestReputation). Under the switch of the quests' rows:
+-- the rows are a quest's.
+--
 -- A row cannot be a link: the client's item tooltip takes no clicks and leaves with the mouse.
 local QUEST_LINES = 3
+local REPUTATION_LINES = 2
+-- The points each standing begins at, Hated to Exalted, for naming a mark that lies beyond the
+-- standing the toon has (the client gives the bounds of that one alone). They are the marks of
+-- the quest data itself: QuestieDB's quests "Friend of the Dawn", "Honored Amongst the Dawn"
+-- and "Revered Amongst the Dawn" are offered from 3000, 9000 and 21000.
+local STANDING_FLOORS = { -42000, -6000, -3000, 0, 3000, 9000, 21000, 42000 }
 local QUEST_ICON = "Interface\\MINIMAP\\MapQuestHub_Icon32"
 local QUEST_IN_LOG_ICON = "Interface\\GossipFrame\\ActiveQuestIcon"
 -- As wide as an icon, for a row that is no quest's.
@@ -794,6 +817,70 @@ function TooltipMixin:GetQuestRowsReport()
     return lines
 end
 
+-- A standing's name, as the client writes it for the toon.
+local function StandingLabel(index)
+    local label = GetText("FACTION_STANDING_LABEL" .. index, UnitSex("player"))
+    return type(label) == "string" and label ~= "" and label or tostring(index)
+end
+
+-- A mark in points, in words: a number of the toon's own standing where it lies inside that
+-- ("2500" of Neutral's 3000), or else the standing it lies in, alone where it is that
+-- standing's first point or the last one before it ("Friendly" for 3000 and for 2999), with
+-- its number otherwise ("Friendly 2500").
+local function MarkWords(mark, standing)
+    local floor, ceiling = standing.floor, standing.ceiling
+    if type(floor) == "number" and type(ceiling) == "number" and mark > floor and mark < ceiling - 1 then
+        return tostring(mark - floor)
+    end
+    local index = 1
+    for position, begins in ipairs(STANDING_FLOORS) do
+        if mark + 1 >= begins then
+            index = position
+        end
+    end
+    local within = mark - STANDING_FLOORS[index]
+    if within <= 0 then
+        return StandingLabel(index)
+    end
+    return StandingLabel(index) .. " " .. within
+end
+
+-- Where the toon stands with a faction a quest is about (GetQuestReputation's entry), as the
+-- right side of its row. A friendship has its rank's name and number, "Good Friend 4/6", and a
+-- faction with renown its level, "Renown 12"; a mark of either is the rank or level alone.
+local function StandingWords(standing)
+    local words, Mark
+    if standing.kind == "renown" then
+        words = format(RENOWN_LEVEL_LABEL or L["Renown %d"], standing.value)
+        Mark = tostring
+    elseif standing.kind == "rank" then
+        local rank = standing.top and format("%d/%d", standing.value, standing.top) or tostring(standing.value)
+        words = type(standing.rankName) == "string" and standing.rankName ~= "" and
+            (standing.rankName .. " " .. rank) or rank
+        Mark = tostring
+    else
+        words = type(standing.reaction) == "number" and StandingLabel(standing.reaction) or nil
+        local floor, ceiling = standing.floor, standing.ceiling
+        if type(floor) == "number" and type(ceiling) == "number" and ceiling > floor then
+            local bar = format("%d/%d", standing.points - floor, ceiling - floor)
+            words = words and (words .. " " .. bar) or bar
+        end
+        words = words or tostring(standing.points)
+        Mark = function(mark)
+            return MarkWords(mark, standing)
+        end
+    end
+    -- A mark the quest is offered below and one it is a way to gain reputation up to read the
+    -- same: either way the quest is for this faction until then.
+    local untilMark = standing.below or standing.upTo
+    if standing.from and standing.value < standing.from then
+        return format(L["%s, from %s"], words, Mark(standing.from))
+    elseif untilMark and standing.value < untilMark then
+        return format(L["%s, until %s"], words, Mark(untilMark))
+    end
+    return words
+end
+
 function TooltipMixin:AddQuestNames(tooltip, item)
     local tooltipConfig = CaerdonWardrobeConfig and CaerdonWardrobeConfig.Tooltip
     local showNames = not (tooltipConfig and tooltipConfig.ShowQuestNames == false)
@@ -810,7 +897,11 @@ function TooltipMixin:AddQuestNames(tooltip, item)
         return
     end
     local starter = info.starts and info.starts.questID or nil
-    if not (info.hasQuestValue or starter) then
+    -- The quest icon by the item's class alone, as GetCaerdonStatus gives it: kept by the
+    -- quests that are not behind the toon, unless the player's options keep all of those out.
+    local byClass = not (info.hasQuestValue or starter) and item:GetItemTypeID() == Enum.ItemClass.Questitem and
+        (not info.isOver or info.repeatableLeft == true) and not info.keptOutByOptions
+    if not (info.hasQuestValue or starter or byClass) then
         return
     end
     local leftOver = info.hasQuestValue and item:GetItemTypeID() ~= Enum.ItemClass.Questitem and
@@ -818,7 +909,8 @@ function TooltipMixin:AddQuestNames(tooltip, item)
 
     local rows = {}
     for _, entry in ipairs(info.quests) do
-        if not entry.pending and (entry.questID == starter or (entry.counts and not leftOver)) then
+        if not entry.pending and (entry.questID == starter or (entry.counts and not leftOver) or
+            (byClass and not entry.over and not entry.optedOut)) then
             rows[#rows + 1] = entry
         end
     end
@@ -879,7 +971,8 @@ function TooltipMixin:AddQuestNames(tooltip, item)
             end
         end
         local left = Icon(entry.isActive and QUEST_IN_LOG_ICON or QUEST_ICON) .. name
-        local kind = entry.isActive and "a quest in the log" or "a quest not taken"
+        local kind = entry.isActive and "a quest in the log" or byClass and "a quest that keeps the class's icon" or
+            "a quest not taken"
         if single then
             local text, hr, hg, hb = Held()
             tooltip:AddDoubleLine(left, text, r, g, b, hr, hg, hb)
@@ -893,6 +986,15 @@ function TooltipMixin:AddQuestNames(tooltip, item)
         else
             tooltip:AddDoubleLine(left, QUEST_NO_COUNT, r, g, b, 1, 1, 1)
             Note(kind, "two sides, the right one blank")
+        end
+        if byClass then
+            local reputation = CaerdonQuestItems:GetQuestReputation(entry.questID)
+            for position = 1, math.min(reputation and #reputation or 0, REPUTATION_LINES) do
+                local standing = reputation[position]
+                tooltip:AddDoubleLine(Icon(QUEST_NO_ICON) .. tostring(standing.name or format(L["faction %d"], standing.factionID)),
+                    StandingWords(standing), 1, 1, 1, 1, 1, 1)
+                Note("a quest's reputation", "two sides")
+            end
         end
     end
     if not showNames then

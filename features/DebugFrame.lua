@@ -3663,7 +3663,24 @@ function DebugFrameMixin:BuildClipboardPayload(item)
                                 "; takes at least %d (AllTheThings: what the quest takes is made of it, a making taken to give one)",
                                 quest.countAtLeast) or "; how many it takes is not known"))
                 end
-                addLine(2, string.format("- %d %s%s (%s%s): %s%s%s%s%s",
+                -- The standing with a faction the quest is offered from or up to, or is a
+                -- way to gain reputation up to, and the toon's, in what the mark is counted
+                -- in: points, a friendship's rank, a renown level. Which source said so where
+                -- it is not QuestieDB, and the other source's mark where the two differ.
+                local reputationText = ""
+                local REPUTATION_UNITS = { rank = "rank ", renown = "renown " }
+                for _, mark in ipairs(quest.reputation or {}) do
+                    local unit = REPUTATION_UNITS[mark.kind] or ""
+                    reputationText = reputationText .. string.format("; %s %s%d with %s (faction %d)%s, where the toon has %s%s",
+                        mark.below and "offered below" or (mark.from and "offered from" or
+                            "a way to gain reputation up to"),
+                        unit, mark.below or mark.from or mark.upTo,
+                        tostring(mark.name or "a faction the client does not name"), mark.factionID,
+                        mark.source and mark.source ~= "QuestieDB" and (" by " .. mark.source) or "",
+                        mark.have and (unit .. tostring(mark.have)) or "no standing the client knows of",
+                        mark.other and string.format(" (AllTheThings has %d with faction %d)", mark.other[2], mark.other[1]) or "")
+                end
+                addLine(2, string.format("- %d %s%s (%s%s): %s%s%s%s%s%s",
                     quest.questID,
                     tostring(quest.name or "unknown"),
                     levelText,
@@ -3681,6 +3698,7 @@ function DebugFrameMixin:BuildClipboardPayload(item)
                     quest.canStart and not quest.eligible and
                         (quest.over and " (so says the quest data; the client names the quest for this copy, which can still start it)" or
                             " (the item can still start it)") or "",
+                    reputationText,
                     countText))
             end
         else

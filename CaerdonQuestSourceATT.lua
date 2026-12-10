@@ -9,14 +9,16 @@
 -- Where an item's quests are found:
 --   "itemIDAsCost"  a quest's cost ({"i", itemID, count}: handed in at the turn-in), and the
 --                   items that start a quest (providers of type "i", qss)
---   "qItemID"       the items a quest has collected (qis), and qss again
+--   "qItemID"       a quest's items (qis: what it hands over and what is delivered for
+--                   it, with nothing that tells the one from the other), and qss again
 --   a quest's objective (key "objectiveID", WoW Forever's data) is found by its item, and its
 --   parent is the quest
 --
 -- What is asked of the toon comes from the quest's own table: lvl, races, r (faction), c
 -- (classes), the repeating flags, requireSkill, sourceQuests / sqreq, altQuests, the breadcrumb's
 -- nextQuests, u (2: removed from the game) and e (an event's), the last ones from the headers
--- above it where the quest has none. Fields are read raw where the quest's own are meant: a
+-- above it where the quest has none. Its marks of reputation (minReputation, maxReputation) are
+-- handed to the quest module, which lays them beside QuestieDB's (GetReputationMarks). Fields are read raw where the quest's own are meant: a
 -- missing field goes through AllTheThings' class code, and "name" asks the client to load it.
 
 local ADDON_NAME, NS = ...
@@ -339,6 +341,37 @@ function Source:Knows(questID)
     end
     local ok, group = pcall(QuestGroup, app, questID)
     return ok and group ~= nil
+end
+
+local function FactionMark(pair)
+    if type(pair) == "table" and type(pair[1]) == "number" and type(pair[2]) == "number" then
+        return { pair[1], pair[2] }
+    end
+    return nil
+end
+
+-- The standings with a faction a quest is tied to, each { factionID, mark } or nil: the one it
+-- asks for (minReputation), and the one it is a way to gain reputation up to (maxReputation).
+-- The second is no word on whether the quest is still offered there: AllTheThings keeps such a
+-- mark at Exalted on quests that can be taken at Exalted. What a mark is counted in follows
+-- the faction, as in AllTheThings' own comparison: points, the rank of a friendship, a renown
+-- level (CaerdonQuestItems.lua, GetFactionStanding).
+function Source:GetReputationMarks(questID)
+    local app = Resolve()
+    if not app or type(questID) ~= "number" then
+        return nil, nil
+    end
+    local from, upTo
+    local ok = pcall(function()
+        local group = QuestGroup(app, questID)
+        if group then
+            from, upTo = FactionMark(rawget(group, "minReputation")), FactionMark(rawget(group, "maxReputation"))
+        end
+    end)
+    if not ok then
+        return nil, nil
+    end
+    return from, upTo
 end
 
 local function IsRepeatingGroup(group)
