@@ -175,6 +175,37 @@ function CaerdonQuestPiles:IsLeftOver(itemID, need, bag, slot)
     return plan.leftOver[SlotKey(bag, slot)] == true, plan
 end
 
+-- How many of the item lie in the piles its quests leave over, where they take `need` of it
+-- all told: what the toon has to spare of it, in its bags and its bank. That is what a pile
+-- left over is judged for the auction house on (CaerdonItemMixin:GetAuctionQuantity); the
+-- piles the quests take are not for sale. While the bank cannot be read, what the client
+-- counts there beyond what the bags leave the quests to take from it.
+function CaerdonQuestPiles:GetLeftOverCount(itemID, need)
+    if type(itemID) ~= "number" or type(need) ~= "number" or need <= 0 then
+        return nil
+    end
+    local plan = PlanFor(itemID, need)
+    local count = 0
+    for _, pile in ipairs(plan.bags) do
+        if not pile.kept then
+            count = count + pile.count
+        end
+    end
+    if plan.bankRead then
+        for _, pile in ipairs(plan.bank) do
+            if not pile.kept then
+                count = count + pile.count
+            end
+        end
+    else
+        local withBank, carried = C_Item.GetItemCount(itemID, true), C_Item.GetItemCount(itemID)
+        if type(withBank) == "number" and type(carried) == "number" then
+            count = count + math.max(0, withBank - carried - plan.bankNeed)
+        end
+    end
+    return count
+end
+
 -- For the status cache's key: "|p" for a slot whose pile is left over by a plan made since the
 -- last refresh, nil for any other. Nothing is read here: a plan is made by a verdict.
 function CaerdonQuestPiles:KeyPart(itemID, bag, slot)

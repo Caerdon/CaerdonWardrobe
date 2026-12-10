@@ -20,7 +20,9 @@
 -- Two rule sets (RULES): single items such as gear are slow, one-off sales, so the deposit
 -- counts twice and the profit has to match the vendor value. Stackable goods are fungible and
 -- trade at a well-defined price, so the deposit counts once, a quarter of the vendor value is
--- margin enough, and the whole quantity owned is judged as one trip.
+-- margin enough, and the whole quantity owned is judged as one trip. A pile that is spare while
+-- other piles of its item are kept is judged on the spare piles alone
+-- (CaerdonItemMixin:GetAuctionQuantity).
 --
 -- CaerdonItemMixin:GetAuctionValueInfo() is the entry point for callers; the Debug Frame export
 -- prints every number behind a verdict ("[Auction Value]").
@@ -69,7 +71,8 @@ local providerState = {
     [DAYLIGHT] = { registered = false, error = nil, lastUpdate = nil, updateCount = 0 }
 }
 
--- Stackable items judged this session, by item ID (see OnBagsChanged).
+-- Stackable items judged since the last full refresh (see OnBagsChanged): by item ID where the
+-- verdict is for everything owned, by item ID and "|spare" where it is for the spare piles.
 local trackedStacks = {}
 
 local function GetAuctionatorAPI()
@@ -446,8 +449,12 @@ end
 --   vendorPrice: copper a vendor pays (nil / 0 when it cannot be vendored)
 --   blockedReason: set by the caller when the item cannot be listed at all (soulbound, ...)
 --   options.stackable: judge by the stackable rules
---   options.quantity: how many the toon owns (stackable items; defaults to 1)
---   options.itemID: lets a later change in the owned quantity refresh the icons
+--   options.quantity: how many would be listed (stackable items; defaults to 1): what the
+--     toon owns, or its spare piles
+--   options.quantityOf: which of the two, in words, for the export
+--   options.itemID: lets a later change in that quantity refresh the icons
+--   options.countAgain: a function that counts the spare piles again, where the quantity is
+--     theirs; without it the quantity is what the toon owns
 -- `readings` holds what each source said, `source` and `sourceReason` which was taken and why;
 -- the price fields beside them are the taken one's.
 function CaerdonAuctionValue:GetItemAuctionInfo(itemLink, vendorPrice, blockedReason, options)
@@ -460,6 +467,7 @@ function CaerdonAuctionValue:GetItemAuctionInfo(itemLink, vendorPrice, blockedRe
         shouldAuction = false,
         vendorPrice = vendorPrice,
         quantity = quantity,
+        quantityOf = options and options.quantityOf or nil,
         vendorValue = vendorValue,
         rule = rule.name,
         margin = rule.margin,
@@ -515,10 +523,12 @@ function CaerdonAuctionValue:GetItemAuctionInfo(itemLink, vendorPrice, blockedRe
     end
 
     if options and options.stackable and options.itemID and not options.untracked then
-        trackedStacks[options.itemID] = {
+        trackedStacks[options.countAgain and (options.itemID .. "|spare") or options.itemID] = {
+            itemID = options.itemID,
             itemLink = itemLink,
             vendorPrice = vendorPrice,
             quantity = quantity,
+            countAgain = options.countAgain,
             shouldAuction = info.shouldAuction
         }
     end
@@ -544,15 +554,20 @@ function CaerdonAuctionValue:InvalidateCaches()
     wipe(trackedStacks)
 end
 
--- A stack's verdict depends on how many are owned. Looting one more only redraws the slot it
--- landed in, so when the new total flips a verdict every icon is refreshed. A method, so that
--- the counters can time it (CaerdonCounters.lua, Attach).
+-- A stack's verdict depends on how many are owned, or how many lie in its spare piles. Looting
+-- one more only redraws the slot it landed in, so when the new total flips a verdict every icon
+-- is refreshed. A method, so that the counters can time it (CaerdonCounters.lua, Attach).
 function CaerdonAuctionValue:OnBagsChanged()
     if not next(trackedStacks) then
         return
     end
-    for itemID, tracked in pairs(trackedStacks) do
-        local quantity = CaerdonAuctionValue:GetOwnedQuantity(itemID)
+    for _, tracked in pairs(trackedStacks) do
+        local quantity
+        if tracked.countAgain then
+            quantity = tracked.countAgain()
+        else
+            quantity = CaerdonAuctionValue:GetOwnedQuantity(tracked.itemID)
+        end
         if quantity ~= tracked.quantity then
             local info = CaerdonAuctionValue:GetItemAuctionInfo(tracked.itemLink, tracked.vendorPrice, nil,
                 { stackable = true, quantity = quantity, untracked = true })
@@ -671,13 +686,31 @@ local function RegisterDaylight()
     end
 end
 
+-- The stacks are looked at on the frame after a change in the bags, once for however many
+-- changes that frame had. The spare piles are counted by the modules that plan them
+-- (CaerdonQuestPiles, CaerdonFoodDrink), which plan again on the same event, and the client
+-- calls the three in no order to go by: looked at within the event, a spare pile was counted as
+-- it lay before the change. Where one of them refreshes everything for the change, the stacks
+-- watched are gone by then and nothing is looked at twice.
+local bagsChanged = false
+local function OnBagEvent()
+    if bagsChanged then
+        return
+    end
+    bagsChanged = true
+    C_Timer.After(0, function()
+        bagsChanged = false
+        CaerdonAuctionValue:OnBagsChanged()
+    end)
+end
+
 local eventFrame = CreateFrame("Frame")
 eventFrame:RegisterEvent("PLAYER_LOGIN")
 eventFrame:RegisterEvent("ADDON_LOADED")
 eventFrame:RegisterEvent("BAG_UPDATE_DELAYED")
 eventFrame:SetScript("OnEvent", function(self, event, addonName)
     if event == "BAG_UPDATE_DELAYED" then
-        CaerdonAuctionValue:OnBagsChanged()
+        OnBagEvent()
     elseif event == "PLAYER_LOGIN" or addonName == "Auctionator" or addonName == "DaylightUI" then
         RegisterAuctionator()
         RegisterDaylight()

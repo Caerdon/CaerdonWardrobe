@@ -4162,6 +4162,10 @@ function DebugFrameMixin:BuildClipboardPayload(item)
         addLine(0, "[Auction Value]")
         addKV(1, "Show Auction Value", CaerdonWardrobeConfig.Icon.ShowAuctionValue)
         addKV(1, "Minimum Profit Setting", CaerdonWardrobeConfig.Icon.AuctionMinProfit)
+        addKV(1, "On Consumables Setting", CaerdonWardrobeConfig.Icon.AuctionConsumables)
+        addKV(1, "Kept From The Icon As A Consumable", item:IsConsumableKeptFromAuction())
+        addKV(1, "Tooltip Row", (CaerdonWardrobeConfig.Tooltip and CaerdonWardrobeConfig.Tooltip.ShowAuctionValue == false) and
+            "switched off" or "switched on")
         addLine(1, "Price Sources:")
         for _, source in ipairs(auctionState.sources) do
             addKV(2, source.name, source.available and
@@ -4186,7 +4190,8 @@ function DebugFrameMixin:BuildClipboardPayload(item)
             addKV(1, "Reason", auctionInfo.reason)
             addKV(1, "Rule", string.format("%s (margin %d%% of vendor value)", tostring(auctionInfo.rule),
                 (auctionInfo.margin or 0) * 100))
-            addKV(1, "Quantity Owned", auctionInfo.quantity)
+            addKV(1, "Quantity Judged", auctionInfo.quantityOf and
+                string.format("%s (%s)", tostring(auctionInfo.quantity), auctionInfo.quantityOf) or auctionInfo.quantity)
             addKV(1, "Vendor Price", money(auctionInfo.vendorPrice))
             addKV(1, "Vendor Value", money(auctionInfo.vendorValue))
             -- What each source said of the item, then which of them the verdict is made from.

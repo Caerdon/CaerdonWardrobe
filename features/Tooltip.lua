@@ -173,6 +173,9 @@ local function ShowItemTooltip(tooltip)
         xpcall(function() Tooltip:AddQuestNames(tooltip, copyItem or shownItem) end, geterrorhandler())
         -- The weapon line is of the copy alone: one weapon is kept for a skill.
         xpcall(function() Tooltip:AddWeaponToTrain(tooltip, copyItem) end, geterrorhandler())
+        -- The auction line is of the copy too: the icon is one of the bags and the bank, and
+        -- a spare pile has a verdict of its own.
+        xpcall(function() Tooltip:AddAuctionValue(tooltip, copyItem) end, geterrorhandler())
         Tooltip:OweUpgradeLines(tooltip, shownItem, copyNote)
 
         Tooltip:ProcessTooltip(tooltip, shownItem, false)
@@ -306,6 +309,8 @@ local ROW_ICONS = {
     train = { atlas = "UI-HUD-UnitFrame-Player-CombatIcon", texture = "Interface\\CharacterFrame\\UI-StateIcon",
         file = 64, coords = { 32, 64, 0, 31 } },
     send = { atlas = "ui-hud-minimap-mail-up", texture = "Interface\\MailFrame\\Mail-Icon" },
+    -- The auction icon, as on the button (STATUS_ICONS.auctionGoods).
+    auction = { atlas = "Auctioneer", texture = "Interface\\MoneyFrame\\UI-GoldIcon" },
     later = { texture = "Interface\\WorldMap\\Gear_64Grey", file = 64, from = 6, to = 58 },
     has = { atlas = "UI-LFG-ReadyMark", texture = "Interface\\RaidFrame\\ReadyCheck-Ready" },
     unknown = { atlas = "UI-LFG-PendingMark", texture = "Interface\\RaidFrame\\ReadyCheck-Waiting" },
@@ -572,6 +577,56 @@ function TooltipMixin:AddWeaponToTrain(tooltip, copyItem)
     local size = self:GetQuestRowIconSize(tooltip)
     tooltip:AddDoubleLine(self:GetRowIcon("train", size) .. format(L["Kept to train %s"], tostring(info.skillName)),
         format("%d/%d", info.rank, info.maxRank), 1, 1, 1, 1, 1, 1)
+end
+
+-- An item with the auction icon: what the icon goes by. The icon says the auction house pays
+-- enough more than a vendor, and not at what price, for how many, or how much more; all of
+-- that was in the export alone. One row, with the auction icon as on the button:
+--   the left   "Auction at 2g 50s" for one; "Auction 6 at 4s 50c each" for a stackable item
+--              there is more than one of, with the number the verdict is for (everything
+--              owned, or the spare piles: CaerdonItemMixin:GetAuctionQuantity). The price is
+--              the one judged by: the lower of the last seen and the source's usual one.
+--   the right  "+18s 20c over vendor": the verdict's profit, which is what is left of that
+--              price after the auction house's cut and the deposit allowance, less what a
+--              vendor pays. "+18s 20c profit" for an item a vendor pays nothing for.
+-- Money as the client writes it, with its coins; from a gold up without the copper.
+-- Only for the copy that has the icon (the status "auction" or "auctionGoods", or a quest's
+-- icon with the auction icon as its small mark), which is one in the bags or the bank: the
+-- icon is drawn nowhere else, and a tooltip of a link has no row. Tooltip.ShowAuctionValue
+-- turns it off.
+local function MoneyText(copper)
+    if copper >= 10000 then
+        copper = math.floor(copper / 100 + 0.5) * 100
+    end
+    return GetMoneyString(copper)
+end
+
+function TooltipMixin:AddAuctionValue(tooltip, copyItem)
+    local tooltipConfig = CaerdonWardrobeConfig and CaerdonWardrobeConfig.Tooltip
+    if tooltipConfig and tooltipConfig.ShowAuctionValue == false then
+        return
+    end
+    if not copyItem or copyItem:IsItemEmpty() or not copyItem.GetAuctionValueInfo then
+        return
+    end
+    local isReady, status, _, _, _, mark = copyItem:GetCaerdonStatus()
+    if not isReady or not (status == "auction" or status == "auctionGoods" or (status == "quest" and mark == "auction")) then
+        return
+    end
+    local info = copyItem:GetAuctionValueInfo()
+    if not (info and info.shouldAuction and type(info.price) == "number" and type(info.profit) == "number") then
+        return
+    end
+    local left
+    if info.quantity > 1 then
+        left = format(L["Auction %d at %s each"], info.quantity, MoneyText(info.price))
+    else
+        left = format(L["Auction at %s"], MoneyText(info.price))
+    end
+    local gain = "+" .. MoneyText(info.profit)
+    local right = info.vendorValue > 0 and format(L["%s over vendor"], gain) or format(L["%s profit"], gain)
+    local size = self:GetQuestRowIconSize(tooltip)
+    tooltip:AddDoubleLine(self:GetRowIcon("auction", size) .. left, right, 1, 1, 1, 0.1, 1, 0.1)
 end
 
 -- An item a quest takes, or one that starts a quest: which quest, and how many. The quest icon

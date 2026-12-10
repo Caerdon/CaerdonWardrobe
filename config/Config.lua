@@ -284,7 +284,7 @@ function CaerdonWardrobeConfigMixin:OnEvent(event, ...)
             CaerdonWardrobeConfig.Icon.ShowRecipesForOtherToons = NS:GetDefaultConfig().Icon.ShowRecipesForOtherToons
         end
         for _, key in ipairs({ "ShowIngredientsForOtherToons", "IngredientsForOtherToons", "ShowOutgrownIngredients",
-            "AuctionTradeGoods" }) do
+            "AuctionTradeGoods", "AuctionConsumables" }) do
             if CaerdonWardrobeConfig.Icon[key] == nil then
                 CaerdonWardrobeConfig.Icon[key] = NS:GetDefaultConfig().Icon[key]
             end
@@ -327,6 +327,9 @@ function CaerdonWardrobeConfigMixin:OnEvent(event, ...)
         end
         if CaerdonWardrobeConfig.Tooltip.ShowQuestTotal == nil then
             CaerdonWardrobeConfig.Tooltip.ShowQuestTotal = NS:GetDefaultConfig().Tooltip.ShowQuestTotal
+        end
+        if CaerdonWardrobeConfig.Tooltip.ShowAuctionValue == nil then
+            CaerdonWardrobeConfig.Tooltip.ShowAuctionValue = NS:GetDefaultConfig().Tooltip.ShowAuctionValue
         end
         if not CaerdonWardrobeConfig.Auction then
             CaerdonWardrobeConfig.Auction = {}
@@ -596,6 +599,9 @@ function NS:GetDefaultConfig()
             IngredientsForOtherToons = "skill",
             ShowOutgrownIngredients = outgrownIngredients,
             AuctionTradeGoods = "skill",
+            -- The auction icon on a consumable (outgrown food, drink, potions and bandages,
+            -- another class's). Off: such a one keeps the sell icon.
+            AuctionConsumables = true,
             ShowBagUpgrades = true,
             ShowSpareBags = true,
             -- The Dialogue UI addon's quest rewards (external/DialogueUI).
@@ -682,7 +688,10 @@ function NS:GetDefaultConfig()
             -- The rows that name the quests an item with the quest icon is for.
             ShowQuestNames = true,
             -- The row that says how many of it the toon has of what those quests take.
-            ShowQuestTotal = true
+            ShowQuestTotal = true,
+            -- The row under an item with the auction icon: the price it is judged by, for how
+            -- many, and how much more than a vendor that pays.
+            ShowAuctionValue = true
         }
     }
 end

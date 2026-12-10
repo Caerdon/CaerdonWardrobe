@@ -1070,6 +1070,33 @@ function CaerdonFoodDrink:PotionPileKeyPart(itemID, bag, slot)
     return GetCarried().spare[SlotKey(bag, slot)] and "|o" or nil
 end
 
+-- The carried piles of a potion or bandage that are outgrown while other piles of it are
+-- kept: { { bag, slot, count } }, the largest first. nil where the item has no such piles:
+-- every pile of it is kept, or none is (then the item is outgrown, wherever it lies). They are
+-- what such a pile is judged for the auction house on (CaerdonItemMixin:GetAuctionQuantity);
+-- the piles that are kept are not for sale.
+function CaerdonFoodDrink:GetSparePotionPiles(itemID)
+    if not itemID or not PileRuleOn(ConsumableSubclass(itemID)) then
+        return nil
+    end
+    local entry = GetCarried().potions[itemID]
+    if not entry then
+        return nil
+    end
+    local spare, kept = {}, false
+    for _, pile in ipairs(entry.piles) do
+        if pile.kept then
+            kept = true
+        else
+            spare[#spare + 1] = pile
+        end
+    end
+    if not kept or #spare == 0 then
+        return nil
+    end
+    return spare
+end
+
 -- Whether the item is one of the kinds kept for a hunter's pet (ChoosePetFood). Raw meat is no
 -- food to this module, so the ingredient rule asks before it calls one outgrown or one to
 -- send. False where nothing is known of a pet.

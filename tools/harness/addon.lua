@@ -124,6 +124,7 @@ function H.PlainRowIcons(text)
     Either("UI%-LFG%-ReadyMark", "Interface\\RaidFrame\\ReadyCheck%-Ready", "(has)")
     Either("UI%-LFG%-PendingMark", "Interface\\RaidFrame\\ReadyCheck%-Waiting", "(unknown)")
     Either("UI%-HUD%-UnitFrame%-Player%-CombatIcon", "Interface\\CharacterFrame\\UI%-StateIcon", "(swords)")
+    Either("Auctioneer", "Interface\\MoneyFrame\\UI%-GoldIcon", "(auction)")
     text = text:gsub("|TInterface\\Common\\spacer:1:1|t", "(nothing)")
     return (text:gsub("|TInterface\\Common\\spacer:%d+:%d+|t", "( )"))
 end

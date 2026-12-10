@@ -1790,6 +1790,14 @@ function CaerdonItemMixin:IsIngredientKeptFromAuction()
     return setting == "professions" or info.hasUse or info.undecided > 0
 end
 
+-- Whether the auction icon stays off this item because it is a consumable and the player wants
+-- none on those (the setting Icon.AuctionConsumables): one that would be sold keeps the sell
+-- icon. A recipe the client files under Consumable is a recipe here, as everywhere else.
+function CaerdonItemMixin:IsConsumableKeptFromAuction()
+    return CaerdonWardrobeConfig.Icon.AuctionConsumables == false and
+        self:GetCaerdonItemType() == CaerdonItemType.Consumable
+end
+
 -- Miscellaneous / Junk items that go in an equipment slot but do nothing there: no stats shown
 -- as an equip effect, no use, no appearance to learn. The trophy fish are the classic case
 -- (15 Pound Mud Snapper 6295, "Held In Off-hand", vendors for 15s). Not Equipment as far as the
@@ -2137,15 +2145,68 @@ function CaerdonItemMixin:GetAuctionValueInfo()
     local _, _, _, _, _, _, _, maxStack, _, _, vendorPrice = C_Item.GetItemInfo(itemLink)
     local options
     if maxStack and maxStack > 1 then
-        -- Stackable goods are judged on everything owned: that is what one trip would list.
-        local itemID = self:GetItemID()
+        local quantity, quantityOf, countAgain = self:GetAuctionQuantity()
         options = {
             stackable = true,
-            itemID = itemID,
-            quantity = CaerdonAuctionValue:GetOwnedQuantity(itemID)
+            itemID = self:GetItemID(),
+            quantity = quantity,
+            quantityOf = quantityOf,
+            countAgain = countAgain
         }
     end
     return CaerdonAuctionValue:GetItemAuctionInfo(itemLink, vendorPrice, blockedReason, options)
+end
+
+-- How many of a stackable item its auction verdict is made for. Everything the toon owns, bank
+-- included: that is what one trip to the auction house would list. Not so for a pile in a slot
+-- that is spare while other piles of the item are kept: the kept ones are not for sale, and
+-- counted in they lifted the spare pile over the profit the verdict asks for. Such a pile is
+-- judged on the spare piles alone:
+--   a pile the item's quests leave over (CaerdonQuestPiles): what they leave over, in the bags
+--     and the bank
+--   an outgrown pile of potions or bandages beside piles that are kept (CaerdonFoodDrink):
+--     the outgrown piles, which are carried ones
+--   a pile that is both: the piles that are both
+-- Returns the quantity; what it is, in words, for the export; and for spare piles a function
+-- that counts them again, for the stacks watched for a change (CaerdonAuctionValue).
+function CaerdonItemMixin:GetAuctionQuantity()
+    local itemID = self:GetItemID()
+    local itemLocation = self:GetItemLocation()
+    if not (itemID and itemLocation and itemLocation:IsBagAndSlot()) then
+        return CaerdonAuctionValue:GetOwnedQuantity(itemID), "everything owned"
+    end
+    local bag, slot = itemLocation:GetBagAndSlot()
+
+    -- As the verdict has it (GetCaerdonStatus): never so for a quest's item by its class, and
+    -- with the quest icon off no pile is the quests'.
+    local need
+    if CaerdonWardrobeConfig.Icon.ShowQuestItems and self:GetItemTypeID() ~= Enum.ItemClass.Questitem then
+        local questInfo = self:GetQuestItemInfo()
+        if questInfo and questInfo.hasQuestValue and not questInfo.waitingFor and self:GetQuestPileInfo(questInfo) then
+            need = questInfo.needed
+        end
+    end
+    local outgrown = CaerdonFoodDrink:PotionPileKeyPart(itemID, bag, slot) ~= nil and
+        CaerdonFoodDrink:GetSparePotionPiles(itemID) ~= nil
+
+    if outgrown then
+        local function Count()
+            local count = 0
+            for _, pile in ipairs(CaerdonFoodDrink:GetSparePotionPiles(itemID) or {}) do
+                if not need or CaerdonQuestPiles:IsLeftOver(itemID, need, pile.bag, pile.slot) then
+                    count = count + pile.count
+                end
+            end
+            return math.max(1, count)
+        end
+        return Count(), need and "the outgrown piles its quests leave over" or "the outgrown piles", Count
+    elseif need then
+        local function Count()
+            return math.max(1, CaerdonQuestPiles:GetLeftOverCount(itemID, need) or 1)
+        end
+        return Count(), "the piles its quests leave over", Count
+    end
+    return CaerdonAuctionValue:GetOwnedQuantity(itemID), "everything owned"
 end
 
 function CaerdonItemMixin:IsCollectible()
@@ -3453,7 +3514,8 @@ function CaerdonItemMixin:GetCaerdonStatus(feature, locationInfo)
         local isPlainTradeGood = (mogStatus == nil or mogStatus == "") and
             (itemClassID == Enum.ItemClass.Tradegoods or isCraftingReagent) and
             self:GetProfessionToolInfo() == nil and not self:IsIngredientKeptFromAuction()
-        if isSellable or isPlainTradeGood then
+        -- A consumable is left as it came where the player wants no auction icon on those.
+        if (isSellable or isPlainTradeGood) and not self:IsConsumableKeptFromAuction() then
             local auctionInfo = self:GetAuctionValueInfo()
             if auctionInfo and auctionInfo.shouldAuction then
                 -- "auction" still draws as sellable where the auction icon is off;

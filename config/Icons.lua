@@ -509,7 +509,7 @@ function CaerdonWardrobeConfigIcons:Register()
         atlas = "Auctioneer",
         texture = "Interface\\MoneyFrame\\UI-GoldIcon"
     })
-    local showAuction = self:AddCheckbox({ key = "showAuctionValue", text = "Show in bags and bank", tooltip = "Shows an auction icon in place of the sellable icon, and on trade goods with no other icon, when its auction price, after the auction house cut and a deposit allowance, beats the vendor price by enough to be worth the trip. Stackable goods are judged on everything you own. Learnable, upgrade and quest icons always come first.", configSection = "Icon", configValue = "ShowAuctionValue" })
+    local showAuction = self:AddCheckbox({ key = "showAuctionValue", text = "Show in bags and bank", tooltip = "Shows an auction icon in place of the sellable icon, and on trade goods with no other icon, when its auction price, after the auction house cut and a deposit allowance, beats the vendor price by enough to be worth the trip. Stackable goods are judged on everything you own, or on your spare piles where you keep the others. Learnable, upgrade and quest icons always come first.", configSection = "Icon", configValue = "ShowAuctionValue" })
     self:AddDropdown({ key = "auctionMinProfit", text = "Minimum profit:", configSection = "Icon", configValue = "AuctionMinProfit", width = 190 }, {
         { title = "Automatic (25c per level)", value = "auto",  tooltip = "Scales with your level: 2s 50c at level 10, 15s at level 60." },
         { title = "1 silver",                  value = "100",   tooltip = "List anything that clears 1 silver over vendoring." },
@@ -525,6 +525,10 @@ function CaerdonWardrobeConfigIcons:Register()
         { title = "Not ones my professions use",    value = "professions", tooltip = "Leaves out every ingredient a recipe of this toon's takes, gray or not." },
         { title = "Never",                          value = "none",        tooltip = "No auction icon on trade goods. It still replaces the sellable icon where the auction house pays more." }
     }, { indent = 1, dependsOn = showAuction })
+    self:AddCheckbox({ key = "auctionConsumables", text = "On food, potions and other consumables", tooltip = "Shows the auction icon on a consumable you have no more use for, where the auction house pays enough more: food, drink, potions and bandages you have outgrown, and consumables only another class can use. Off: these keep the sellable icon.", configSection = "Icon", configValue = "AuctionConsumables" },
+        { indent = 1, dependsOn = showAuction })
+    self:AddCheckbox({ key = "showAuctionValueInTooltip", text = "Say in its tooltip what it would bring", tooltip = "Adds a row to the tooltip of an item that has this icon: the price for one that the icon goes by, how many of them it counts, and how much more than a vendor that pays after the auction house's cut and a deposit allowance.", configSection = "Tooltip", configValue = "ShowAuctionValue" },
+        { indent = 1, dependsOn = showAuction })
 
     ---------------------------------------------------------------------------------------------
     self:AddIconHeader({
