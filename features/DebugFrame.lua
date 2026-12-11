@@ -4045,10 +4045,17 @@ function DebugFrameMixin:BuildClipboardPayload(item)
 
         addLine(0, "")
         addLine(0, "[Ingredients]")
-        addKV(1, "Rule", "a use while a recipe that takes it gives skill (the toon's rank is below the rank the recipe is gray from), learned or not")
-        addKV(1, "Show Ingredients For Other Toons", string.format("%s (%s)",
-            tostring(CaerdonWardrobeConfig.Icon.ShowIngredientsForOtherToons),
-            tostring(CaerdonWardrobeConfig.Icon.IngredientsForOtherToons)))
+        addKV(1, "Rule", "a use while a recipe that counts takes it; which recipes of a profession count is the toon's choice on the Toons page (auto: what would give skill, learned or not, and at the last cap what it knows that is not gray; a cap its list has recipes beyond is not the last), with its favorites and what makes an ingredient of one that counts")
+        do
+            local modes = {}
+            for name, mode in pairs(ingredientState.modes or {}) do
+                modes[#modes + 1] = string.format("%s: %s%s", tostring(name), tostring(mode),
+                    CaerdonToons and CaerdonToons:GetOwnProfessionChoice(name) == nil and " (the default)" or "")
+            end
+            table.sort(modes)
+            addKV(1, "Recipes That Count (Toons page)", #modes > 0 and table.concat(modes, ", ") or "no professions")
+        end
+        addKV(1, "Show Ingredients For Other Toons", CaerdonWardrobeConfig.Icon.ShowIngredientsForOtherToons)
         addKV(1, "Show Outgrown Ingredients", CaerdonWardrobeConfig.Icon.ShowOutgrownIngredients)
         addKV(1, "Auction Icon On Trade Goods", CaerdonWardrobeConfig.Icon.AuctionTradeGoods)
         if item.GetIngredientStatus then
@@ -4093,15 +4100,15 @@ function DebugFrameMixin:BuildClipboardPayload(item)
             addKV(1, "Has A Use", string.format("not known (the client gave no difficulty for %d of its recipes)",
                 ingredientInfo.undecided))
         else
-            addKV(1, "Has A Use", "false (every recipe that takes it is gray)")
+            addKV(1, "Has A Use", "false (no recipe that takes it counts)")
         end
-        -- A profession the player set aside on the Toons page counts for nothing: its
-        -- recipes are named here and are in none of the answers above.
+        -- A profession the player chose "nothing" for on the Toons page counts for nothing:
+        -- its recipes are named here and are in none of the answers above.
         if #ingredientState.setAside > 0 then
-            addKV(1, "This Toon's Professions Set Aside (Toons page)", table.concat(ingredientState.setAside, ", "))
+            addKV(1, "This Toon's Professions That Count For Nothing (Toons page)", table.concat(ingredientState.setAside, ", "))
         end
         if ingredientInfo and #ingredientInfo.setAside > 0 then
-            addLine(1, "Recipes Of A Profession Set Aside That Take It (not counted):")
+            addLine(1, "Recipes Of A Profession That Counts For Nothing That Take It (not counted):")
             for _, recipe in ipairs(ingredientInfo.setAside) do
                 addLine(2, string.format("- %s: %s (recipe %d) x%d: %s", tostring(recipe.professionName),
                     tostring(recipe.name), recipe.recipeID, recipe.quantity or 0, tostring(recipe.reading)))
@@ -4110,12 +4117,16 @@ function DebugFrameMixin:BuildClipboardPayload(item)
         if ingredientInfo and #ingredientInfo.recipes > 0 then
             addLine(1, "Recipes That Take It:")
             for _, recipe in ipairs(ingredientInfo.recipes) do
-                addLine(2, string.format("- %s: %s (recipe %d) x%d: %s", tostring(recipe.professionName),
-                    tostring(recipe.name), recipe.recipeID, recipe.quantity or 0, tostring(recipe.reading)))
-                addLine(3, string.format("recorded: difficulty %s, canSkillUp %s, numSkillUps %s, maxTrivialLevel %s, sourceType %s, said at rank %s; read %s",
+                addLine(2, string.format("- %s: %s (recipe %d) x%d: %s: %s", tostring(recipe.professionName),
+                    tostring(recipe.name), recipe.recipeID, recipe.quantity or 0,
+                    recipe.isUse == true and "counts" or recipe.isUse == false and "does not count" or "not known",
+                    tostring(recipe.reading)))
+                addLine(3, string.format("recorded: difficulty %s, canSkillUp %s, numSkillUps %s, maxTrivialLevel %s, sourceType %s, favorite %s, said at rank %s; read %s",
                     tostring(recipe.difficulty), tostring(recipe.canSkillUp), tostring(recipe.skillUps),
-                    tostring(recipe.maxTrivialLevel), tostring(recipe.sourceType), tostring(recipe.recordedRank),
-                    recipe.rankNow and ("by the rank now, " .. tostring(recipe.rankNow)) or "by the recorded colour"))
+                    tostring(recipe.maxTrivialLevel), tostring(recipe.sourceType), tostring(recipe.favorite),
+                    tostring(recipe.recordedRank),
+                    recipe.rankNow and string.format("by the rank now, %s of %s", tostring(recipe.rankNow), tostring(recipe.maxRank))
+                        or "by the recorded colour"))
                 addLine(3, "client now: " .. tostring(ingredientState.clientNow[recipe.recipeID]))
             end
         end
@@ -4137,24 +4148,23 @@ function DebugFrameMixin:BuildClipboardPayload(item)
             addKV(1, "Recorded But No Longer A Profession", table.concat(ingredientState.dropped, ", "))
         end
         if ingredientInfo and #ingredientInfo.others > 0 then
-            local function Names(toons)
-                local names = {}
-                for _, toon in ipairs(toons) do
-                    names[#names + 1] = string.format("%s (%s %s)", toon.name, toon.professionName, tostring(toon.rank))
-                end
-                return #names > 0 and table.concat(names, ", ") or "none"
+            local names = {}
+            for _, toon in ipairs(ingredientInfo.wantedBy) do
+                names[#names + 1] = string.format("%s (%s %s, for %s%s)", toon.name, toon.professionName,
+                    tostring(toon.rank), tostring(toon.recipe), toon.givesSkill and "" or ", no skill")
             end
-            addKV(1, "Gives Skill To", Names(ingredientInfo.skillFor))
-            addKV(1, "Used By", Names(ingredientInfo.usedBy))
+            addKV(1, "Wanted By", #names > 0 and table.concat(names, ", ") or "none")
             addLine(1, "Other Toons' Recipes That Take It:")
             for _, other in ipairs(ingredientInfo.others) do
-                addLine(2, string.format("- %s, %s (rank %s): %s (recipe %d) x%d: %s", tostring(other.toon),
-                    tostring(other.professionName), tostring(other.toonRank), tostring(other.name), other.recipeID,
-                    other.quantity or 0, tostring(other.reading)))
+                addLine(2, string.format("- %s, %s (rank %s, %s): %s (recipe %d) x%d: %s: %s", tostring(other.toon),
+                    tostring(other.professionName), tostring(other.toonRank), tostring(other.mode),
+                    tostring(other.name), other.recipeID, other.quantity or 0,
+                    other.isUse == true and "counts" or other.isUse == false and "does not count" or "not known",
+                    tostring(other.reading)))
             end
         end
         if ingredientInfo and #ingredientInfo.othersSetAside > 0 then
-            addLine(1, "Other Toons' Recipes Of A Profession Set Aside (Toons page; not counted):")
+            addLine(1, "Other Toons' Recipes Of A Profession That Counts For Nothing (Toons page; not counted):")
             for _, other in ipairs(ingredientInfo.othersSetAside) do
                 addLine(2, string.format("- %s, %s (rank %s): %s (recipe %d) x%d: %s", tostring(other.toon),
                     tostring(other.professionName), tostring(other.toonRank), tostring(other.name), other.recipeID,

@@ -443,12 +443,13 @@ function TooltipMixin:AddRecipeLearners(tooltip, item)
 end
 
 -- An ingredient this toon has no use for: which of the player's other toons on this realm
--- have a recipe that takes it, from their saved recordings (CaerdonIngredients). The names
--- behind the mail icon, a row a toon and profession (AddRows), on the right the profession
--- with the toon's rank as its last session left it:
+-- have a recipe that takes it and counts for them, from their saved recordings
+-- (CaerdonIngredients; the Toons page says which recipes count). The names behind the mail
+-- icon, a row a toon and profession (AddRows), on the right the profession with the toon's
+-- rank as its last session left it:
 --   send, green  a recipe still gives the toon skill: "Cooking 100"
---   send, gray   it knows a recipe that takes it and gets no skill from it, where the setting
---                counts those (Icon.IngredientsForOtherToons "any"): "Cooking 100, no skill"
+--   send, gray   the recipes that count for it give it none (one it knows at its cap, a
+--                favorite): "Cooking 300, no skill"
 -- Only where the rule gives the mail icon (CaerdonItemMixin:GetIngredientStatus), so nothing
 -- while this toon has a use for the item itself. Tooltip.ShowRecipeLearners turns it off with
 -- the recipe lines.
@@ -467,18 +468,19 @@ function TooltipMixin:AddIngredientUsers(tooltip, item)
         return
     end
 
-    local rows, listed = {}, {}
-    for _, toon in ipairs(info.skillFor) do
-        listed[toon.name .. "\n" .. toon.professionName] = true
-        rows[#rows + 1] = { icon = "send", left = toon.name,
-            right = format("%s %s", toon.professionName, tostring(toon.rank)), colour = TOON_GREEN }
+    -- The toons it gives skill first, as the rows were before every toon said which of its
+    -- recipes count.
+    local rows = {}
+    for _, toon in ipairs(info.wantedBy) do
+        if toon.givesSkill then
+            rows[#rows + 1] = { icon = "send", left = toon.name,
+                right = format("%s %s", toon.professionName, tostring(toon.rank)), colour = TOON_GREEN }
+        end
     end
-    if iconConfig.IngredientsForOtherToons == "any" then
-        for _, toon in ipairs(info.usedBy) do
-            if not listed[toon.name .. "\n" .. toon.professionName] then
-                rows[#rows + 1] = { icon = "send", left = toon.name,
-                    right = format(L["%s %s, no skill"], toon.professionName, tostring(toon.rank)) }
-            end
+    for _, toon in ipairs(info.wantedBy) do
+        if not toon.givesSkill then
+            rows[#rows + 1] = { icon = "send", left = toon.name,
+                right = format(L["%s %s, no skill"], toon.professionName, tostring(toon.rank)) }
         end
     end
     self:AddRows(tooltip, rows, true)

@@ -162,11 +162,14 @@ end
 -- for it right now. Only what the recipe cannot be made without: an optional slot (retail's
 -- modifying and finishing reagents) is left out. A slot that takes one of several items
 -- (retail's quality tiers) names each of them.
+-- Second: the item the recipe makes, false where it makes none (an enchantment).
 local function ReadRecipeReagents(recipeID)
     local ok, schematic = pcall(C_TradeSkillUI.GetRecipeSchematic, recipeID, false)
     if not ok or type(schematic) ~= "table" or type(schematic.reagentSlotSchematics) ~= "table" then
         return nil
     end
+    local output = type(schematic.outputItemID) == "number" and schematic.outputItemID > 0 and
+        schematic.outputItemID or false
 
     local basic = Enum.CraftingReagentType and Enum.CraftingReagentType.Basic or 1
     local reagents = {}
@@ -181,8 +184,12 @@ local function ReadRecipeReagents(recipeID)
             end
         end
     end
-    return reagents
+    return reagents, output
 end
+
+-- What a recording holds beyond the reagents, as a number: a recording of an older one has its
+-- schematics read again. 2: the item each recipe makes.
+local RECORDING_VERSION = 2
 
 -- professionName -> { recipes, schematics, ms }: what the last recording of this session read.
 -- For the export; not saved.
@@ -197,13 +204,16 @@ local recordingStats = {}
 --       skillLine = the base profession's skill line,
 --       rank, maxRank = the toon's rank when this was read, line = the skill line it is of,
 --       complete = the list held every recipe (not a filtered one),
---       build = the client build the reagents were read in,
+--       build = the client build the reagents were read in, version = RECORDING_VERSION,
 --       recipes = { [recipeID] = { name, learned, difficulty, canSkillUp, skillUps,
---                                  maxTrivialLevel, sourceType, reagents = { [itemID] = quantity } } } }
+--                                  maxTrivialLevel, sourceType,
+--                                  favorite = the player marked it as a favorite in the list,
+--                                  output = the item it makes (false: none),
+--                                  reagents = { [itemID] = quantity } } } }
 --
 -- infos: recipeID -> the client's recipe info, as GatherRecipes read it.
--- A recipe's reagents are read once per client build: they are the cost of this (a schematic
--- per recipe), and only the client's data changes them.
+-- A recipe's reagents and what it makes are read once per client build: they are the cost of
+-- this (a schematic per recipe), and only the client's data changes them.
 local function RecordRecipes(recipeIDs, infos, complete)
     local baseInfo = TradeSkillCall("GetBaseProfessionInfo")
     local professionName = baseInfo and (baseInfo.parentProfessionName or baseInfo.professionName)
@@ -218,7 +228,7 @@ local function RecordRecipes(recipeIDs, infos, complete)
         previous = nil
     end
     local before = previous and previous.recipes or {}
-    local sameBuild = previous ~= nil and previous.build == build
+    local sameBuild = previous ~= nil and previous.build == build and previous.version == RECORDING_VERSION
     -- A filtered list says nothing about the recipes it leaves out, so those stay as they were.
     local recipes = complete and {} or before
 
@@ -227,8 +237,9 @@ local function RecordRecipes(recipeIDs, infos, complete)
         local info = infos[recipeID]
         if info then
             local reagents = sameBuild and before[recipeID] and before[recipeID].reagents or nil
+            local output = reagents and before[recipeID].output or nil
             if not reagents then
-                reagents = ReadRecipeReagents(recipeID)
+                reagents, output = ReadRecipeReagents(recipeID)
                 schematics = schematics + 1
             end
             recipes[recipeID] = {
@@ -239,6 +250,8 @@ local function RecordRecipes(recipeIDs, infos, complete)
                 skillUps = info.numSkillUps,
                 maxTrivialLevel = info.maxTrivialLevel,
                 sourceType = info.sourceType,
+                favorite = info.favorite == true or nil,
+                output = output,
                 reagents = reagents,
             }
             count = count + 1
@@ -261,6 +274,7 @@ local function RecordRecipes(recipeIDs, infos, complete)
         line = line,
         complete = complete or (previous ~= nil and previous.complete == true),
         build = build,
+        version = RECORDING_VERSION,
         recipes = recipes,
     }
     recordingStats[professionName] = {
@@ -390,6 +404,13 @@ local function CacheSkillLine(skillLineID)
             }
             -- print(skillLineInfo.professionName .. " (" .. skillLineID .. ") cached with skill level: " .. skillLineInfo.skillLevel .. "/" .. skillLineInfo.maxSkillLevel)
         end
+        -- The line's cap as it is now, whatever the rank did: a line at its cap gives no
+        -- skill, which the other toons go by (CaerdonIngredients). Only a cap the client
+        -- names: a line it has no numbers for yet reads 0.
+        local cap = skillLineInfo.maxSkillLevel
+        if type(cap) == "number" and cap > 0 then
+            playerProfession[skillLineInfo.professionName].maxSkillLevel = cap
+        end
     end
 end
 
@@ -461,10 +482,18 @@ function CaerdonRecipe:AddSkillReading(reading)
             if type(entry.skillLevel) == "number" then
                 reading["saved " .. tostring(name)] = entry.skillLevel
             end
+            -- A line's cap with its rank: a rank at its cap gives no skill, and training the
+            -- next cap changes that without changing the rank.
+            if type(entry.maxSkillLevel) == "number" then
+                reading["saved cap " .. tostring(name)] = entry.maxSkillLevel
+            end
             if type(entry.childSkillLines) == "table" then
                 for childName, child in pairs(entry.childSkillLines) do
                     if type(child) == "table" and type(child.skillLevel) == "number" then
                         reading["saved " .. tostring(name) .. " > " .. tostring(childName)] = child.skillLevel
+                    end
+                    if type(child) == "table" and type(child.maxSkillLevel) == "number" then
+                        reading["saved cap " .. tostring(name) .. " > " .. tostring(childName)] = child.maxSkillLevel
                     end
                 end
             end
@@ -481,6 +510,9 @@ eventFrame:RegisterEvent("SKILL_LINE_SPECS_UNLOCKED")
 -- Keeps the saved known-recipe list current when a recipe is learned from an item; without it
 -- the list only caught up the next time the profession window was opened.
 eventFrame:RegisterEvent("NEW_RECIPE_LEARNED")
+-- A recipe marked as a favorite in the recipe list, or no longer: the recipes a toon keeps
+-- materials for include its favorites (CaerdonIngredients).
+eventFrame:RegisterEvent("TRADE_SKILL_FAVORITES_CHANGED")
 eventFrame:SetScript("OnEvent", function(self, event, ...)
     if event == "VARIABLES_LOADED" then
         -- DevTools_Dump(CaerdonRecipeData.globalRecipeNameToID)
@@ -511,6 +543,22 @@ eventFrame:SetScript("OnEvent", function(self, event, ...)
                 recorded.learned = true
                 if CaerdonIngredients then
                     CaerdonIngredients:OnRecipesRecorded()
+                end
+            end
+        end
+    elseif event == "TRADE_SKILL_FAVORITES_CHANGED" then
+        -- Of this toon's own list alone: the window can show another's (IsOwnTradeSkill).
+        local isFavorite, recipeID = ...
+        EnsureVariables()
+        if recipeID and IsOwnTradeSkill() then
+            local favorite = isFavorite == true or nil
+            for _, entry in pairs(PlayerRecipeData.recipes) do
+                local recorded = type(entry) == "table" and type(entry.recipes) == "table" and entry.recipes[recipeID]
+                if type(recorded) == "table" and recorded.favorite ~= favorite then
+                    recorded.favorite = favorite
+                    if CaerdonIngredients then
+                        CaerdonIngredients:OnRecipesRecorded()
+                    end
                 end
             end
         end
@@ -642,10 +690,15 @@ end
 
 -- The same for another toon of this realm, as its last session left it. A profession it
 -- dropped reads 0.
+-- Second: the cap of that skill line, saved with the rank (nil for a toon whose last session
+-- was before caps were saved).
 function CaerdonRecipe:GetToonRank(toonName, skillName)
     local realmProfessions = CaerdonProfessionData and CaerdonProfessionData[CaerdonAPI:GetRealmKey() or ""]
     local skillLine = type(realmProfessions) == "table" and FindSkillLine(realmProfessions[toonName], skillName)
-    return skillLine and skillLine.skillLevel or nil
+    if not skillLine then
+        return nil
+    end
+    return skillLine.skillLevel, type(skillLine.maxSkillLevel) == "number" and skillLine.maxSkillLevel or nil
 end
 
 -- Whether an ID is a recipe some list has shown: one a window gave a name, or one in a list

@@ -152,6 +152,14 @@ local function HideOptionTooltip(owner)
     end
 end
 
+-- The game's tooltip for a link in a line of text, beside the pointer: the frame that owns
+-- the line is as wide as the page.
+local function ShowLinkTooltip(owner, link)
+    GameTooltip:SetOwner(owner, "ANCHOR_CURSOR_RIGHT")
+    GameTooltip:SetHyperlink(link)
+    GameTooltip:Show()
+end
+
 function CaerdonWardrobeConfigPanelMixin:GetTitle()
     error("GetTitle not implemented")
 end
@@ -536,7 +544,14 @@ function CaerdonWardrobeConfigPanelMixin:AddDropdown(info, values, opts)
             menuInfo.func = function()
                 SetValue(info, entry.value)
                 text:SetText(entry.title)
-                Changed()
+                if info.onChange then
+                    -- The option's owner asks for the refresh itself, after what it has to
+                    -- drop first.
+                    written.count, written.last = 0, nil
+                    info.onChange(entry.value)
+                else
+                    Changed()
+                end
             end
             UIDropDownMenu_AddButton(menuInfo)
         end
@@ -817,24 +832,29 @@ function CaerdonWardrobeConfigPanelMixin:HangBelow(part, x)
 end
 
 -- A list of blocks that is not known until the page shows and changes while the game runs (a
--- block per toon of the realm): a heading, a line of text under it, a grid of switches, and
--- a button at the heading's right end. What comes after it hangs below it and moves as it
--- grows. The switches are not options of the settings tables: the page reads and writes them.
---   spec = { key,
+-- block per toon of the realm): a heading, a line of text under it, a row per thing to choose
+-- (a name, a dropdown and a line of small text under them), and a button at the heading's
+-- right end. What comes after it hangs below it and moves as it grows. The choices are not
+-- options of the settings tables: the page reads and writes them.
+--   spec = { key, width (of the dropdowns),
 --            blocks = function() -> { { title, note (a line under the title, optional),
---                     checks = { { text, checked, tooltip } ... },
+--                     rows = { { text, value, title (what the dropdown shows),
+--                                note (the line under the row, optional; a link of the
+--                                game's in it shows its tooltip and can be clicked) } ... },
 --                     button = { text, tooltip } or nil } ... }
---            set = function(block, check, checked): the player's click on a switch
+--            choices = function(block, row) -> { { title, value, tooltip } ... }, as a
+--                     dropdown opens
+--            choose = function(block, row, value): the player's click on a choice; the list
+--                     is shown anew after it
 --            press = function(block): the player's click on a block's button
 --            empty = the text where there are no blocks }
--- After a click the page asks for list.caerdonRefresh() where the click changed the blocks.
--- opts = { indent = levels, columns = count }
+-- After a press the page asks for list.caerdonRefresh() where it changed the blocks.
+-- opts = { indent = levels }
 function CaerdonWardrobeConfigPanelMixin:AddBlockList(spec, opts)
     opts = opts or {}
     local parent = self.flow
     local x = self.bodyX + (opts.indent or 0) * INDENT_STEP
     local width = CONTENT_RIGHT - x
-    local columns = opts.columns or 3
     local BUTTON_WIDTH = 100
 
     local list = CreateFrame("Frame", "CaerdonWardrobe" .. spec.key, parent)
@@ -889,35 +909,76 @@ function CaerdonWardrobeConfigPanelMixin:AddBlockList(spec, opts)
         end)
         button:SetScript("OnLeave", HideOptionTooltip)
         block.button = button
-        block.checks = {}
+        block.rows = {}
         list.blocks[index] = block
         return block
     end
 
-    local function BlockCheck(block, blockIndex, index)
-        local check = block.checks[index]
-        if check then
-            return check
+    local function BlockRow(block, blockIndex, index)
+        local row = block.rows[index]
+        if row then
+            return row
         end
-        check = CreateFrame("CheckButton", "CaerdonWardrobe" .. spec.key .. blockIndex .. "Check" .. index, block,
-            "InterfaceOptionsCheckButtonTemplate")
-        check.label = check.Text or (check:GetName() and _G[check:GetName() .. "Text"])
-        check:SetScript("OnClick", function(button)
-            local checked = button:GetChecked() and true or false
-            PlaySound(checked and SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON or SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_OFF)
-            if block.entry and check.entry then
-                check.entry.checked = checked
-                spec.set(block.entry, check.entry, checked)
-            end
+        row = CreateFrame("Frame", nil, block)
+        row:SetSize(width, DROPDOWN_ROW_HEIGHT)
+        -- The name and the dropdown share a line of the dropdown's height; the note has the
+        -- row's width under it.
+        row.head = CreateFrame("Frame", nil, row)
+        row.head:SetPoint("TOPLEFT", row, "TOPLEFT", 0, 0)
+        row.head:SetSize(width, DROPDOWN_ROW_HEIGHT)
+        -- One width for every name, so that the dropdowns stand in a column.
+        row.name = row.head:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+        row.name:SetPoint("LEFT", row.head, "LEFT", 0, 0)
+        row.name:SetWidth(LIST_NAME_WIDTH)
+        row.name:SetJustifyH("LEFT")
+        row.name:SetWordWrap(false)
+        local dropdown = CreateFrame("Frame", "CaerdonWardrobe" .. spec.key .. blockIndex .. "Row" .. index, row.head,
+            "UIDropDownMenuTemplate")
+        dropdown:SetPoint("LEFT", row.name, "RIGHT", -8, -2)
+        if UIDropDownMenu_SetWidth then
+            UIDropDownMenu_SetWidth(dropdown, spec.width or 150)
+        end
+        row.dropdown = dropdown
+        row.text = dropdown.Text or _G[dropdown:GetName() .. "Text"]
+        row.note = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        row.note:SetPoint("TOPLEFT", row, "TOPLEFT", 0, -DROPDOWN_ROW_HEIGHT + 2)
+        row.note:SetJustifyH("LEFT")
+        row.note:SetJustifyV("TOP")
+        row.note:SetWidth(width)
+        row.note:SetWordWrap(true)
+        row.note:SetTextColor(0.7, 0.7, 0.7)
+        -- A link in the note is one of the game's own and does here what it does in chat:
+        -- its tooltip while the pointer is on it, and a click is the client's to answer
+        -- (the tooltip that stays, or the link into the chat line with shift).
+        row:SetHyperlinksEnabled(true)
+        row:SetScript("OnHyperlinkEnter", ShowLinkTooltip)
+        row:SetScript("OnHyperlinkLeave", HideOptionTooltip)
+        row:SetScript("OnHyperlinkClick", function(_, link, text, button)
+            SetItemRef(link, text, button)
         end)
-        check:SetScript("OnEnter", function(button)
-            if check.entry then
-                ShowOptionTooltip(button, check.entry.text, check.entry.tooltip)
+        dropdown.initialize = function()
+            local entry = row.entry
+            for _, choice in ipairs(entry and block.entry and spec.choices(block.entry, entry) or {}) do
+                local menuInfo = UIDropDownMenu_CreateInfo and UIDropDownMenu_CreateInfo() or {}
+                menuInfo.text = choice.title
+                menuInfo.value = choice.value
+                menuInfo.checked = choice.value == entry.value
+                if choice.tooltip then
+                    menuInfo.tooltipTitle = choice.title
+                    menuInfo.tooltipText = choice.tooltip
+                    menuInfo.tooltipOnButton = true
+                end
+                menuInfo.func = function()
+                    spec.choose(block.entry, entry, choice.value)
+                    -- A choice changes what the rows say, and may change their height.
+                    list.caerdonRefresh()
+                    self:UpdateHeight()
+                end
+                UIDropDownMenu_AddButton(menuInfo)
             end
-        end)
-        check:SetScript("OnLeave", HideOptionTooltip)
-        block.checks[index] = check
-        return check
+        end
+        block.rows[index] = row
+        return row
     end
 
     list.caerdonRefresh = function()
@@ -945,30 +1006,29 @@ function CaerdonWardrobeConfigPanelMixin:AddBlockList(spec, opts)
                 block.note:SetText(entry.note)
                 height = height + TextHeight(block.note, 10) + 4
             end
-            local checks = entry.checks or {}
-            for index, checkEntry in ipairs(checks) do
-                local check = BlockCheck(block, blockIndex, index)
-                check.entry = checkEntry
-                check:ClearAllPoints()
-                check:SetPoint("TOPLEFT", block, "TOPLEFT",
-                    ((index - 1) % columns) * GRID_COLUMN_WIDTH - CHECKBOX_INSET,
-                    -height - math.floor((index - 1) / columns) * ROW_HEIGHT)
-                if check.label then
-                    check.label:SetText(checkEntry.text)
-                    -- A click on the label counts too, without reaching into the next column.
-                    local labelWidth = check.label:GetStringWidth()
-                    if labelWidth and labelWidth > 0 then
-                        check:SetHitRectInsets(0, -math.min(labelWidth, GRID_COLUMN_WIDTH - 32), 0, 0)
-                    end
+            local rows = entry.rows or {}
+            for index, rowEntry in ipairs(rows) do
+                local row = BlockRow(block, blockIndex, index)
+                row.entry = rowEntry
+                row:ClearAllPoints()
+                row:SetPoint("TOPLEFT", block, "TOPLEFT", 0, -height)
+                row.name:SetText(rowEntry.text)
+                row.text:SetText(rowEntry.title or "")
+                local rowHeight = DROPDOWN_ROW_HEIGHT
+                row.note:SetShown(rowEntry.note ~= nil)
+                if rowEntry.note then
+                    row.note:SetText(rowEntry.note)
+                    rowHeight = rowHeight + TextHeight(row.note, 10) + 2
                 end
-                check:SetChecked(checkEntry.checked == true)
-                check:Show()
+                row:SetHeight(rowHeight)
+                row:Show()
+                height = height + rowHeight
             end
-            for index = #checks + 1, #block.checks do
-                block.checks[index].entry = nil
-                block.checks[index]:Hide()
+            for index = #rows + 1, #block.rows do
+                block.rows[index].entry = nil
+                block.rows[index]:Hide()
             end
-            height = height + math.ceil(#checks / columns) * ROW_HEIGHT + 8
+            height = height + 8
             block:SetHeight(height)
             block:Show()
             y = y - height

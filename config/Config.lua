@@ -286,11 +286,19 @@ function CaerdonWardrobeConfigMixin:OnEvent(event, ...)
         if CaerdonWardrobeConfig.Icon.ShowRecipesForOtherToons == nil then
             CaerdonWardrobeConfig.Icon.ShowRecipesForOtherToons = NS:GetDefaultConfig().Icon.ShowRecipesForOtherToons
         end
-        for _, key in ipairs({ "ShowIngredientsForOtherToons", "IngredientsForOtherToons", "ShowOutgrownIngredients",
+        -- Which of another toon's recipes an ingredient is sent for was a setting here
+        -- (IngredientsForOtherToons); each toon's profession says it now, on the Toons page.
+        CaerdonWardrobeConfig.Icon.IngredientsForOtherToons = nil
+        for _, key in ipairs({ "ShowIngredientsForOtherToons", "ShowOutgrownIngredients",
             "AuctionTradeGoods", "AuctionConsumables", "ShowQuestItemsForOtherToons" }) do
             if CaerdonWardrobeConfig.Icon[key] == nil then
                 CaerdonWardrobeConfig.Icon[key] = NS:GetDefaultConfig().Icon[key]
             end
+        end
+        -- "professions" (every ingredient a recipe of the toon's takes) is no choice of the
+        -- auction icon any more: what a toon keeps is said on the Toons page alone.
+        if CaerdonWardrobeConfig.Icon.AuctionTradeGoods == "professions" then
+            CaerdonWardrobeConfig.Icon.AuctionTradeGoods = "skill"
         end
         if CaerdonWardrobeConfig.Icon.ShowUnlearnableRecipes == nil then
             CaerdonWardrobeConfig.Icon.ShowUnlearnableRecipes = NS:GetDefaultConfig().Icon.ShowUnlearnableRecipes
@@ -306,6 +314,12 @@ function CaerdonWardrobeConfigMixin:OnEvent(event, ...)
         end
         if not CaerdonWardrobeConfig.Tooltip then
             CaerdonWardrobeConfig.Tooltip = {}
+        end
+        if type(CaerdonWardrobeConfig.Toons) ~= "table" then
+            CaerdonWardrobeConfig.Toons = {}
+        end
+        if CaerdonWardrobeConfig.Toons.DefaultMode == nil then
+            CaerdonWardrobeConfig.Toons.DefaultMode = NS:GetDefaultConfig().Toons.DefaultMode
         end
         if CaerdonWardrobeConfig.Tooltip.ShowRecipeLearners == nil then
             CaerdonWardrobeConfig.Tooltip.ShowRecipeLearners = NS:GetDefaultConfig().Tooltip.ShowRecipeLearners
@@ -599,15 +613,15 @@ function NS:GetDefaultConfig()
             -- has not, once both of its primary profession slots are taken. Off for a player
             -- who keeps such recipes for a change of profession.
             ShowUnlearnableRecipes = true,
-            -- Ingredients (CaerdonIngredients.lua): the mail icon on one another toon's recipes
-            -- take ("skill": that still give it skill; "any": that it knows at all), the sell
-            -- icon on one this toon's recipes have outgrown, and which trade goods the auction
-            -- icon leaves alone ("all" none, "skill", "professions", "none" every one).
+            -- Ingredients (CaerdonIngredients.lua): the mail icon on one a recipe of another
+            -- toon's takes, the sell icon on one this toon's recipes take and none of them
+            -- counts for, and which trade goods the auction icon leaves alone ("all" none,
+            -- "skill" what this toon keeps as an ingredient, "none" every one). Which recipes
+            -- count is each toon's, per profession, on the Toons page (CaerdonToons).
             ShowIngredientsForOtherToons = true,
             -- The mail icon on a quest's item this toon has given up with its factions, where
             -- another toon is still working on one of them.
             ShowQuestItemsForOtherToons = true,
-            IngredientsForOtherToons = "skill",
             ShowOutgrownIngredients = outgrownIngredients,
             AuctionTradeGoods = "skill",
             -- The auction icon on a consumable (outgrown food, drink, potions and bandages,
@@ -679,6 +693,13 @@ function NS:GetDefaultConfig()
         -- external/DaylightUI).
         DaylightUI = {
             OwnLayoutInBags = false
+        },
+
+        -- The Toons page. Which recipes a profession keeps materials for where the player
+        -- chose nothing for it (CaerdonToons, MODES there). The choices themselves are about
+        -- one toon and are saved by realm and toon (CaerdonToonData).
+        Toons = {
+            DefaultMode = "auto",
         },
 
         Tooltip = {

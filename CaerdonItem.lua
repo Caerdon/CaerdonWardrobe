@@ -1764,16 +1764,17 @@ end
 
 -- What to do with an ingredient this toon has no use for. Returns the status that replaces an
 -- empty one, or nil, and the ingredient info where it was read:
---   "send":     another toon of the realm has a recipe that takes it (which recipes count is
---               the setting Icon.IngredientsForOtherToons: one that still gives it skill, or
---               any it knows), and the item can be handed over. Not what vendors everywhere
---               sell (thread, spices, a vial): the other toon buys that where it stands.
---   "sellable": this toon's own recipes take it, every one of them is gray, and a vendor pays.
+--   "send":     a recipe of another toon of the realm that counts for that toon takes it
+--               (which recipes count is said per toon and profession on the Toons page:
+--               CaerdonToons, CaerdonIngredients), and the item can be handed over. Not what
+--               vendors everywhere sell (thread, spices, a vial): the other toon buys that
+--               where it stands.
+--   "sellable": this toon's own recipes take it, none of them counts, and a vendor pays.
 -- Only for an item that is a material and nothing else: a trade good, or what the client
 -- itself calls a crafting reagent. A recipe can take anything, and an item of another class
 -- has a use of its own that no recipe says anything about: a hunter's arrows are what an
 -- engineer's Explosive Arrow is made of (Razor Arrow 3030, class Projectile).
--- Neither for an ingredient this toon still gets skill from, one a recipe of its own could
+-- Neither for an ingredient a recipe of its own counts for, one a recipe of its own could
 -- not be read for, a profession tool, or food kept for a hunter's pet. And neither for one a
 -- quest takes, one in the log or one still to come: a quest comes before another toon. The
 -- quest module is asked itself, since "has quest value" in GetCaerdonStatus follows the quest
@@ -1813,8 +1814,7 @@ function CaerdonItemMixin:GetIngredientStatus(petAside)
     end
 
     if showSend and not self:IsSoulbound() and self:GetBinding() ~= CaerdonItemBind.BindOnPickup then
-        local toons = iconConfig.IngredientsForOtherToons == "any" and info.usedBy or info.skillFor
-        if #toons > 0 then
+        if #info.wantedBy > 0 then
             -- Asked last: it is the one question here that goes to another addon's data.
             local vendorInfo = self:GetVendorInfo()
             if not (vendorInfo and vendorInfo.isCommon) then
@@ -1835,21 +1835,27 @@ end
 -- Whether the auction icon stays off a trade good because the toon keeps it as an ingredient
 -- (the setting Icon.AuctionTradeGoods):
 --   "all":         never: any trade good that pays is marked.
---   "skill":       one a recipe of this toon's still gives skill for.
---   "professions": one any recorded recipe of this toon's takes.
+--   "skill":       one a recipe of this toon's that counts takes: what it keeps as an
+--                  ingredient (the Toons page says which recipes count; the name is from when
+--                  those were the ones that give skill).
 --   "none":        every one: no trade good is marked for its price alone.
+-- There was a third, "professions": one any recorded recipe of this toon's takes, whether it
+-- counts or not. It took the auction icon off an ingredient the toon does not keep, which
+-- then had no icon at all; "Every recipe, known or not" on the Toons page keeps those, and
+-- says so to the sell and the mail icon too. A saved "professions" reads as "skill"
+-- (config/Config.lua).
 function CaerdonItemMixin:IsIngredientKeptFromAuction()
     local setting = CaerdonWardrobeConfig.Icon.AuctionTradeGoods
     if setting == "none" then
         return true
-    elseif setting ~= "skill" and setting ~= "professions" then
+    elseif setting ~= "skill" then
         return false
     end
     local info = self:GetIngredientInfo()
     if not info or #info.recipes == 0 then
         return false
     end
-    return setting == "professions" or info.hasUse or info.undecided > 0
+    return info.hasUse or info.undecided > 0
 end
 
 -- Whether the auction icon stays off this item because it is a consumable and the player wants

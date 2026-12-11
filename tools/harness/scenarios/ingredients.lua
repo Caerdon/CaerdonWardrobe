@@ -61,7 +61,7 @@ return function(H, S)
     -- options: flavor, fullList (the client has GetAllRecipeIDs), saved (CaerdonRecipeData from
     -- an earlier session)
     local function Start(options)
-        local world = { rank = 150, ready = false, linked = false, filtered = false, schematicsAsked = 0,
+        local world = { rank = 150, cap = 225, ready = false, linked = false, filtered = false, schematicsAsked = 0,
             build = "70938", professions = { { "Cooking", COOKING }, { "First Aid", FIRST_AID } } }
         world.recipes = {
             [STEAK] = { name = "Wolf Steak", learned = true, difficulty = GREEN, canSkillUp = true, skillUps = 1,
@@ -90,7 +90,7 @@ return function(H, S)
         game:Set("GetProfessionInfo", function(index)
             local profession = world.professions[index]
             if profession then
-                return profession[1], 134400, world.rank, 225, 0, 0, profession[2]
+                return profession[1], 134400, world.rank, world.cap, 0, 0, profession[2]
             end
         end)
         game:Set("C_TradeSkillUI.IsTradeSkillReady", function() return world.ready end)
@@ -99,7 +99,7 @@ return function(H, S)
         game:Set("C_TradeSkillUI.GetAllProfessionTradeSkillLines", function() return { COOKING } end)
         game:Set("C_TradeSkillUI.GetProfessionInfoBySkillLineID", function(skillLine)
             if skillLine == COOKING then
-                return { professionID = COOKING, professionName = "Cooking", skillLevel = world.rank, maxSkillLevel = 225 }
+                return { professionID = COOKING, professionName = "Cooking", skillLevel = world.rank, maxSkillLevel = world.cap }
             end
         end)
         -- A secondary profession as WoW Forever has it: no rank on the base, one child line of
@@ -108,7 +108,7 @@ return function(H, S)
             return { professionID = COOKING, professionName = "Cooking", skillLevel = 0, maxSkillLevel = 0 }
         end)
         game:Set("C_TradeSkillUI.GetChildProfessionInfo", function()
-            return { professionID = 2548, professionName = options.line or "Cooking", skillLevel = world.rank, maxSkillLevel = 225,
+            return { professionID = 2548, professionName = options.line or "Cooking", skillLevel = world.rank, maxSkillLevel = world.cap,
                 parentProfessionID = COOKING, parentProfessionName = "Cooking" }
         end)
         if options.fullList ~= false then
@@ -128,12 +128,14 @@ return function(H, S)
             end
             return { recipeID = recipeID, name = recipe.name, learned = recipe.learned,
                 relativeDifficulty = recipe.difficulty, canSkillUp = recipe.canSkillUp or false,
-                numSkillUps = recipe.skillUps or 0, maxTrivialLevel = recipe.trivial or 0 }
+                numSkillUps = recipe.skillUps or 0, maxTrivialLevel = recipe.trivial or 0,
+                favorite = recipe.favorite == true }
         end)
         game:Set("C_TradeSkillUI.GetRecipeSchematic", function(recipeID)
             world.schematicsAsked = world.schematicsAsked + 1
             local recipe = world.recipes[recipeID]
-            return recipe and { recipeID = recipeID, name = recipe.name, reagentSlotSchematics = recipe.slots } or nil
+            return recipe and { recipeID = recipeID, name = recipe.name, reagentSlotSchematics = recipe.slots,
+                outputItemID = recipe.output } or nil
         end)
         game:Set("C_TradeSkillUI.GetRecipeRequirements", function() return {} end)
         game:Set("C_TradeSkillUI.GetProfessionInfoByRecipeID", function(recipeID)
@@ -427,8 +429,21 @@ return function(H, S)
         Equal(iconConfig.AuctionTradeGoods, "skill", Label("auction: the default leaves out what still gives skill"))
         Check(Kept(WOLF) and Kept(CLAM) and not Kept(BOAR) and not Kept(ORE),
             Label("auction: an ingredient with a use is kept from it, an outgrown one and one no recipe takes are not"))
+        -- A choice that is none any more is read as none of the two that keep something.
         iconConfig.AuctionTradeGoods = "professions"
-        Check(Kept(WOLF) and Kept(BOAR) and not Kept(ORE), Label("auction: or every ingredient a recipe takes"))
+        Check(not Kept(WOLF) and not Kept(BOAR), Label("auction: a value that is no choice keeps nothing"))
+        -- Saved by a version that had it, it is the choice of what the toon keeps: the settings
+        -- frame's handler for the saved variables (the frame itself is the client's to build).
+        do
+            local frame = world.env.CreateFrame("Frame")
+            for key, value in pairs(world.env.CaerdonWardrobeConfigMixin) do
+                rawset(frame, key, value)
+            end
+            rawset(world.env, "IsLoggedIn", function() return false end)
+            frame:OnEvent("VARIABLES_LOADED")
+            Equal(iconConfig.AuctionTradeGoods, "skill", Label("auction: a saved choice of every ingredient is read as what the toon keeps"))
+            Check(Kept(WOLF) and not Kept(BOAR), Label("auction: and judged so"))
+        end
         iconConfig.AuctionTradeGoods = "none"
         Check(Kept(ORE), Label("auction: or every trade good"))
         iconConfig.AuctionTradeGoods = "all"
@@ -464,11 +479,11 @@ return function(H, S)
 
         -- The export.
         section = world.Section(BOAR)
-        Check(Has(section, "  Has A Use: false (every recipe that takes it is gray)"), Label("export: all gray (" .. tostring(section) .. ")"))
-        Check(Has(section, "    - Cooking: Boar Ribs (recipe 9004) x1: known, gray from rank 120"), Label("export: the recipe's line"))
+        Check(Has(section, "  Has A Use: false (no recipe that takes it counts)"), Label("export: all gray (" .. tostring(section) .. ")"))
+        Check(Has(section, "    - Cooking: Boar Ribs (recipe 9004) x1: does not count: known, gray from rank 120"), Label("export: the recipe's line"))
         Check(Has(section, "      recorded: difficulty 3, canSkillUp false, numSkillUps 0, maxTrivialLevel 120, sourceType nil, " ..
-            "said at rank 150; read by the rank now, 150"), Label("export: what was recorded, as the client said it"))
-        Check(Has(section, "      client now: learned false, difficulty 0, canSkillUp false, numSkillUps 0, maxTrivialLevel 0, " ..
+            "favorite false, said at rank 150; read by the rank now, 150 of 225"), Label("export: what was recorded, as the client said it"))
+        Check(Has(section, "      client now: learned false, favorite nil, difficulty 0, canSkillUp false, numSkillUps 0, maxTrivialLevel 0, " ..
             "sourceType nil, disabled nil (nil); line: Cooking (2548) rank 150 of 225"),
             Label("export: and what the client says with the window closed, the recipe's skill line with it"))
         Check(Has(world.Section(SPIDER), "; source: no answer"), Label("export: a recipe not learned is asked where it comes from"))
@@ -476,7 +491,7 @@ return function(H, S)
         Check(Has(world.Section(SPIDER), "; source: Sold by: a cook"), Label("export: and the answer is on one line"))
         Check(not Has(world.Section(BOAR), "; source:"), Label("export: a known recipe is not asked"))
         world.ready = false
-        Check(Has(section, "    - Cooking: 5 recipes, 4 known, the whole list, said at rank 150 of 225 (Cooking), rank now 150; " ..
+        Check(Has(section, "    - Cooking: 5 recipes, 4 known, 0 favorites, the whole list, said at rank 150 of 225 (Cooking), rank now 150; " ..
             "this session: 5 recipes and 5 schematics read in "), Label("export: the recording"))
         Check(Has(section, "  Not Recorded (open the profession once): First Aid"), Label("export: the profession still to open"))
         section = world.Section(CLAM)
@@ -633,7 +648,7 @@ return function(H, S)
         Equal(cooking and cooking.complete, false, "filtered: a filtered list is not the whole one")
         Check(world.Info(WOLF) ~= nil, "filtered: what it shows is recorded")
         Equal(world.Info(BOAR), nil, "filtered: what it hides is not")
-        Check(Has(world.Section(WOLF), "    - Cooking: 1 recipes, 1 known, a filtered list, "), "filtered: and the export says so")
+        Check(Has(world.Section(WOLF), "    - Cooking: 1 recipes, 1 known, 0 favorites, a filtered list, "), "filtered: and the export says so")
 
         -- The filter off: the whole list.
         world.filtered = false
@@ -654,7 +669,7 @@ return function(H, S)
         -- The other toon's recording is in the export, and is not this toon's use.
         local section = world.Section(WOLF)
         Check(Has(section, "  Other Toons' Recipes That Take It:"), "other toon: listed in the export (" .. tostring(section) .. ")")
-        Check(Has(section, "    - Dorn, Cooking (rank 200): Wolf Steak (recipe 9001) x1: known, gray from rank 165"),
+        Check(Has(section, "    - Dorn, Cooking (rank 200, auto): Wolf Steak (recipe 9001) x1: does not count: known, gray from rank 165"),
             "other toon: with its recipe and how it read there")
         Equal(#world.Info(WOLF).recipes, 1, "other toon: its recipe is not among this toon's")
         world.Errors("filtered")
@@ -709,7 +724,7 @@ return function(H, S)
             vendors = true })
         local iconConfig = world.env.CaerdonWardrobeConfig.Icon
         Equal(iconConfig.ShowIngredientsForOtherToons, true, "send: on by default")
-        Equal(iconConfig.IngredientsForOtherToons, "skill", "send: for what gives the other toon skill")
+        Equal(iconConfig.IngredientsForOtherToons, nil, "send: which of its recipes count is each toon's to say, and no setting")
 
         -- What this toon recorded itself is its own and not another toon's.
         local own = world.Info(CLAM)
@@ -877,7 +892,7 @@ return function(H, S)
         Equal(world.Status(ORE), "", "send: not for a toon that dropped the profession")
         Equal(world.Status(HIDE), "", "send: not one that binds when picked up")
         -- A hunter's arrows, which an engineer's recipe takes: seen in a Forever client.
-        Check(world.Info(ARROW) ~= nil and #world.Info(ARROW).skillFor == 1, "arrows: another toon's recipe takes them")
+        Check(world.Info(ARROW) ~= nil and #world.Info(ARROW).wantedBy == 1, "arrows: another toon's recipe takes them")
         Equal(world.Status(ARROW), "", "arrows: an item that is no trade good and no crafting reagent is not one to send")
         Equal(world.TooltipLines(ARROW), "", "arrows: and its tooltip names nobody")
         -- What vendors everywhere sell, the other toon buys where it stands (Star Wood, which
@@ -901,10 +916,9 @@ return function(H, S)
             Check(Has(section, "  Common Vendor Good: true (from 20 vendors on; never one to send)"),
                 "vendors: and what that makes it")
             Check(Has(section, "  Status From This Rule: none"), "vendors: and that the rule gave nothing")
-            iconConfig.IngredientsForOtherToons = "any"
-            world.env.CaerdonWardrobe:RefreshItems("test")
-            Equal(world.Status(SPICE), "", "vendors: nor with any recipe of the other toon counting")
-            iconConfig.IngredientsForOtherToons = "skill"
+            world.env.CaerdonToons:SetProfessionMode("Dorn", "Cooking", "known")
+            Equal(world.Status(SPICE), "", "vendors: nor with every recipe the other toon knows counting")
+            world.env.CaerdonToons:SetProfessionMode("Dorn", "Cooking", nil)
             world.vendors[SPICE] = nil
             world.env.CaerdonWardrobe:RefreshItems("test")
             Equal(world.Status(SPICE), "send", "vendors: without the vendors it is one to send again")
@@ -940,8 +954,8 @@ return function(H, S)
         Equal(world.Status(BOAR), "send", "outgrown here: sent rather than sold while another toon gets skill from it")
         local section = world.Section(BOAR)
         Check(Has(section, "  Status From This Rule: send"), "export: what the rule gave (" .. tostring(section) .. ")")
-        Check(Has(section, "  Gives Skill To: Dorn (Cooking 100)"), "export: for whom")
-        Check(Has(section, "    - Dorn, Cooking (rank 100): Roasted Boar (recipe 9002) x1: known, gives skill until rank 120"),
+        Check(Has(section, "  Wanted By: Dorn (Cooking 100, for Roasted Boar)"), "export: for whom")
+        Check(Has(section, "    - Dorn, Cooking (rank 100, auto): Roasted Boar (recipe 9002) x1: counts: known, gives skill until rank 120"),
             "export: and by which recipe")
 
         -- A profession set aside (CaerdonToons, the Toons settings page): the player says a
@@ -952,30 +966,26 @@ return function(H, S)
             local realmKey = world.env.CaerdonAPI:GetRealmKey()
             local pattern = world.Item(PATTERN)
             Equal(toons:CountsProfession("Dorn", "Cooking"), true, "set aside: a profession counts until the player says otherwise")
-            Equal(world.env.CaerdonToonData, nil, "set aside: and nothing is saved for a toon nobody chose for")
+            Check(world.env.CaerdonToonData == nil or world.env.CaerdonToonData[realmKey].Dorn == nil,
+                "set aside: and nothing is saved for a toon nothing is chosen for")
             Equal(pattern:GetUnneededRecipeStatus({ alreadyKnown = true }), "send", "set aside: before, the recipe is one to send")
             local before = world.reasons.toons or 0
-            Equal(toons:SetProfessionCounted("Dorn", "Cooking", false), true, "set aside: the choice is taken")
+            Equal(toons:SetProfessionMode("Dorn", "Cooking", "none"), true, "set aside: the choice is taken")
             Equal(world.reasons.toons, before + 1, "set aside: and the icons are judged again once")
-            Equal(world.details.toons, "Dorn's Cooking set aside", "set aside: with what was chosen as the reason")
-            Equal(world.env.CaerdonToonData[realmKey].Dorn.setAside.Cooking, true, "set aside: saved by realm and toon")
-            Equal(toons:SetProfessionCounted("Dorn", "Cooking", false), false, "set aside: the same choice again changes nothing")
+            Equal(world.details.toons, "Dorn's Cooking: none", "set aside: with what was chosen as the reason")
+            Equal(world.env.CaerdonToonData[realmKey].Dorn.keeps.Cooking, "none", "set aside: saved by realm and toon")
+            Equal(toons:SetProfessionMode("Dorn", "Cooking", "none"), false, "set aside: the same choice again changes nothing")
             Equal(world.reasons.toons, before + 1, "set aside: and refreshes nothing")
             Equal(world.Status(BOAR), "sellable", "set aside: an outgrown ingredient the toon's profession took is sold, not sent")
             Equal(world.TooltipLines(BOAR), "", "set aside: its tooltip names nobody")
             local info = world.Info(BOAR)
-            Check(info ~= nil and #info.others == 0 and #info.skillFor == 0 and #info.usedBy == 0 and #info.othersSetAside == 1,
+            Check(info ~= nil and #info.others == 0 and #info.wantedBy == 0 and #info.othersSetAside == 1,
                 "set aside: the toon's recipe is in none of the lists that count")
             local aside = world.Section(BOAR)
-            Check(Has(aside, "  Other Toons' Recipes Of A Profession Set Aside (Toons page; not counted):") and
+            Check(Has(aside, "  Other Toons' Recipes Of A Profession That Counts For Nothing (Toons page; not counted):") and
                 Has(aside, "    - Dorn, Cooking (rank 100): Roasted Boar (recipe 9002) x1: known, gives skill until rank 120"),
                 "set aside: the export names the recipe that was left out (" .. tostring(aside) .. ")")
-            Check(not Has(aside, "Gives Skill To"), "set aside: and nobody it gives skill to")
-            iconConfig.IngredientsForOtherToons = "any"
-            world.env.CaerdonWardrobe:RefreshItems("test")
-            Equal(world.Status(BOAR), "sellable", "set aside: nor is a recipe the toon knows a use, with any recipe counting")
-            iconConfig.IngredientsForOtherToons = "skill"
-            world.env.CaerdonWardrobe:RefreshItems("test")
+            Check(not Has(aside, "Wanted By"), "set aside: and nobody that wants it")
             -- A recipe of that profession is not one to send to it either.
             Equal(pattern:GetUnneededRecipeStatus({ alreadyKnown = true }), "sellable",
                 "set aside: a known recipe of that profession is a spare to sell, not one to send")
@@ -985,8 +995,8 @@ return function(H, S)
                 "set aside: the recipe's export says which toon was not asked")
             Equal(world.Status(CLOTH), "send", "set aside: another toon's other profession still counts")
             -- Taken back: as before, and nothing is left in the saved data.
-            Equal(toons:SetProfessionCounted("Dorn", "Cooking", true), true, "set aside: taken back")
-            Equal(world.details.toons, "Dorn's Cooking counts again", "set aside: which the refresh names")
+            Equal(toons:SetProfessionMode("Dorn", "Cooking", nil), true, "set aside: taken back")
+            Equal(world.details.toons, "Dorn's Cooking: the default", "set aside: which the refresh names")
             Equal(world.env.CaerdonToonData[realmKey].Dorn, nil, "set aside: a toon with nothing set aside has no record")
             Equal(world.Status(BOAR), "send", "set aside: the ingredient is one to send again")
             Equal(pattern:GetUnneededRecipeStatus({ alreadyKnown = true }), "send", "set aside: and so is the recipe")
@@ -1010,7 +1020,7 @@ return function(H, S)
             Equal(world.Status(PATTERN), "lowSkill", "own aside: and the gear below the rank it asks for")
             -- Set aside: nothing to learn here, as on a toon without the profession, and
             -- what comes next decides: another toon that works on it wants the recipe.
-            toons:SetProfessionCounted(own, "Cooking", false)
+            toons:SetProfessionMode(own, "Cooking", "none")
             Equal(world.Status(PATTERN), "send", "own aside: a recipe below its rank has no gear, and is one to send")
             Asks(1, true)
             Equal(world.Status(PATTERN), "send", "own aside: a recipe it could learn now has no star, and is one to send")
@@ -1018,7 +1028,7 @@ return function(H, S)
                 "  Nothing To Learn Here, Profession Set Aside For This Toon (Toons page): Cooking"),
                 "own aside: the recipe's export says why")
             -- With nobody to send it to it is a spare to sell, as a known recipe is.
-            toons:SetProfessionCounted("Dorn", "Cooking", false)
+            toons:SetProfessionMode("Dorn", "Cooking", "none")
             Equal(world.Status(PATTERN), "sellable", "own aside: with no toon that wants it, it is one to sell")
             -- But for a toon with the profession whose recipes were never recorded: it may
             -- want this one.
@@ -1028,14 +1038,14 @@ return function(H, S)
             world.env.CaerdonProfessionData.Farrealm.Bera = nil
             world.env.CaerdonWardrobe:RefreshItems("scenario")
             Equal(world.Status(PATTERN), "sellable", "own aside: and one to sell again without that toon")
-            toons:SetProfessionCounted("Dorn", "Cooking", true)
-            toons:SetProfessionCounted(own, "Cooking", true)
+            toons:SetProfessionMode("Dorn", "Cooking", nil)
+            toons:SetProfessionMode(own, "Cooking", nil)
             Equal(world.Status(PATTERN), "own", "own aside: taken back, the recipe has its star again")
             ITEMS[PATTERN].tooltip = nil
             world.env.CaerdonWardrobe:RefreshItems("scenario")
             Equal(world.Status(SPICE), "", "own aside: before, an ingredient this toon gets skill from is kept")
             Equal(world.Item(WOLF):IsIngredientKeptFromAuction(), true, "own aside: and kept from the auction icon")
-            toons:SetProfessionCounted(own, "Cooking", false)
+            toons:SetProfessionMode(own, "Cooking", "none")
             Equal(world.Status(SPICE), "send", "own aside: an ingredient of a profession set aside is one to send to a toon that uses it")
             Equal(world.Item(WOLF):IsIngredientKeptFromAuction(), false, "own aside: and is not kept from the auction icon")
             info = world.Info(WOLF)
@@ -1044,10 +1054,10 @@ return function(H, S)
             Equal(world.Status(WOLF), "", "own aside: one nobody else gets skill from has no icon, as one no recipe takes")
             Equal(world.Status(BOAR), "send", "own aside: one another toon gets skill from is still one to send")
             aside = world.Section(WOLF)
-            Check(Has(aside, "  This Toon's Professions Set Aside (Toons page): Cooking"),
+            Check(Has(aside, "  This Toon's Professions That Count For Nothing (Toons page): Cooking"),
                 "own aside: the export names the profession (" .. tostring(aside) .. ")")
             Check(Has(aside, "  Has A Use: no recorded recipe takes it"), "own aside: says that no recipe counts")
-            Check(Has(aside, "  Recipes Of A Profession Set Aside That Take It (not counted):") and
+            Check(Has(aside, "  Recipes Of A Profession That Counts For Nothing That Take It (not counted):") and
                 Has(aside, "    - Cooking: Wolf Steak (recipe 9001) x1: known, gives skill until rank 165"),
                 "own aside: and which recipe would have")
             -- The window opened meanwhile: the recording is made and changes nothing.
@@ -1057,13 +1067,13 @@ return function(H, S)
             Equal(world.Status(SPICE), "send", "own aside: and the ingredient is still one to send")
             -- A profession that was never opened is no longer one to open.
             Check(Has(aside, "  Not Recorded (open the profession once): First Aid"), "own aside: a profession not recorded is named as one to open")
-            toons:SetProfessionCounted(own, "First Aid", false)
+            toons:SetProfessionMode(own, "First Aid", "none")
             aside = world.Section(WOLF)
             Check(not Has(aside, "Not Recorded") and
-                Has(aside, "  This Toon's Professions Set Aside (Toons page): Cooking, First Aid"),
+                Has(aside, "  This Toon's Professions That Count For Nothing (Toons page): Cooking, First Aid"),
                 "own aside: and not once it is set aside")
-            toons:SetProfessionCounted(own, "First Aid", true)
-            toons:SetProfessionCounted(own, "Cooking", true)
+            toons:SetProfessionMode(own, "First Aid", nil)
+            toons:SetProfessionMode(own, "Cooking", nil)
             Equal(world.Status(SPICE), "", "own aside: taken back, the ingredient is kept again")
             Equal(world.Item(WOLF):IsIngredientKeptFromAuction(), true, "own aside: from the auction icon as well")
             Equal(next(world.env.CaerdonToonData[realmKey]), nil, "own aside: and nothing is left in the saved data")
@@ -1081,14 +1091,13 @@ return function(H, S)
         world.rank = 170
         world.env.CaerdonWardrobe:RefreshItems("test")
         Equal(world.Status(WOLF), "sellable", "gray there: an ingredient nobody gets skill from is one to sell")
-        iconConfig.IngredientsForOtherToons = "any"
-        world.env.CaerdonWardrobe:RefreshItems("test")
-        Equal(world.Status(WOLF), "send", "any use: one the other toon knows a recipe for is one to send")
+        world.env.CaerdonToons:SetProfessionMode("Dorn", "Cooking", "known")
+        Equal(world.Status(WOLF), "send", "any use: one the other toon knows a recipe for is one to send, where it keeps all it knows")
         Equal(world.TooltipLines(WOLF), "(mail) Dorn => Cooking 100, no skill", "any use: and the tooltip says which kind of use")
         Check(world.rowGreen == false, "any use: in gray")
         Equal(world.TooltipLines(BOAR), "(mail) Dorn => Cooking 100", "any use: a toon that gets skill is named once")
         Check(world.rowGreen == true, "any use: in green")
-        iconConfig.IngredientsForOtherToons = "skill"
+        world.env.CaerdonToons:SetProfessionMode("Dorn", "Cooking", nil)
 
         -- The option off: other toons are not looked at.
         iconConfig.ShowIngredientsForOtherToons = false
@@ -1106,15 +1115,14 @@ return function(H, S)
             local toons = world.env.CaerdonToons
             local realmKey = world.env.CaerdonAPI:GetRealmKey()
             local own = world.env.UnitName("player")
-            iconConfig.IngredientsForOtherToons = "any"
-            world.env.CaerdonWardrobe:RefreshItems("test")
+            toons:SetProfessionMode("Dorn", "Cooking", "known")
             Equal(world.Status(WOLF), "send", "forget: before, an ingredient the toon uses is one to send")
             rawset(world.env, "CaerdonLedgerData", { [realmKey] = { Dorn = { bags = { [PATTERN] = 1 }, mail = {}, sent = {} },
                 [own] = { bags = {}, bank = {}, mail = {}, asked = {}, sent = {} } } })
             rawset(world.env, "CaerdonLearnerData", { [realmKey] = { Dorn = { answers = { [BOOK] = "own" }, spells = {} } } })
-            toons:SetProfessionCounted("Dorn", "Cooking", false)
-            toons:SetProfessionCounted("Dorn", "Cooking", true)
-            toons:SetProfessionCounted("Dorn", "Fishing", false)
+            toons:SetProfessionMode("Dorn", "Cooking", "none")
+            toons:SetProfessionMode("Dorn", "Cooking", nil)
+            toons:SetProfessionMode("Dorn", "Fishing", "none")
             Equal(toons:Forget(own), 0, "forget: the toon that is played is never forgotten")
             Check(world.env.CaerdonRecipeData[realmKey][own] ~= nil and world.env.CaerdonLedgerData[realmKey][own] ~= nil,
                 "forget: and its records stay")
@@ -1134,9 +1142,224 @@ return function(H, S)
             Equal(world.env.CaerdonLearners:GetSavedAnswers(BOOK), nil, "forget: nor is it one that could learn a book")
             Equal(toons:Forget("Dorn"), 0, "forget: a toon nothing is saved about is not forgotten twice")
             Equal(world.reasons.toons, before + 1, "forget: and refreshes nothing")
-            iconConfig.IngredientsForOtherToons = "skill"
         end
         world.Errors("send")
+
+        -- Which recipes count (CaerdonToons' modes, the Toons page), on a toon of its own:
+        -- a cook at the cap, where no recipe gives a point.
+        do
+            local PIE, BROTH, STOCK, FEAST = 9011, 9012, 9013, 9014
+            local BONE, HERB, STOCKPOT, TRUFFLE, ROOT = 970021, 970022, 970023, 970024, 970025
+            for itemID, name in pairs({ [BONE] = "Old Bone", [HERB] = "Kitchen Herb", [STOCKPOT] = "Pot of Stock",
+                [TRUFFLE] = "Truffle", [ROOT] = "Bitter Root" }) do
+                ITEMS[itemID] = Goods(name)
+            end
+            local capped = Start({ flavor = "forever", label = "modes", tooltip = true })
+            capped.rank, capped.cap = 225, 225
+            capped.recipes = {
+                -- Known and not gray at the cap: one of its best.
+                [PIE] = { name = "Truffle Pie", learned = true, difficulty = GREEN, canSkillUp = false, skillUps = 1,
+                    trivial = 240, slots = { Slot({ TRUFFLE }, 1), Slot({ STOCKPOT }, 1) } },
+                -- Not learned and not gray: nothing it can make, and no skill to gain by it.
+                [FEAST] = { name = "Root Feast", learned = false, difficulty = ORANGE, canSkillUp = false, skillUps = 1,
+                    trivial = 260, slots = { Slot({ ROOT }, 2) } },
+                -- Known and gray.
+                [BROTH] = { name = "Herb Broth", learned = true, difficulty = GRAY, canSkillUp = false, skillUps = 1,
+                    trivial = 90, slots = { Slot({ HERB }, 1) } },
+                -- Known and gray, and it makes what the pie takes.
+                [STOCK] = { name = "Pot of Stock", learned = true, difficulty = GRAY, canSkillUp = false, skillUps = 1,
+                    trivial = 60, output = STOCKPOT, slots = { Slot({ BONE }, 3) } },
+            }
+            capped.listed = { PIE, FEAST, BROTH, STOCK }
+            capped.Open()
+            local toons = capped.env.CaerdonToons
+            local own = capped.env.UnitName("player")
+            local saved = capped.Saved().Cooking
+            Equal(saved.version, 2, "modes: a recording says which version it is")
+            Equal(saved.recipes[STOCK].output, STOCKPOT, "modes: it has what a recipe makes")
+            Equal(saved.recipes[PIE].output, false, "modes: and that a recipe makes no item the client names")
+            Equal(saved.recipes[PIE].favorite, nil, "modes: no recipe is a favorite yet")
+            local function Uses(itemID)
+                local info = capped.Info(itemID)
+                if not info or #info.recipes == 0 then
+                    return "no recipe"
+                end
+                return info.hasUse and "use" or info.isOutgrown and "none counts" or "undecided"
+            end
+            local function All()
+                return string.format("truffle %s, root %s, herb %s, bone %s", Uses(TRUFFLE), Uses(ROOT), Uses(HERB), Uses(BONE))
+            end
+            Equal(toons:GetOwnProfessionMode("Cooking"), "auto", "modes: nothing chosen is the first mode")
+            Equal(All(), "truffle use, root none counts, herb none counts, bone use",
+                "auto at the cap: what it knows that is not gray, and what makes an ingredient of that")
+            local info = capped.Info(ROOT)
+            Equal(info.recipes[1].state, "capped", "auto at the cap: a recipe that is not gray gives no skill there")
+            Equal(info.recipes[1].reading, "not learned, gray from rank 260, no skill at the cap of 225", "auto at the cap: which the reading says")
+            Equal(capped.Info(BONE).recipes[1].reading, "known, gray from rank 60; makes an ingredient of Truffle Pie",
+                "auto at the cap: a recipe that makes an ingredient says what for")
+            Equal(capped.Info(BONE).recipes[1].feeds, "Truffle Pie", "auto at the cap: by its name")
+            Equal(capped.Status(ROOT), "sellable", "auto at the cap: what only a recipe it has not learned takes is one to sell")
+            Equal(capped.Status(TRUFFLE), "", "auto at the cap: what one of its best takes is kept")
+            Equal(capped.Status(BONE), "", "auto at the cap: and so is what makes its ingredient")
+            Check(Has(capped.Section(BONE), "    - Cooking: Pot of Stock (recipe 9013) x3: counts: known, gray from rank 60; makes an ingredient of Truffle Pie"),
+                "auto at the cap: the export says why it counts (" .. tostring(capped.Section(BONE)) .. ")")
+            Check(Has(capped.Section(ROOT), "  Recipes That Count (Toons page): Cooking: auto"), "auto at the cap: and the mode")
+            -- Below the cap the same recipes give skill, learned or not.
+            capped.cap = 300
+            capped.env.CaerdonWardrobe:RefreshItems("test")
+            Equal(All(), "truffle use, root use, herb none counts, bone use", "auto below the cap: what would give skill, learned or not")
+            Equal(capped.Info(ROOT).recipes[1].state, "skill", "auto below the cap: a recipe not learned would give skill")
+            capped.cap = 225
+            capped.env.CaerdonWardrobe:RefreshItems("test")
+            Equal(Uses(ROOT), "none counts", "auto: and at the cap again it does not")
+            Check(Has(capped.Section(ROOT), ", at a cap of 225, the last by its list (no recipe is gray from 300 or above)"),
+                "auto at the cap: the export says the cap is read as the last (" .. tostring(capped.Section(ROOT)) .. ")")
+            -- A cap the toon can still have raised: the list has a recipe for a rank the cap
+            -- does not reach, which is one that turns gray a step of the ranks above it. The
+            -- toon is read as one that is leveling.
+            local GRAND, PEPPER = 9015, 970026
+            ITEMS[PEPPER] = Goods("Far Pepper")
+            capped.recipes[GRAND] = { name = "Grand Roast", learned = false, difficulty = ORANGE, canSkillUp = false, skillUps = 1,
+                trivial = 299, slots = { Slot({ PEPPER }, 1) } }
+            capped.listed = { PIE, FEAST, BROTH, STOCK, GRAND }
+            capped.Open()
+            Equal(Uses(ROOT), "none counts", "a cap to raise: a recipe gray from less than a step above the cap says nothing")
+            capped.recipes[GRAND].trivial = 300
+            capped.Open()
+            Equal(All(), "truffle use, root use, herb none counts, bone use",
+                "a cap to raise: what would give skill once it is raised counts, learned or not")
+            Equal(capped.Info(ROOT).recipes[1].state, "skill", "a cap to raise: a recipe that is not gray is read as giving skill")
+            Equal(capped.Info(ROOT).recipes[1].reading, "not learned, would give skill until rank 260 once the cap of 225 is raised",
+                "a cap to raise: which the reading says")
+            Equal(capped.Info(HERB).recipes[1].state, "gray", "a cap to raise: a gray recipe is gray")
+            Equal(capped.Status(ROOT), "", "a cap to raise: what a recipe still to learn takes is kept")
+            Check(Has(capped.Section(ROOT), ", at a cap of 225 that can still be raised (a recipe is gray from 300 or above)"),
+                "a cap to raise: the export says so (" .. tostring(capped.Section(ROOT)) .. ")")
+            capped.recipes[GRAND] = nil
+            capped.listed = { PIE, FEAST, BROTH, STOCK }
+            capped.Open()
+            Equal(Uses(ROOT), "none counts", "a cap to raise: a list without such a recipe is at its last cap again")
+            -- The other modes.
+            local before = capped.reasons.toons or 0
+            toons:SetProfessionMode(own, "Cooking", "known")
+            Equal(capped.reasons.toons, before + 1, "modes: a choice judges the icons again once")
+            Equal(All(), "truffle use, root none counts, herb use, bone use", "known: every recipe it knows, gray or not")
+            toons:SetProfessionMode(own, "Cooking", "all")
+            Equal(All(), "truffle use, root use, herb use, bone use", "all: every recipe of the list, known or not")
+            toons:SetProfessionMode(own, "Cooking", "autoFavorites")
+            Equal(All(), "truffle none counts, root none counts, herb none counts, bone none counts",
+                "leveling, then its favorites, at the cap: nothing while it has no favorite")
+            capped.cap = 300
+            capped.env.CaerdonWardrobe:RefreshItems("test")
+            Equal(All(), "truffle use, root use, herb none counts, bone use",
+                "leveling, then its favorites, below the cap: what would give skill, learned or not")
+            capped.cap = 225
+            capped.env.CaerdonWardrobe:RefreshItems("test")
+            -- A mode there was once (the recipes it knows that are not gray), still saved: it
+            -- is the first mode, which is what it was at the cap.
+            local ownRecord = capped.env.CaerdonToonData[capped.env.CaerdonAPI:GetRealmKey()][own]
+            ownRecord.keeps.Cooking = "best"
+            capped.env.CaerdonWardrobe:RefreshItems("test")
+            Equal(toons:GetOwnProfessionMode("Cooking"), "auto", "a mode there was once: read as leveling, then its best")
+            Equal(All(), "truffle use, root none counts, herb none counts, bone use", "a mode there was once: and judged so")
+            -- Nothing chosen: the player's default says it, and a change of it judges anew.
+            toons:SetProfessionMode(own, "Cooking", nil)
+            Equal(toons:GetProfessionChoice(own, "Cooking"), nil, "default: a choice taken back is none")
+            Equal(All(), "truffle use, root none counts, herb none counts, bone use", "default: the first mode until the player changes it")
+            before = capped.reasons.toons or 0
+            capped.env.CaerdonWardrobeConfig.Toons.DefaultMode = "known"
+            toons:OnDefaultModeChanged()
+            Equal(capped.reasons.toons, before + 1, "default: a change of it judges the icons again once")
+            Equal(All(), "truffle use, root none counts, herb use, bone use", "default: a profession nothing was chosen for goes by it")
+            Check(Has(capped.Section(ROOT), "  Recipes That Count (Toons page): Cooking: known (the default)"),
+                "default: the export says the mode is the default's (" .. tostring(capped.Section(ROOT)) .. ")")
+            capped.env.CaerdonWardrobeConfig.Toons.DefaultMode = "auto"
+            toons:OnDefaultModeChanged()
+            toons:SetProfessionMode(own, "Cooking", "favorites")
+            Equal(All(), "truffle none counts, root none counts, herb none counts, bone none counts", "favorites: none yet, so nothing")
+            -- A favorite, marked in the recipe list: the client says so with the recipe.
+            before = capped.reasons["recipes recorded"] or 0
+            capped.recipes[BROTH].favorite = true
+            capped.client:Fire("TRADE_SKILL_FAVORITES_CHANGED", true, BROTH)
+            Equal(capped.Saved().Cooking.recipes[BROTH].favorite, true, "favorites: a recipe marked in the list is saved as one")
+            Equal(capped.reasons["recipes recorded"], before + 1, "favorites: and the icons are judged again")
+            Equal(All(), "truffle none counts, root none counts, herb use, bone none counts", "favorites: only what a favorite takes")
+            Equal(capped.Info(HERB).recipes[1].reading, "known, gray from rank 90; a favorite", "favorites: the reading says so")
+            toons:SetProfessionMode(own, "Cooking", "autoFavorites")
+            Equal(All(), "truffle none counts, root none counts, herb use, bone none counts",
+                "leveling, then its favorites, at the cap: only what a favorite takes")
+            toons:SetProfessionMode(own, "Cooking", "auto")
+            Equal(All(), "truffle use, root none counts, herb use, bone use", "favorites: a favorite counts with the other modes too")
+            capped.recipes[FEAST].favorite = true
+            capped.client:Fire("TRADE_SKILL_FAVORITES_CHANGED", true, FEAST)
+            Equal(Uses(ROOT), "use", "favorites: one it has not learned as well")
+            toons:SetProfessionMode(own, "Cooking", "none")
+            Equal(All(), "truffle no recipe, root no recipe, herb no recipe, bone no recipe", "none: not even a favorite")
+            Equal(#capped.Info(HERB).setAside, 1, "none: its recipes are named as ones that count for nothing")
+            toons:SetProfessionMode(own, "Cooking", "auto")
+            capped.client:Fire("TRADE_SKILL_FAVORITES_CHANGED", false, BROTH)
+            Equal(capped.Saved().Cooking.recipes[BROTH].favorite, nil, "favorites: one no longer marked is none")
+            Equal(Uses(HERB), "none counts", "favorites: and counts no more")
+            -- The window opened again reads the favorites with the list, and no schematic twice.
+            local asked = capped.schematicsAsked
+            capped.Open()
+            Equal(capped.schematicsAsked, asked, "modes: a recording of this version and build keeps what its recipes take and make")
+            Equal(capped.Saved().Cooking.recipes[FEAST].favorite, true, "favorites: the list says which they are when it is read")
+            capped.Errors("modes")
+        end
+
+        -- The same for another toon: what is sent to it follows its mode, its cap and its
+        -- favorites, from its saved data alone.
+        do
+            local realm = "Farrealm"
+            local function Other(mode, rank, cap, recordedRank, farGrayFrom)
+                local saved = { globalRecipeNameToID = {}, [realm] = { Dorn = { knownRecipes = {}, scannedProfessions = {}, tools = {},
+                    recipes = { Cooking = { skillLine = COOKING, rank = recordedRank or rank, maxRank = cap, line = "Cooking",
+                        complete = true, build = "70938", version = 2, recipes = {
+                            [STEAK] = { name = "Wolf Steak", learned = true, difficulty = GREEN, canSkillUp = true,
+                                maxTrivialLevel = 240, reagents = { [WOLF] = 1 } },
+                            [CAKE] = { name = "Spider Cake", learned = false, difficulty = ORANGE, canSkillUp = true,
+                                maxTrivialLevel = 260, reagents = { [SPIDER] = 2 } },
+                            [ROAST] = { name = "Roasted Boar", learned = true, difficulty = GRAY, canSkillUp = true,
+                                maxTrivialLevel = 90, favorite = mode == "favorite" or nil, reagents = { [BOAR] = 1 } },
+                            -- A recipe for a rank far above, where the list is to have one.
+                            [9499] = farGrayFrom and { name = "Far Dish", learned = false, difficulty = ORANGE, canSkillUp = false,
+                                maxTrivialLevel = farGrayFrom, reagents = { [SPICE] = 1 } } or nil,
+                        } } } } } }
+                local professions = { [realm] = { Dorn = { Cooking = { childSkillLines = { Cooking = { skillLevel = rank } } } } } }
+                local there = Start({ flavor = "forever", label = "other " .. mode, saved = saved, professions = professions })
+                if mode ~= "auto" and mode ~= "favorite" then
+                    there.env.CaerdonToons:SetProfessionMode("Dorn", "Cooking", mode)
+                end
+                local function Wanted(itemID)
+                    local info = there.Info(itemID)
+                    local who = info and info.wantedBy[1]
+                    return who and (who.givesSkill and "skill" or "no skill") or "-"
+                end
+                local result = string.format("wolf %s, spider %s, boar %s", Wanted(WOLF), Wanted(SPIDER), Wanted(BOAR))
+                there.Errors("other " .. mode)
+                return result, there
+            end
+            Equal(Other("auto", 200, 300), "wolf skill, spider skill, boar -", "other toon, leveling: what would give it skill, learned or not")
+            local atCap, there = Other("auto", 225, 225)
+            Equal(atCap, "wolf no skill, spider -, boar -", "other toon, at its cap: what it knows that is not gray")
+            Equal(there.Status(WOLF), "send", "other toon, at its cap: which is one to send")
+            Equal(there.Status(SPIDER), "", "other toon, at its cap: what only a recipe it has not learned takes is not")
+            Equal(Other("auto", 226, 225, 225), "wolf skill, spider skill, boar -",
+                "other toon: a cap older than its rank is not its cap (it trained the next and was not recorded since)")
+            Equal(Other("auto", 225, 225, nil, 300), "wolf skill, spider skill, boar -",
+                "other toon, at a cap it can still have raised (its list has a recipe gray from a step above): read as leveling")
+            Equal(Other("auto", 225, 225, nil, 299), "wolf no skill, spider -, boar -",
+                "other toon: a recipe gray from less than a step above its cap leaves the cap its last")
+            Equal(Other("favorite", 225, 225), "wolf no skill, spider -, boar no skill", "other toon: its favorite counts with what its mode keeps")
+            Equal(Other("favorites", 225, 225), "wolf -, spider -, boar -", "other toon, favorites alone: nothing while it has none")
+            Equal(Other("known", 200, 300), "wolf skill, spider -, boar no skill", "other toon, every recipe it knows")
+            Equal(Other("autoFavorites", 200, 300), "wolf skill, spider skill, boar -",
+                "other toon, leveling, then its favorites: what would give it skill while it is leveling")
+            Equal(Other("autoFavorites", 225, 225), "wolf -, spider -, boar -", "other toon, leveling, then its favorites: nothing at its cap without one")
+            Equal(Other("all", 225, 225), "wolf no skill, spider no skill, boar no skill", "other toon, every recipe")
+            Equal(Other("none", 200, 300), "wolf -, spider -, boar -", "other toon, nothing")
+        end
 
         -- AllTheThings' word on what vendors everywhere sell: its list. Alone, as on retail
         -- and for a WoW Forever player without QuestieDB.

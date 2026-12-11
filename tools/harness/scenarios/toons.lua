@@ -1,22 +1,24 @@
 -- The player's toons on the realm (CaerdonToons.lua) and their settings page (config/Toons.lua).
 --
--- A toon's profession counts until the player sets it aside, and a toon is kept until the
--- player has it forgotten. Both are said on the Toons page, of any toon, from any toon, and
--- saved for the account by realm and toon (CaerdonToonData). Here:
+-- Which recipes of a toon's profession count is the player's choice, and a toon is kept until
+-- the player has it forgotten. Both are said on the Toons page, of any toon, from any toon,
+-- and saved for the account by realm and toon (CaerdonToonData). Here:
 --   1. The list: every toon some saved table has a record of, the played one first, each with
 --      the professions its saved ranks name. One it dropped is not listed, one of several
 --      skill lines has no rank of its own, and a toon with a recording and no saved rank has
 --      the rank of its recording.
---   2. The page has a block per toon: its name, a switch per profession, and a button to
---      forget it. The played toon has no button.
---   3. A click on a switch writes the choice for that toon and refreshes the icons once. It
---      does not touch the player's settings or the played toon's own.
+--   2. The page has a block per toon: its name, a row per profession with a dropdown and
+--      the profession's favorites under it, and a button to forget it. The played toon has
+--      no button.
+--   3. A choice in a dropdown is written for that toon and refreshes the icons once. It does
+--      not touch the player's settings or the played toon's own. What was saved before there
+--      were choices (a profession set aside) reads as "Nothing".
 --   4. The button asks first. Only the answer removes the toon, from every table and from
 --      the page, which is then as much shorter.
 --
 -- What the choice does to an ingredient and to a recipe is scenarios/ingredients.lua.
 --
--- The frames are the harness's, with a checkbox's state and text added as in
+-- The frames are the harness's, with a dropdown's text added and its menu kept as in
 -- scenarios/character-settings.lua. Real text widths, wrapping and the page's look are not
 -- in it, and neither is the client's dialog: the scenario answers it.
 --
@@ -49,9 +51,10 @@ return function(H, S)
         return true
     end
 
-    local function Recording(rank)
+    -- version: 2 for a recording that says which recipes are favorites.
+    local function Recording(rank, version, recipes)
         return { skillLine = COOKING, rank = rank, maxRank = 225, line = "Cooking", complete = true, build = "70938",
-            recipes = {} }
+            version = version, recipes = recipes or {} }
     end
     local function Recipes(recipes)
         return { knownRecipes = {}, scannedProfessions = {}, tools = {}, recipes = recipes or {} }
@@ -59,7 +62,7 @@ return function(H, S)
 
     local function Start(flavor)
         local game = H.StockGame(TOON, {})
-        local world = { game = game, refreshes = {}, details = {}, registrants = {}, popups = {} }
+        local world = { game = game, refreshes = {}, details = {}, registrants = {}, popups = {}, menu = {} }
         local professions = { { "Cooking", COOKING, 150 }, { "First Aid", FIRST_AID, 225 } }
         game:Set("GetProfessions", function() return 1, 2 end)
         game:Set("GetProfessionInfo", function(index)
@@ -73,15 +76,24 @@ return function(H, S)
             world.registrants[#world.registrants + 1] = registrant
         end)
         game:Set("PlaySound", function() end)
+        game:Set("UIDropDownMenu_SetWidth", function() end)
+        game:Set("UIDropDownMenu_CreateInfo", function() return {} end)
+        game:Set("UIDropDownMenu_AddButton", function(info) world.menu[#world.menu + 1] = info end)
         world.tooltip = { lines = {} }
         game:Set("GameTooltip", {
             SetOwner = function(_, owner) world.tooltip.owner, world.tooltip.lines = owner, {} end,
             GetOwner = function() return world.tooltip.owner end,
             SetText = function(_, text) world.tooltip.title = text end,
+            SetHyperlink = function(_, link) world.tooltip.link = link end,
             AddLine = function(_, text) table.insert(world.tooltip.lines, text) end,
             Show = function() end,
             Hide = function() world.tooltip.owner = nil end,
         })
+        -- The client's answer to a click on a link, as far as being handed one.
+        world.clicks = {}
+        game:Set("SetItemRef", function(link, text, button)
+            world.clicks[#world.clicks + 1] = { link = link, text = text, button = button }
+        end)
         game:Set("SOUNDKIT", { IG_MAINMENU_OPTION_CHECKBOX_ON = 856, IG_MAINMENU_OPTION_CHECKBOX_OFF = 857 })
         -- The client's dialog, as far as being asked: the scenario gives the answer.
         game:Set("StaticPopup_Show", function(which, text, _, data)
@@ -97,12 +109,7 @@ return function(H, S)
         local newFrame = env.CreateFrame
         rawset(env, "CreateFrame", function(frameType, name, parent, template)
             local frame = newFrame(frameType, name, parent, template)
-            if frameType == "CheckButton" then
-                local checked, enabled = false, true
-                rawset(frame, "SetChecked", function(_, value) checked = value and true or false end)
-                rawset(frame, "GetChecked", function() return checked end)
-                rawset(frame, "SetEnabled", function(_, value) enabled = value and true or false end)
-                rawset(frame, "IsEnabled", function() return enabled end)
+            if template == "UIDropDownMenuTemplate" then
                 rawset(frame, "Text", newFrame("FontString", nil, frame))
             end
             return frame
@@ -126,7 +133,11 @@ return function(H, S)
             Mira = { Tailoring = { skillLevel = 0, childSkillLines = { ["Outland Tailoring"] = { skillLevel = 30 } } } },
         } })
         rawset(env, "CaerdonRecipeData", { globalRecipeNameToID = {}, Farrealm = {
-            Dorn = Recipes({ Cooking = Recording(90) }),
+            Dorn = Recipes({ Cooking = Recording(90, 2, {
+                [9001] = { name = "Wolf Steak", learned = true, favorite = true, reagents = {} },
+                [9002] = { name = "Boar Ribs", learned = true, reagents = {} },
+                [9003] = { name = "Clam Bake", learned = false, favorite = true, reagents = {} },
+            }) }),
             Vex = Recipes({ Cooking = Recording(40) }),
         } })
         rawset(env, "CaerdonLedgerData", { Farrealm = { Olaf = { bags = {}, bank = {}, mail = {}, sent = {}, asked = {} } } })
@@ -178,7 +189,7 @@ return function(H, S)
                 local professions = {}
                 for _, profession in ipairs(toon.professions) do
                     professions[#professions + 1] = profession.name .. "=" .. tostring(profession.rank) ..
-                        (profession.counts and "" or " aside")
+                        (profession.mode ~= "auto" and (" " .. profession.mode) or "") .. (profession.counts and "" or " aside")
                 end
                 parts[#parts + 1] = toon.name .. (toon.isPlayer and "*" or "") .. "[" .. table.concat(professions, ",") .. "]"
             end
@@ -207,27 +218,48 @@ return function(H, S)
             end
             return nil
         end
-        local function Switches(block)
+        local function Rows(block)
             local parts = {}
-            for _, check in ipairs(block.checks) do
-                if check:IsShown() then
-                    parts[#parts + 1] = tostring(check.label:GetText()) .. (check:GetChecked() and " on" or " off")
+            for _, row in ipairs(block.rows) do
+                if row:IsShown() then
+                    parts[#parts + 1] = tostring(row.name:GetText()) .. ": " .. tostring(row.text:GetText())
                 end
             end
             return table.concat(parts, ", ")
         end
-        local function Switch(block, text)
-            for _, check in ipairs(block.checks) do
-                if check:IsShown() and check.label:GetText() == text then
-                    return check
+        local function Row(block, text)
+            for _, row in ipairs(block.rows) do
+                if row:IsShown() and row.name:GetText() == text then
+                    return row
                 end
             end
             return nil
         end
-        local function Click(check, checked)
+        local function Note(row)
+            return row.note:IsShown() and row.note:GetText() or nil
+        end
+        -- The dropdown's menu as it opens, and a click on one of its entries.
+        local function Menu(row)
+            world.menu = {}
+            row.dropdown.initialize()
+            return world.menu
+        end
+        local function Titles(menu)
+            local parts = {}
+            for _, entry in ipairs(menu) do
+                parts[#parts + 1] = entry.text .. (entry.checked and "*" or "")
+            end
+            return table.concat(parts, " | ")
+        end
+        local function Choose(row, title)
             world.refreshes, world.details = {}, {}
-            check:SetChecked(checked)
-            check:GetScript("OnClick")(check)
+            for _, entry in ipairs(Menu(row)) do
+                if entry.text == title then
+                    entry.func()
+                    return true
+                end
+            end
+            return false
         end
         local function Hover(control)
             control:GetScript("OnEnter")(control)
@@ -243,53 +275,156 @@ return function(H, S)
         Equal(Blocks()[1].title:GetText(), "Zzyxa  (this toon)", Label("page: the played toon first, and named as that"))
         local own, dorn, mira, olaf, vex = Block("Zzyxa  (this toon)"), Block("Dorn"), Block("Mira"), Block("Olaf"), Block("Vex")
         Check(own and dorn and mira and olaf and vex, Label("page: each toon by its name"))
-        Equal(Switches(own), "Cooking (150) on, First Aid (225) on", Label("page: a switch per profession with its rank, on"))
-        Equal(Switches(dorn), "Cooking (100) on, Tailoring (80) on", Label("page: another toon's, without the one it dropped"))
-        Equal(Switches(mira), "Tailoring on", Label("page: no rank where the profession has none of its own"))
-        Equal(Switches(vex), "Cooking (40) on", Label("page: the rank of its recording where no rank is saved"))
-        Equal(Switches(olaf), "", Label("page: no switch for a toon without a profession"))
+        Equal(Rows(own), "Cooking (150): Default: Leveling, then its best, First Aid (225): Default: Leveling, then its best",
+            Label("page: a row per profession with its rank, and nothing chosen"))
+        Equal(Rows(dorn), "Cooking (100): Default: Leveling, then its best, Tailoring (80): Default: Leveling, then its best",
+            Label("page: another toon's, without the one it dropped"))
+        Equal(Rows(mira), "Tailoring: Default: Leveling, then its best", Label("page: no rank where the profession has none of its own"))
+        Equal(Rows(vex), "Cooking (40): Default: Leveling, then its best", Label("page: the rank of its recording where no rank is saved"))
+        Equal(Rows(olaf), "", Label("page: no row for a toon without a profession"))
         Check(olaf.note:IsShown() and olaf.note:GetText() == "No professions recorded.", Label("page: which the block says"))
         Check(not dorn.note:IsShown(), Label("page: and no such line where there are some"))
         Check(not own.button:IsShown(), Label("page: the played toon cannot be forgotten"))
         Check(dorn.button:IsShown() and olaf.button:IsShown() and dorn.button:GetText() == "Forget",
             Label("page: every other toon has the button"))
         Check(not Blocks()[1].line:IsShown() and Blocks()[2].line:IsShown(), Label("page: a line between the blocks"))
-        local cooking = Switch(dorn, "Cooking (100)")
-        Check(Says(Hover(cooking), "Unticked: Cooking counts for nothing for Dorn."),
-            Label("page: a switch's tooltip says what it does, for that toon"))
+        -- A profession's favorites, as its recording has them.
+        local cooking = Row(dorn, "Cooking (100)")
+        Equal(Note(cooking), "Favorites: |cffffd000|Henchant:9003|h[Clam Bake]|h|r, |cffffd000|Henchant:9001|h[Wolf Steak]|h|r",
+            Label("page: a profession's favorites are named under it, learned or not, each a link to its recipe"))
+        Equal(Same(toons:GetToons()[2].professions[1].favorites,
+            { { name = "Clam Bake", recipeID = 9003 }, { name = "Wolf Steak", recipeID = 9001 } }), true,
+            Label("page: from the names and recipe IDs of the recording, by name"))
+        -- A link is the game's: its tooltip while the pointer is on it, a click the client's.
+        cooking:GetScript("OnHyperlinkEnter")(cooking, "enchant:9003", "|Henchant:9003|h[Clam Bake]|h")
+        Check(world.tooltip.owner == cooking and world.tooltip.link == "enchant:9003",
+            Label("page: the pointer on a favorite shows that recipe's tooltip"))
+        cooking:GetScript("OnHyperlinkLeave")(cooking)
+        Equal(world.tooltip.owner, nil, Label("page: which goes when the pointer leaves it"))
+        cooking:GetScript("OnHyperlinkClick")(cooking, "enchant:9003", "|Henchant:9003|h[Clam Bake]|h", "LeftButton")
+        Equal(#world.clicks, 1, Label("page: a click on a favorite is handed to the client once"))
+        Check(Same(world.clicks[1], { link = "enchant:9003", text = "|Henchant:9003|h[Clam Bake]|h", button = "LeftButton" }),
+            Label("page: as the link, its text and the button"))
+        Equal(Note(Row(dorn, "Tailoring (80)")), "Open its Tailoring window once on Dorn to read its recipes and favorites.",
+            Label("page: a profession never recorded says how its recipes get read"))
+        Equal(Note(Row(vex, "Cooking (40)")), "Open its Cooking window once on Vex to read its recipes and favorites.",
+            Label("page: and so does one recorded before favorites were"))
+        Equal(Note(Row(own, "Cooking (150)")), "Open the Cooking window once to read its recipes and favorites.",
+            Label("page: the played toon's in its own words"))
+        Equal(Titles(Menu(cooking)), "Default: Leveling, then its best* | Leveling, then its best | Leveling, then its favorites | " ..
+            "Every recipe it knows | Every recipe, known or not | Only its favorites | Nothing",
+            Label("page: the dropdown has the default and every choice, the one in use ticked"))
+        Check(Says(world.menu[7].tooltipText, "The profession counts for nothing"), Label("page: each with what it means"))
+        Check(Says(world.menu[1].tooltipText, "Follows the default at the top of this page"), Label("page: the first being no choice of its own"))
         Check(Says(Hover(olaf.button), "Removes everything this addon has saved about Olaf"),
-            Label("page: and the button's what is removed"))
+            Label("page: and the button's tooltip says what is removed"))
 
-        -- 3. A click on a switch.
+        -- 3. A choice in a dropdown.
         local configBefore = H.DeepCopy(env.CaerdonWardrobeConfig)
-        Click(cooking, false)
-        Equal(env.CaerdonToonData.Farrealm.Dorn.setAside.Cooking, true, Label("click: the choice is saved for that toon, by realm"))
-        Equal(table.concat(world.refreshes, ","), "toons", Label("click: with one refresh"))
-        Equal(world.details[1], "Dorn's Cooking set aside", Label("click: that names the choice"))
-        Check(Same(configBefore, env.CaerdonWardrobeConfig), Label("click: the player's settings are as they were"))
-        Equal(env.CaerdonWardrobeCharacterConfig, nil, Label("click: and nothing is written for the played toon alone"))
-        Equal(toons:CountsProfession("Dorn", "Cooking"), false, Label("click: the profession no longer counts"))
-        Equal(toons:CountsProfession("Dorn", "Tailoring"), true, Label("click: its other one does"))
-        Equal(toons:CountsProfession("Vex", "Cooking"), true, Label("click: and so does another toon's of that name"))
-        Equal(table.concat(toons:GetToonsSettingAside("Cooking"), ","), "Dorn", Label("click: the toons that set it aside are named"))
-        -- The page shows what is saved each time it is displayed.
+        Check(Choose(cooking, "Nothing"), Label("choice: the menu has it"))
+        Equal(env.CaerdonToonData.Farrealm.Dorn.keeps.Cooking, "none", Label("choice: it is saved for that toon, by realm"))
+        Equal(table.concat(world.refreshes, ","), "toons", Label("choice: with one refresh"))
+        Equal(world.details[1], "Dorn's Cooking: none", Label("choice: that names it"))
+        Check(Same(configBefore, env.CaerdonWardrobeConfig), Label("choice: the player's settings are as they were"))
+        Equal(env.CaerdonWardrobeCharacterConfig, nil, Label("choice: and nothing is written for the played toon alone"))
+        Equal(toons:CountsProfession("Dorn", "Cooking"), false, Label("choice: the profession no longer counts"))
+        Equal(toons:CountsProfession("Dorn", "Tailoring"), true, Label("choice: its other one does"))
+        Equal(toons:CountsProfession("Vex", "Cooking"), true, Label("choice: and so does another toon's of that name"))
+        Equal(table.concat(toons:GetToonsSettingAside("Cooking"), ","), "Dorn", Label("choice: the toons it counts for nothing for are named"))
+        Equal(table.concat(toons:GetSetAside("Dorn"), ","), "Cooking", Label("choice: and a toon's such professions"))
+        -- The page shows it at once, and again each time it is displayed.
+        Equal(Rows(Block("Dorn")), "Cooking (100): Nothing, Tailoring (80): Default: Leveling, then its best", Label("choice: the page shows it"))
+        Equal(Note(Row(Block("Dorn"), "Cooking (100)")), nil, Label("choice: no favorites are named for a profession that counts for nothing"))
         world.page.OnRefresh()
-        Equal(Switches(Block("Dorn")), "Cooking (100) off, Tailoring (80) on", Label("click: the page shows the choice when it is next displayed"))
+        Equal(Rows(Block("Dorn")), "Cooking (100): Nothing, Tailoring (80): Default: Leveling, then its best",
+            Label("choice: and when it is next displayed"))
+        Equal(Titles(Menu(Row(Block("Dorn"), "Cooking (100)"))):find("Nothing*", 1, true) ~= nil, true, Label("choice: ticked in the menu"))
+        Check(Choose(Row(Block("Dorn"), "Cooking (100)"), "Only its favorites"), Label("choice: another one"))
+        Equal(env.CaerdonToonData.Farrealm.Dorn.keeps.Cooking, "favorites", Label("choice: replaces the one before"))
+        Equal(toons:GetProfessionMode("Dorn", "Cooking"), "favorites", Label("choice: and is read as that"))
+        Equal(toons:CountsProfession("Dorn", "Cooking"), true, Label("choice: a profession with any other choice counts"))
+        Equal(world.details[1], "Dorn's Cooking: favorites", Label("choice: the refresh names it"))
+        Check(Choose(Row(Block("Vex"), "Cooking (40)"), "Only its favorites"), Label("choice: for a toon whose favorites are not read"))
+        Equal(Note(Row(Block("Vex"), "Cooking (40)")), "Open its Cooking window once on Vex to read its recipes and favorites.",
+            Label("choice: the page still says how they get read"))
+        Check(Choose(Row(Block("Vex"), "Cooking (40)"), "Default: Leveling, then its best"), Label("choice: back to the first"))
+        Equal(env.CaerdonToonData.Farrealm.Vex, nil, Label("choice: the first choice leaves nothing saved"))
         -- The played toon's own profession, from its own block.
-        Click(Switch(own, "First Aid (225)"), false)
-        Equal(env.CaerdonToonData.Farrealm.Zzyxa.setAside["First Aid"], true, Label("click: the played toon's is saved the same way"))
-        Equal(toons:CountsOwnProfession("First Aid"), false, Label("click: and read as its own"))
-        Equal(table.concat(toons:GetToonsSettingAside("First Aid"), ","), "", Label("click: it is not one of the other toons"))
-        Click(Switch(own, "First Aid (225)"), true)
-        Equal(env.CaerdonToonData.Farrealm.Zzyxa, nil, Label("click: switched on again, nothing is left of the choice"))
-        Click(Switch(Block("Dorn"), "Cooking (100)"), true)
-        Equal(next(env.CaerdonToonData.Farrealm), nil, Label("click: for either toon"))
-        Equal(table.concat(world.refreshes, ","), "toons", Label("click: each with its one refresh"))
-        -- Saved data that is no table reads as "counts" and is replaced by the first choice.
+        Check(Choose(Row(own, "First Aid (225)"), "Nothing"), Label("choice: the played toon's"))
+        Equal(env.CaerdonToonData.Farrealm.Zzyxa.keeps["First Aid"], "none", Label("choice: is saved the same way"))
+        Equal(toons:CountsOwnProfession("First Aid"), false, Label("choice: and read as its own"))
+        Equal(toons:GetOwnProfessionMode("First Aid"), "none", Label("choice: by its mode too"))
+        Equal(table.concat(toons:GetToonsSettingAside("First Aid"), ","), "", Label("choice: it is not one of the other toons"))
+        Check(Choose(Row(own, "First Aid (225)"), "Default: Leveling, then its best"), Label("choice: taken back"))
+        Equal(env.CaerdonToonData.Farrealm.Zzyxa, nil, Label("choice: nothing is left of it"))
+        Check(Choose(Row(Block("Dorn"), "Cooking (100)"), "Default: Leveling, then its best"), Label("choice: the other toon's taken back"))
+        Equal(next(env.CaerdonToonData.Farrealm), nil, Label("choice: for either toon"))
+        Equal(table.concat(world.refreshes, ","), "toons", Label("choice: each with its one refresh"))
+        Equal(toons:SetProfessionMode("Dorn", "Cooking", "everything"), false, Label("choice: a mode that is none is not taken"))
+        -- What was saved before there were choices: a profession set aside is "Nothing", and
+        -- the first choice after takes its place.
+        rawset(env, "CaerdonToonData", { Farrealm = { Dorn = { setAside = { Cooking = true } } } })
+        Equal(toons:GetProfessionMode("Dorn", "Cooking"), "none", Label("saved before: a profession set aside reads as nothing"))
+        Equal(toons:CountsProfession("Dorn", "Cooking"), false, Label("saved before: and does not count"))
+        world.page.OnRefresh()
+        Equal(Rows(Block("Dorn")), "Cooking (100): Nothing, Tailoring (80): Default: Leveling, then its best", Label("saved before: the page shows it"))
+        Check(Choose(Row(Block("Dorn"), "Cooking (100)"), "Every recipe it knows"), Label("saved before: a choice after"))
+        Check(env.CaerdonToonData.Farrealm.Dorn.setAside == nil and env.CaerdonToonData.Farrealm.Dorn.keeps.Cooking == "known",
+            Label("saved before: takes its place"))
+        -- Saved data that is no table reads as nothing chosen and is replaced by the first choice.
         rawset(env, "CaerdonToonData", 7)
         Equal(toons:CountsProfession("Dorn", "Cooking"), true, Label("saved: data that is no table reads as nothing chosen"))
-        Click(Switch(Block("Dorn"), "Cooking (100)"), false)
-        Equal(env.CaerdonToonData.Farrealm.Dorn.setAside.Cooking, true, Label("saved: and the first choice replaces it"))
+        Check(Choose(Row(Block("Dorn"), "Cooking (100)"), "Nothing"), Label("saved: the first choice"))
+        Equal(env.CaerdonToonData.Farrealm.Dorn.keeps.Cooking, "none", Label("saved: replaces it"))
+
+        -- A choice that is the default's own mode is still a choice, and is saved as one.
+        rawset(env, "CaerdonToonData", nil)
+        world.page.OnRefresh()
+        Check(Choose(Row(Block("Dorn"), "Cooking (100)"), "Leveling, then its best"), Label("default: the default's own mode can be chosen"))
+        Equal(env.CaerdonToonData.Farrealm.Dorn.keeps.Cooking, "auto", Label("default: and is saved as a choice"))
+        Equal(toons:GetProfessionChoice("Dorn", "Cooking"), "auto", Label("default: which the toon's profession has"))
+        Equal(toons:GetProfessionChoice("Dorn", "Tailoring"), nil, Label("default: where its other one has none"))
+        Equal(Rows(Block("Dorn")), "Cooking (100): Leveling, then its best, Tailoring (80): Default: Leveling, then its best",
+            Label("default: the page tells the two apart"))
+        -- A mode there was once: saved, it is the one it was at the cap.
+        env.CaerdonToonData.Farrealm.Dorn.keeps.Tailoring = "best"
+        Equal(toons:GetProfessionMode("Dorn", "Tailoring"), "auto", Label("default: a saved choice of the best recipes reads as leveling, then its best"))
+        Equal(toons:GetProfessionChoice("Dorn", "Tailoring"), "auto", Label("default: as a choice"))
+        env.CaerdonToonData.Farrealm.Dorn.keeps.Tailoring = nil
+
+        -- The default: a setting of the player's, at the top of the page.
+        local defaultDropdown = env.CaerdonWardrobetoonsDefaultMode
+        Check(defaultDropdown ~= nil, Label("default: the page has its dropdown"))
+        world.menu = {}
+        defaultDropdown.initialize()
+        Equal(Titles(world.menu), "Leveling, then its best* | Leveling, then its favorites | Every recipe it knows | " ..
+            "Every recipe, known or not | Only its favorites", Label("default: every mode but nothing, the one in use ticked"))
+        Equal(toons:GetDefaultMode(), "auto", Label("default: the first mode until the player says otherwise"))
+        world.refreshes, world.details = {}, {}
+        world.menu[2].func()
+        Equal(env.CaerdonWardrobeConfig.Toons.DefaultMode, "autoFavorites", Label("default: a choice is saved with the settings"))
+        Equal(toons:GetDefaultMode(), "autoFavorites", Label("default: and read"))
+        Equal(table.concat(world.refreshes, ","), "toons", Label("default: with one refresh"))
+        Equal(world.details[1], "default: autoFavorites", Label("default: that names it"))
+        Equal(toons:GetProfessionMode("Dorn", "Tailoring"), "autoFavorites", Label("default: a profession nothing was chosen for goes by it"))
+        Equal(toons:GetProfessionMode("Vex", "Cooking"), "autoFavorites", Label("default: on every toon"))
+        Equal(toons:GetOwnProfessionMode("Cooking"), "autoFavorites", Label("default: the played one too"))
+        Equal(toons:GetProfessionMode("Dorn", "Cooking"), "auto", Label("default: one with a choice keeps it"))
+        Equal(Rows(Block("Dorn")), "Cooking (100): Leveling, then its best, Tailoring (80): Default: Leveling, then its favorites",
+            Label("default: the rows that follow it name it at once"))
+        Equal(Titles(Menu(Row(Block("Dorn"), "Tailoring (80)"))):find("Default: Leveling, then its favorites*", 1, true), 1,
+            Label("default: and so does their menu"))
+        Equal(env.CaerdonToonData.Farrealm.Dorn.keeps.Tailoring, nil, Label("default: nothing is written for a toon by it"))
+        -- A setting that is no mode, or the one a profession alone can have, reads as the first.
+        env.CaerdonWardrobeConfig.Toons.DefaultMode = "none"
+        Equal(toons:GetDefaultMode(), "auto", Label("default: nothing is no default"))
+        env.CaerdonWardrobeConfig.Toons.DefaultMode = "best"
+        Equal(toons:GetDefaultMode(), "auto", Label("default: a mode there was once reads as the one it was at the cap"))
+        env.CaerdonWardrobeConfig.Toons = nil
+        Equal(toons:GetDefaultMode(), "auto", Label("default: and so do settings without it"))
+        env.CaerdonWardrobeConfig.Toons = { DefaultMode = "auto" }
+        Check(Choose(Row(Block("Dorn"), "Cooking (100)"), "Nothing"), Label("default: Dorn's Cooking as it was"))
+        world.page.OnRefresh()
 
         -- 4. Forgetting a toon: asked first, and only the answer removes it.
         local heightBefore = list:GetHeight()
@@ -311,7 +446,7 @@ return function(H, S)
         Equal(#Blocks(), 4, Label("forget: its block is gone from the page"))
         Equal(Block("Dorn"), nil, Label("forget: by its name"))
         Equal(Blocks()[2].title:GetText(), "Mira", Label("forget: and the next toon has its place"))
-        Equal(Switches(Blocks()[2]), "Tailoring on", Label("forget: with its own switches and no more"))
+        Equal(Rows(Blocks()[2]), "Tailoring: Default: Leveling, then its best", Label("forget: with its own rows and no more"))
         Check(list:GetHeight() < heightBefore, Label("forget: the list is shorter"))
         -- A toon known to the ledger and the learners alone. What it said it can learn was
         -- read this session, and is not kept past the toon.
