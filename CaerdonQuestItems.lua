@@ -13,13 +13,32 @@
 --      from every quest's objectives, a few milliseconds a frame.
 --   3. AllTheThings, when it is loaded (CaerdonQuestSourceATT.lua): a second source of the
 --      same two answers, for retail, where there is no QuestieDB, and beside it on WoW Forever.
---      It names further quests for an item, and a quest QuestieDB does not have is judged from
---      its data.
+--      Each names quests for an item, and all of them count.
+--
+-- Each of the two judges a quest by itself, from its own data: a player may have either one
+-- alone (retail has AllTheThings alone), and every rule below is written for both, each read
+-- from the form that source has it in (UpcomingBlocker for QuestieDB, Source:Blocker in
+-- CaerdonQuestSourceATT.lua for AllTheThings). A quest both have is judged from AllTheThings
+-- (JUDGES_FIRST), so the code that judges on retail is the code that judges on WoW Forever
+-- too; a quest one of them has is judged from that one. The other source's data is used for a
+-- quest last, and only for a fact the judging one has no word on: what was used is said on
+-- the verdict (levelFilled, levelStoodIn, otherQuestsFilled, a mark of reputation's source).
+-- What the other would have said of a quest both have is there to be compared
+-- (CompareSources).
 --
 -- Whichever of the two a quest is judged from, its level and whether it is trivial for the
 -- toon are the client's own word where it has the quest's data (CaerdonQuestClient.lua). For a
--- quest that is not in the log it has to be asked for that, so the quest is judged from the
--- quest data first and again when the client has answered.
+-- quest that is not in the log it has to be asked for that. Where QuestieDB has the quest,
+-- its level for it stands meanwhile: the quest is judged by that first and again when the
+-- client has answered. Where it has not, nothing says whether the quest is trivial, and the
+-- item's verdict waits for the answer.
+--
+-- Whether a quest is in the game now is the client's word as well, whichever of the two
+-- judges: it refuses the data of one that is not (a raid's that is not open yet, one that was
+-- taken out), and such a quest is kept out as one Questie hides is: not for good
+-- (NOT_IN_GAME). It is asked that of a quest nothing else keeps out, and no verdict waits for
+-- it: the icon comes at once, and the quest is judged again when the client has answered
+-- (CompareWithClient). A quest in the log or done is never asked this way.
 --
 -- A Quest-class item has the quest icon by its class. The same answer says when that is over:
 -- every quest known for the item is behind the toon (done, or one it can never take), which is
@@ -66,6 +85,7 @@ local RESCAN_INTERVAL = 2
 
 -- QuestieDB questFlags that mark a quest as repeating (daily, weekly, monthly).
 local REPEATING_QUEST_FLAGS = { 4096, 32768, 65536 }
+local REPEATING_FLAG_NAMES = { [4096] = "daily", [32768] = "weekly", [65536] = "monthly" }
 -- QuestieDB specialFlags: repeatable.
 local SPECIAL_FLAG_REPEATABLE = 1
 
@@ -89,6 +109,10 @@ local EVENT_QUEST_SORTS = {
     [-22] = true,  -- Seasonal
     [-21] = true,  -- Hallow's End
 }
+
+-- Why a quest the client refuses the data of is kept out (CaerdonQuestClient.lua, GetFacts'
+-- fourth value). The same words in CaerdonQuestSourceATT.lua, for a quest judged from there.
+local NOT_IN_GAME = "not in the game now"
 
 -- Questie's blacklist value for a quest it only keeps off the map; the quest is still offered.
 local QUESTIE_HIDE_ON_MAP = "HIDE_ON_MAP"
@@ -143,12 +167,22 @@ local namesHistory = { scansThatKept = 0, lastKept = nil, rechecks = 0 }
 
 -- AllTheThings, the second source of quest data (CaerdonQuestSourceATT.lua).
 local SecondSource = NS.QuestSourceATT
+-- Which of the two sources judges a quest both have: "QuestieDB" or "AllTheThings". The
+-- other judges the quests this one lacks, and is asked last for what this one has no word on
+-- for a quest (JudgeQuest). Either order works, so that the two can be compared
+-- (CompareSources).
+local JUDGES_FIRST = "AllTheThings"
+local OTHER_SOURCE = { QuestieDB = "AllTheThings", AllTheThings = "QuestieDB" }
 -- The client's own word on a quest's level and on trivial (CaerdonQuestClient.lua).
 local QuestClient = NS.QuestClient
 -- For the export: how often the client's answers were compared with what the icons were made
 -- from, how often that was a change, and the last one; how many quests were judged again for
 -- it and what that took, always, since it runs with no window being drawn.
 local clientHistory = { checks = 0, changes = 0, lastChange = nil, judged = 0, ms = 0, longestMs = 0 }
+-- questID -> true, for the session: the client had no word on the quest and was asked for
+-- nothing but whether it is in the game (its level and trivial could not change the verdict).
+-- For the export: what that question adds to the requests.
+local askedForPresence = {}
 
 local provider = {
     state = "unchecked",  -- unchecked | missing | unsupported | building | ready | failed
@@ -168,10 +202,19 @@ local verdicts = {}
 -- The icons on screen were made from these, and a quest event is compared with them
 -- (CompareWithAnswers).
 local answered = {}
+-- questID -> what the icons on screen were made from (StateOf), for a quest the client has
+-- answered for and that was not compared yet: the buttons that waited for the answer are
+-- asked again before the run of answers is compared, and judge the quest anew, so the answer
+-- above is theirs by then and no longer what the other buttons drew (QuestClient.BeforeRetry,
+-- CompareWithClient).
+local drawnAs = {}
 -- questID -> true: the client named this quest as the one a copy in a bag slot starts, since
 -- the caches were last dropped (GetItemQuestInfo's third argument). Such a quest is one to
 -- start whatever the quest data says of who can take it (StateOf).
 local namedByClient = {}
+-- A verdict answered since the caches were last dropped rests on what the toon has collected
+-- (verdict.restsOn.collection), so a refresh about the collection may not keep them.
+local restsOnCollection = false
 local playerContext
 local questieModules
 local questieReadyHooked = false
@@ -210,12 +253,20 @@ end
 -- learned keeps all of it: no quest is judged again and the log is not read again. The answers
 -- then hold quests of items that may not be drawn again, and a quest event judges those too:
 -- at worst a refresh nobody needed.
+--
+-- The one verdict that does follow from something learned is that of a quest AllTheThings has
+-- locked by an appearance or a toy collected (its lock criteria, retail's data): where one of
+-- those was answered, a refresh about the collection keeps nothing (restsOnCollection). A
+-- spell learned, an achievement earned and a standing reached have checks of their own
+-- (CompareWithLocks, CompareWithReputation).
 function CaerdonQuestItems:InvalidateCaches(changed)
-    if changed == "worn" or changed == "collection" then
+    if changed == "worn" or (changed == "collection" and not restsOnCollection) then
         return
     end
+    restsOnCollection = false
     wipe(verdicts)
     wipe(answered)
+    wipe(drawnAs)
     wipe(namedByClient)
     SecondSource:InvalidateCaches()
     QuestClient:InvalidateCaches()
@@ -824,19 +875,23 @@ end
 --   from   the quest is offered from this mark on
 --   upTo   the quest is a way to gain reputation up to this mark, and offered past it
 -- have is the toon's standing in what the mark is counted in (GetFactionStanding's value), nil
--- where the client has no word on the faction. other is the other source's mark where it
--- differs, for the export.
+-- where the client has no word on the faction. source is the source of quest data the mark
+-- is from; other is the other source's mark where it differs ({ factionID, mark }, with
+-- otherSource), for the export.
 --
--- QuestieDB's marks come first, for a quest it has (Get: its reader, nil for a quest it lacks):
--- requiredMaxRep and requiredMinRep are the game's own two bounds, in points. AllTheThings'
--- fill in where QuestieDB has none of that kind, and are all there is without QuestieDB. Its
--- lower one (minReputation) is a bound as QuestieDB's is. Its upper one (maxReputation) says
--- how far the quest is a way to gain reputation, which is a bound only below the top of the
--- faction's scale: it has the mark at Exalted on quests that are taken at Exalted (a week's
--- event, a battleground's), and below Exalted its marks are QuestieDB's bounds nearly
--- everywhere both have one (WoW Forever's data: the fair's turn-ins). So at the top it keeps
--- no quest out.
-local function ReputationMarks(questID, Get)
+-- judge: the source the quest is judged from. Its marks are the ones judged by, and the
+-- other source's stand only where it has none of that kind. Get: QuestieDB's reader, nil for
+-- a quest it lacks.
+--
+-- QuestieDB's requiredMaxRep and requiredMinRep are the game's own two bounds, in points.
+-- AllTheThings' lower mark (minReputation) is a bound as QuestieDB's is. Its upper one
+-- (maxReputation) says how far the quest is a way to gain reputation, which is a bound only
+-- below the top of the faction's scale: it has the mark at Exalted on quests that are taken
+-- at Exalted (a week's event, a battleground's), and below Exalted its marks are QuestieDB's
+-- bounds nearly everywhere both have one (WoW Forever's data: the fair's turn-ins). So at the
+-- top it is no word on where the quest stops being offered: it keeps no quest out, and
+-- QuestieDB's bound stands where it has one.
+local function ReputationMarks(questID, Get, judge)
     local marks
     local function Add(factionID, field, mark, source)
         local standing = CaerdonQuestItems:GetFactionStanding(factionID)
@@ -848,46 +903,63 @@ local function ReputationMarks(questID, Get)
         marks[#marks + 1] = entry
         return entry
     end
-    local function Pair(pair)
+    local function Mark(pair)
         if type(pair) == "table" and type(pair[1]) == "number" and type(pair[2]) == "number" then
-            return pair[1], pair[2]
+            return { pair[1], pair[2] }
         end
         return nil
     end
-
-    local below, from
-    if Get then
-        local factionID, mark = Pair(Get(questID, "requiredMaxRep"))
-        if factionID then
-            below = Add(factionID, "below", mark, "QuestieDB")
-        end
-        factionID, mark = Pair(Get(questID, "requiredMinRep"))
-        if factionID then
-            from = Add(factionID, "from", mark, "QuestieDB")
-        end
+    local function Differs(entry, field, pair)
+        return entry.factionID ~= pair[1] or entry[field] ~= pair[2]
     end
 
+    local questieBelow = Get and Mark(Get(questID, "requiredMaxRep")) or nil
+    local questieFrom = Get and Mark(Get(questID, "requiredMinRep")) or nil
     local secondFrom, secondUpTo = SecondSource:GetReputationMarks(questID)
+    -- AllTheThings' upper mark is a bound below the top of the faction's scale alone.
+    local secondBound = false
     if secondUpTo then
-        if below then
-            if below.factionID ~= secondUpTo[1] or below.below ~= secondUpTo[2] then
-                below.other = secondUpTo
-            end
-        else
-            local entry = Add(secondUpTo[1], "below", secondUpTo[2], "AllTheThings")
-            if secondUpTo[2] >= (entry.standing and entry.standing.top or EXALTED_POINTS) then
-                entry.below, entry.upTo = nil, secondUpTo[2]
-            end
-        end
+        local standing = CaerdonQuestItems:GetFactionStanding(secondUpTo[1])
+        secondBound = secondUpTo[2] < (standing and standing.top or EXALTED_POINTS)
     end
-    if secondFrom then
-        if from then
-            if from.factionID ~= secondFrom[1] or from.from ~= secondFrom[2] then
-                from.other = secondFrom
+
+    if judge == "AllTheThings" then
+        if secondUpTo and secondBound then
+            local entry = Add(secondUpTo[1], "below", secondUpTo[2], "AllTheThings")
+            if questieBelow and Differs(entry, "below", questieBelow) then
+                entry.other, entry.otherSource = questieBelow, "QuestieDB"
             end
-        else
-            Add(secondFrom[1], "from", secondFrom[2], "AllTheThings")
+        elseif questieBelow then
+            Add(questieBelow[1], "below", questieBelow[2], "QuestieDB")
+        elseif secondUpTo then
+            Add(secondUpTo[1], "upTo", secondUpTo[2], "AllTheThings")
         end
+        if secondFrom then
+            local entry = Add(secondFrom[1], "from", secondFrom[2], "AllTheThings")
+            if questieFrom and Differs(entry, "from", questieFrom) then
+                entry.other, entry.otherSource = questieFrom, "QuestieDB"
+            end
+        elseif questieFrom then
+            Add(questieFrom[1], "from", questieFrom[2], "QuestieDB")
+        end
+        return marks
+    end
+
+    if questieBelow then
+        local entry = Add(questieBelow[1], "below", questieBelow[2], "QuestieDB")
+        if secondUpTo and Differs(entry, "below", secondUpTo) then
+            entry.other, entry.otherSource = secondUpTo, "AllTheThings"
+        end
+    elseif secondUpTo then
+        Add(secondUpTo[1], secondBound and "below" or "upTo", secondUpTo[2], "AllTheThings")
+    end
+    if questieFrom then
+        local entry = Add(questieFrom[1], "from", questieFrom[2], "QuestieDB")
+        if secondFrom and Differs(entry, "from", secondFrom) then
+            entry.other, entry.otherSource = secondFrom, "AllTheThings"
+        end
+    elseif secondFrom then
+        Add(secondFrom[1], "from", secondFrom[2], "AllTheThings")
     end
     return marks
 end
@@ -910,28 +982,86 @@ local function BlockByReputation(marks, Block)
     end
 end
 
+-- The sources a quest is judged from: QuestieDB's reader for a quest it has (nil for one it
+-- lacks; while its index is not built yet nothing says which quests it has, and it is asked
+-- as though it had every one), and AllTheThings where that is the one to judge the quest:
+-- first of the two where it has the quest (first: "QuestieDB" or "AllTheThings", JUDGES_FIRST
+-- where nil), or the only one that has it.
+local function SourcesFor(questID, first)
+    local Get = provider.lib and provider.lib.Quest.Get
+    if Get and provider.known ~= nil and not provider.known[questID] then
+        Get = nil
+    end
+    local second = nil
+    if (first or JUDGES_FIRST) == "AllTheThings" or not Get then
+        if SecondSource:Knows(questID) then
+            second = SecondSource
+        end
+    end
+    return Get, second
+end
+
+-- What other quests the toon has taken or done mean for this one, by QuestieDB's fields that
+-- tie a quest to others: Block(reason, behind) is called for each that keeps it out. For a
+-- quest judged from QuestieDB. One judged from AllTheThings is judged by AllTheThings' own
+-- ties (its alternatives, its lock criteria, a breadcrumb's next quests, the quest it is
+-- listed inside: CaerdonQuestSourceATT.lua, Source:Blocker), and these are asked last, where
+-- none of those has the quest behind the toon (JudgeQuest's fill).
+local function BlockByOtherQuests(questID, Get, Block)
+    local exclusiveTo = Get(questID, "exclusiveTo")
+    if type(exclusiveTo) == "table" then
+        for _, otherQuestID in pairs(exclusiveTo) do
+            if IsQuestDoneOrActive(otherQuestID) then
+                -- For good once the other one is done; one in the log can still be abandoned.
+                Block("exclusive with quest " .. tostring(otherQuestID), IsQuestDone(otherQuestID) == true)
+            end
+        end
+    end
+
+    -- A later quest of the chain being active or done means this one is behind the toon.
+    local nextQuest = Get(questID, "nextQuestInChain")
+    if IsQuestDoneOrActive(nextQuest) then
+        Block("chain already past it", true)
+    end
+
+    -- Only offered while its parent is in progress
+    if IsQuestDone(Get(questID, "parentQuest")) then
+        Block("parent quest completed", true)
+    end
+
+    if IsQuestDone(Get(questID, "availableUntilCompleted")) then
+        Block("no longer offered", true)
+    end
+end
+
 -- Why a quest that is neither in the log nor completed will not be picked up, or nil when it
 -- still can be. Second value: the answer depends on bag contents and must not be cached.
 -- Third: the quest is behind this toon for good (another faction's, a chain that has gone
 -- past it). A blocker that time, a level or a profession can lift does not say that, and
 -- neither does one that only says the quest is not offered now.
+-- quiet: the client is asked for nothing (QuestClient:GetFacts).
 --
 -- The reason given is the first one found. Whether the quest is behind the toon is asked of
 -- every rule that can say so, whichever was found first: otherwise a quest a chain had gone
 -- past would stop being behind the toon when a quest it is exclusive with is accepted, which
 -- is found earlier and is not for good.
-local function UpcomingBlocker(questID, verdict, Get)
+local function UpcomingBlocker(questID, verdict, Get, quiet)
     local blocker, forGood = nil, false
     -- Whether nothing stands in the way but that the quest can be done again. That keeps it
     -- from being one still to come (what it takes would be wanted for ever), and not from
     -- being started by an item that starts it (verdict.startable).
     local onlyRepeats = true
+    -- Every reason, for the export: the first one is the one named, and a later one may be
+    -- what puts the quest behind the toon.
+    local reasons = {}
+    verdict.reasons = reasons
     local function Block(reason, behind, repeats)
         blocker = blocker or reason
         forGood = forGood or behind == true
         if not repeats then
             onlyRepeats = false
         end
+        reasons[#reasons + 1] = behind == true and (reason .. ", for good") or reason
     end
 
     local hiddenReason = CaerdonQuestItems:GetQuestieHiddenReason(questID)
@@ -973,34 +1103,11 @@ local function UpcomingBlocker(questID, verdict, Get)
         Block("profession not learned")
     end
 
-    local exclusiveTo = Get(questID, "exclusiveTo")
-    if type(exclusiveTo) == "table" then
-        for _, otherQuestID in pairs(exclusiveTo) do
-            if IsQuestDoneOrActive(otherQuestID) then
-                -- For good once the other one is done; one in the log can still be abandoned.
-                Block("exclusive with quest " .. tostring(otherQuestID), IsQuestDone(otherQuestID) == true)
-            end
-        end
-    end
-
-    -- A later quest of the chain being active or done means this one is behind the toon.
-    local nextQuest = Get(questID, "nextQuestInChain")
-    if IsQuestDoneOrActive(nextQuest) then
-        Block("chain already past it", true)
-    end
-
-    -- Only offered while its parent is in progress
-    if IsQuestDone(Get(questID, "parentQuest")) then
-        Block("parent quest completed", true)
-    end
-
-    if IsQuestDone(Get(questID, "availableUntilCompleted")) then
-        Block("no longer offered", true)
-    end
+    BlockByOtherQuests(questID, Get, Block)
 
     -- A standing with a faction the quest is offered up to, or from (ReputationMarks): a
     -- turn-in for reputation is taken only while the toon stands below a mark with the faction.
-    verdict.reputation = ReputationMarks(questID, Get)
+    verdict.reputation = ReputationMarks(questID, Get, "QuestieDB")
     BlockByReputation(verdict.reputation, Block)
 
     local requiredLevel = Get(questID, "requiredLevel") or 0
@@ -1020,12 +1127,12 @@ local function UpcomingBlocker(questID, verdict, Get)
     -- of a quest that is behind the toon whatever its level, and not of one the level it is
     -- known to ask for keeps out. The level a quest asks for is the quest data's: no client
     -- has a function for it.
-    local client
+    local client, refused
     local function ClientFacts()
         if client == nil then
             client = false
             if not forGood then
-                local facts, why = QuestClient:GetFacts(questID)
+                local facts, why, _, no = QuestClient:GetFacts(questID, quiet)
                 if facts then
                     client = facts
                     if facts.level > 0 then
@@ -1034,6 +1141,7 @@ local function UpcomingBlocker(questID, verdict, Get)
                     end
                 else
                     verdict.clientState = why
+                    refused = no == true
                 end
             end
         end
@@ -1074,6 +1182,22 @@ local function UpcomingBlocker(questID, verdict, Get)
             verdict.optedOut = true
             Block("trivial at this level")
         end
+    end
+
+    -- A quest the client refuses the data of is not in the game now, which is no word on
+    -- whether it will be. The client is asked that of a quest that would give an item its
+    -- icon: one nothing keeps out, or nothing but that it can be done again (which an item
+    -- that starts it is still marked for). Of no other; where it was asked for the quest's
+    -- level above, it has said this with it. Nothing waits for the answer: the quest is judged
+    -- again when it comes (CompareWithClient).
+    if blocker == nil or onlyRepeats then
+        local onlyThis = client == nil
+        ClientFacts()
+        verdict.askedForPresence = onlyThis and verdict.clientState ~= nil or nil
+    end
+    if refused then
+        verdict.refusedByClient = true
+        Block(NOT_IN_GAME)
     end
     verdict.questLevel = questLevel
 
@@ -1120,25 +1244,40 @@ end
 -- client names for a copy in a bag slot the client's word stands (GetItemQuestInfo), which is
 -- also all there is for a quest no data is known for.
 -- verdict.done: the client flags the quest as completed.
-local function JudgeQuest(questID)
+-- verdict.refusedByClient: the client has refused the quest's data, and that keeps it out
+-- (NOT_IN_GAME), whichever source it was judged from.
+-- verdict.source: the source of quest data it was judged from, "QuestieDB" or "AllTheThings";
+-- nil where neither has the quest.
+--
+-- first: which source judges a quest both have (JUDGES_FIRST where nil). Each judges from
+-- its own data. What the other one is used for comes last, and only where the judging one has
+-- no word on the fact; for a quest judged from AllTheThings that is the level it asks for
+-- (levelFilled), the quest's own level until the client has said it (levelStoodIn), a mark of
+-- reputation of a kind AllTheThings has none of (the mark's source), QuestieDB's ties to other
+-- quests where none of AllTheThings' own has the quest behind the toon (otherQuestsFilled),
+-- and QuestieDB's name for the quest where the client holds none.
+-- quiet: the client is asked for nothing. For a verdict beside the one the icons are made
+-- from (CompareSources); nothing of such a verdict is kept either.
+local function JudgeQuest(questID, first, quiet)
     local verdict = { questID = questID, eligible = false, isActive = false, over = false }
 
-    local Get = provider.lib and provider.lib.Quest.Get
-    -- A quest QuestieDB does not have is judged from AllTheThings' data, where that has it.
-    -- While the index is not built yet nothing says which quests QuestieDB has, and it is
-    -- asked as before.
-    local second = nil
-    if not (Get and (provider.known == nil or provider.known[questID])) then
-        Get = nil
-        if SecondSource:Knows(questID) then
-            second = SecondSource
-            verdict.source = "AllTheThings"
-        end
-    end
+    local Get, second = SourcesFor(questID, first)
+    local judge = second and "AllTheThings" or (Get and "QuestieDB") or nil
+    verdict.source = judge
     local volatile = false
 
     local ok, failure = pcall(function()
-        verdict.name = (Get and Get(questID, "name")) or C_QuestLog.GetTitleForQuestID(questID)
+        if second then
+            -- AllTheThings' names for quests are the client's, which has one while it holds
+            -- the quest's data.
+            local title = C_QuestLog.GetTitleForQuestID(questID)
+            if type(title) ~= "string" or title == "" then
+                title = nil
+            end
+            verdict.name = title or (Get and Get(questID, "name")) or nil
+        else
+            verdict.name = (Get and Get(questID, "name")) or C_QuestLog.GetTitleForQuestID(questID)
+        end
 
         if C_QuestLog.IsOnQuest(questID) then
             verdict.isActive = true
@@ -1147,56 +1286,105 @@ local function JudgeQuest(questID)
         elseif C_QuestLog.IsQuestFlaggedCompleted(questID) then
             verdict.reason = "completed"
             verdict.done = true
-            verdict.repeating = (Get ~= nil and IsRepeating(questID, Get)) or
-                (second ~= nil and second:IsRepeating(questID))
-            verdict.over = (Get ~= nil or second ~= nil) and not verdict.repeating
+            if second then
+                verdict.repeating = second:IsRepeating(questID)
+            else
+                verdict.repeating = Get ~= nil and IsRepeating(questID, Get)
+            end
+            verdict.over = judge ~= nil and not verdict.repeating
             -- One to do again is named in its item's tooltip, with its level as any other.
-            if verdict.repeating and Get then
+            if verdict.repeating and second then
+                -- The level it asks for is AllTheThings', the quest's own the client's where
+                -- it holds the quest's data (not asked for here: the level is for showing);
+                -- QuestieDB's where neither has one.
+                verdict.requiredLevel = second:GetRequiredLevel(questID)
+                local facts = QuestClient:GetFacts(questID, true)
+                if facts and facts.level > 0 then
+                    verdict.questLevel, verdict.levelFromClient = facts.level, true
+                end
+                if Get then
+                    if verdict.requiredLevel == nil then
+                        verdict.requiredLevel = Get(questID, "requiredLevel")
+                        verdict.levelFilled = verdict.requiredLevel ~= nil or nil
+                    end
+                    if verdict.questLevel == nil then
+                        verdict.questLevel = Get(questID, "questLevel")
+                        verdict.levelStoodIn = verdict.questLevel ~= nil or nil
+                    end
+                end
+            elseif verdict.repeating and Get then
                 verdict.questLevel = Get(questID, "questLevel")
                 verdict.requiredLevel = Get(questID, "requiredLevel")
             end
             -- One to do again is behind the toon all the same at the standing it is offered
             -- below: a daily is flagged as done for the day it was done on.
             if verdict.repeating then
-                verdict.reputation = ReputationMarks(questID, Get)
+                verdict.reputation = ReputationMarks(questID, Get, judge)
                 BlockByReputation(verdict.reputation, function(_, behind)
                     verdict.over = verdict.over or behind == true
                 end)
             end
         elseif second then
-            local blocker, forGood, repeating, minLevel, _, optedOut, client, onlyRepeats =
-                second:Blocker(questID, GetPlayerContext())
-            -- Its marks of reputation, as for a quest of QuestieDB's (UpcomingBlocker).
-            verdict.reputation = ReputationMarks(questID, nil)
-            BlockByReputation(verdict.reputation, function(reason, behind)
-                blocker = blocker or reason
-                forGood = forGood or behind == true
-                onlyRepeats = false
-            end)
+            -- Its marks of reputation: AllTheThings' own, QuestieDB's of a kind it has none
+            -- of (ReputationMarks).
+            verdict.reputation = ReputationMarks(questID, Get, "AllTheThings")
+            local said = second:Blocker(questID, GetPlayerContext(), {
+                quiet = quiet,
+                reputation = function(Block)
+                    BlockByReputation(verdict.reputation, Block)
+                end,
+                -- What QuestieDB has for the quest, each used last and only where
+                -- AllTheThings has no word of its own (Source:Blocker).
+                fill = Get and {
+                    requiredLevel = Get(questID, "requiredLevel"),
+                    questLevel = Get(questID, "questLevel"),
+                    otherQuests = function(Block)
+                        BlockByOtherQuests(questID, Get, Block)
+                    end,
+                } or nil,
+            })
+            local blocker = said.blocker
+            volatile = said.dependsOnBags == true
+            verdict.reasons = said.reasons or {}
+            verdict.otherQuestsFilled = said.otherQuestsFilled
+            verdict.restsOn = said.restsOn
             verdict.eligible = blocker == nil
             verdict.reason = blocker or "upcoming"
-            verdict.over = blocker ~= nil and forGood == true
-            verdict.startable = blocker == nil or onlyRepeats == true
-            verdict.repeating = repeating == true
-            verdict.requiredLevel = minLevel
-            verdict.optedOut = optedOut == true
+            verdict.over = blocker ~= nil and said.forGood == true
+            verdict.startable = said.startable == true
+            verdict.repeating = said.repeating == true
+            verdict.requiredLevel = said.minLevel
+            verdict.levelFilled = said.levelFilled == true or nil
+            verdict.optedOut = said.optedOut == true
+            verdict.refusedByClient = said.refused == true or nil
             -- What the client said of it, or why it has not: AllTheThings has no quest level.
+            local client = said.client
             if client then
                 verdict.questLevel = client.level
-                verdict.levelFromClient = client.level ~= nil
+                verdict.levelFromClient = client.level ~= nil and not client.stoodIn
+                verdict.levelStoodIn = client.stoodIn == true or nil
                 verdict.clientState = client.state
-                -- The client's answer is on its way, and this data has no level to judge the
+                verdict.askedForPresence = client.forPresence == true and client.state ~= nil or nil
+                -- The client's answer is on its way, and no data has a level to judge the
                 -- quest by meanwhile: at the level cap nearly every older quest turns out
                 -- trivial, and an icon drawn now would be taken away a second later (seen on
                 -- retail). So the verdict is not for drawing yet: the item waits for the
                 -- answer (GetItemQuestInfo's waitingFor), and the verdict is not kept.
                 verdict.pending = client.waiting == true
-                volatile = verdict.pending
+                volatile = volatile or verdict.pending
+            end
+            -- Where the client was not asked, since its word could not change the verdict,
+            -- the quest's level is QuestieDB's, for showing it.
+            if verdict.questLevel == nil and Get then
+                local questLevel = Get(questID, "questLevel")
+                if type(questLevel) == "number" and questLevel > 0 then
+                    verdict.questLevel = questLevel
+                end
             end
         elseif not Get then
             verdict.reason = "no quest data"
         else
-            local blocker, dependsOnBags, forGood = UpcomingBlocker(questID, verdict, Get)
+            local blocker, dependsOnBags, forGood = UpcomingBlocker(questID, verdict, Get, quiet)
             volatile = dependsOnBags or false
             verdict.eligible = blocker == nil
             verdict.reason = blocker or "upcoming"
@@ -1209,6 +1397,9 @@ local function JudgeQuest(questID)
         verdict.isActive = false
         verdict.over = false
         verdict.reason = "error: " .. tostring(failure)
+    end
+    if verdict.askedForPresence and not quiet then
+        askedForPresence[questID] = true
     end
 
     return verdict, volatile
@@ -1254,8 +1445,10 @@ local function ClientCount(questID, itemName, mayAsk)
     return counts[itemName]
 end
 
--- Whether a quest can be done again, by either source's data, for a quest in the log too
--- (a verdict says it only of a quest that is not).
+-- Whether a quest can be done again, for a quest in the log too (a verdict says it only of
+-- a quest that is not). By either source's data, on purpose: this is asked for what a count
+-- bounds (GetItemQuestInfo's takesForEver), and a quest one of them has as one to do again
+-- is not one to call a pile left over by.
 local function CanBeDoneAgain(questID)
     local Get = provider.lib and provider.lib.Quest.Get
     local ok, again = pcall(function()
@@ -1276,6 +1469,9 @@ local function EvaluateQuest(questID)
         verdicts[questID] = verdict
     end
     answered[questID] = verdict
+    if verdict.restsOn and verdict.restsOn.collection then
+        restsOnCollection = true
+    end
     return verdict
 end
 
@@ -1342,11 +1538,12 @@ function CaerdonQuestItems:CompareWithAnswers()
     return NS.Refresh:Difference(before, after)
 end
 
--- The client's data of these quests has come (CaerdonQuestClient.lua). Each one that was
--- answered since the caches were last dropped is judged again, now with the client's word on
--- its level and on trivial, and the icons are drawn again only where that is another answer
--- for an icon than the quest data's was. Only these quests: a quest's level decides about no
--- other quest.
+-- The client has answered for these quests (CaerdonQuestClient.lua): their data has come, or
+-- it has refused it. Each one that was answered since the caches were last dropped is judged
+-- again, now with the client's word on its level and on trivial, or with its refusal, and the
+-- icons are drawn again only where that is another answer for an icon than the quest data's
+-- was. Only these quests: a quest's level decides about no other quest, and neither does its
+-- being in the game.
 --
 -- Returns what differs, in words, or nil; for the tests and the counters.
 function CaerdonQuestItems:CompareWithClient(questIDs)
@@ -1357,16 +1554,23 @@ function CaerdonQuestItems:CompareWithClient(questIDs)
         if answer then
             local verdict, volatile = JudgeQuest(questID)
             local key = "quest " .. questID
-            -- No icon was made from a verdict that waited for this answer: the buttons that
-            -- waited are asked again by the quest client, with no refresh.
-            if not answer.pending then
-                before[key], after[key] = StateOf(answer), StateOf(verdict)
+            -- What the icons on screen were made from: what was noted when the answer came,
+            -- before the buttons that waited for it judged the quest anew. No icon was made
+            -- from a verdict that waited for this answer: the buttons that waited are asked
+            -- again by the quest client, with no refresh.
+            local was = drawnAs[questID]
+            if was == nil and not answer.pending then
+                was = StateOf(answer)
+            end
+            if was then
+                before[key], after[key] = was, StateOf(verdict)
             end
             -- Where nothing differs the new verdict stands in: its level is the export's.
             answered[questID] = verdict
             verdicts[questID] = not volatile and verdict or nil
             clientHistory.judged = clientHistory.judged + 1
         end
+        drawnAs[questID] = nil
     end
 
     local what = NS.Refresh:Difference(before, after)
@@ -1395,7 +1599,29 @@ end
 function CaerdonQuestItems:CompareWithReputation()
     local before, after = {}, {}
     for questID, answer in pairs(answered) do
-        if answer.reputation then
+        if answer.reputation or (answer.restsOn and answer.restsOn.reputation) then
+            local verdict, volatile = JudgeQuest(questID)
+            local key = "quest " .. questID
+            if not answer.pending then
+                before[key], after[key] = StateOf(answer), StateOf(verdict)
+            end
+            answered[questID] = verdict
+            verdicts[questID] = not volatile and verdict or nil
+        end
+    end
+    return NS.Refresh:Difference(before, after)
+end
+
+-- The check after something a lock criterion is about has changed: a spell learned
+-- ("spell"), an achievement earned ("achievement"). The quests answered since the caches were
+-- last dropped whose verdict rests on that (verdict.restsOn: AllTheThings' lock criteria, the
+-- quest's own or those of the quest a breadcrumb leads to) are judged again, and what differs
+-- for an icon is said in words, or nil. Only these quests: nearly no quest has such a
+-- criterion, and the events come for every spell and achievement a toon gains.
+function CaerdonQuestItems:CompareWithLocks(kind)
+    local before, after = {}, {}
+    for questID, answer in pairs(answered) do
+        if answer.restsOn and answer.restsOn[kind] then
             local verdict, volatile = JudgeQuest(questID)
             local key = "quest " .. questID
             if not answer.pending then
@@ -1415,10 +1641,8 @@ end
 -- since a standing's points move without any verdict changing. nil where neither source has
 -- any of it for the quest, or the client has no word on the factions.
 function CaerdonQuestItems:GetQuestReputation(questID)
-    local Get = provider.lib and provider.lib.Quest.Get
-    if Get and provider.known ~= nil and not provider.known[questID] then
-        Get = nil
-    end
+    local Get, second = SourcesFor(questID)
+    local judge = second and "AllTheThings" or "QuestieDB"
     local list, byFaction = {}, {}
     local function Of(factionID, standing)
         local known = byFaction[factionID]
@@ -1433,7 +1657,7 @@ function CaerdonQuestItems:GetQuestReputation(questID)
         return known or nil
     end
     local ok = pcall(function()
-        for _, mark in ipairs(ReputationMarks(questID, Get) or {}) do
+        for _, mark in ipairs(ReputationMarks(questID, Get, judge) or {}) do
             local standing = mark.standing and Of(mark.factionID, mark.standing)
             if standing then
                 standing.below = standing.below or mark.below
@@ -1461,6 +1685,21 @@ QuestClient.OnAnswers = function(questIDs)
     CaerdonQuestItems:CompareWithClient(questIDs)
 end
 
+-- One quest's answer is in, and the buttons that waited for it are asked again in a moment,
+-- before the run of answers is compared. What was kept of the quest was judged without the
+-- answer, so it is dropped: those buttons are drawn from the quest judged with it, and not
+-- with an icon the comparison takes away half a second later. What the other buttons were
+-- drawn from is noted for that comparison.
+QuestClient.BeforeRetry = function(questID)
+    local answer = answered[questID]
+    if answer then
+        if drawnAs[questID] == nil and not answer.pending then
+            drawnAs[questID] = StateOf(answer)
+        end
+        verdicts[questID] = nil
+    end
+end
+
 -- Forgets what the client said of quests this session, which a refresh rightly keeps. For the
 -- test addon's recorder: a replay starts a session of its own.
 function CaerdonQuestItems:ForgetClientAnswers()
@@ -1483,9 +1722,42 @@ local function SortQuests(left, right)
     return left.questID < right.questID
 end
 
--- The quests QuestieDB names for an item, from the index built over every quest: those that
--- take it (questID -> role) and those it starts (questID -> true). nil for either when there
--- are none, or while there is no index.
+-- Whether a quest handed the item over, by what the item is to it. QuestieDB says so
+-- ("provided", its sourceItemId). AllTheThings has one list for a quest's own items (qis,
+-- "quest item"): nearly all of them are what the quest hands over (843 of 926 on WoW Forever
+-- are QuestieDB's sourceItemId for the same quest), so one is read as handed over unless
+-- something says the quest takes it: its cost or an objective of its own, or QuestieDB's word
+-- where that has the quest too.
+local TAKEN_ROLES = { ["objective"] = true, ["required"] = true, ["used"] = true, ["turned in"] = true,
+    ["quest log objective"] = true }
+local function IsHandedOver(role)
+    local questItem, taken = false, false
+    for part in tostring(role):gmatch("[^,]+") do
+        part = strtrim(part)
+        if part == "provided" then
+            return true
+        end
+        questItem = questItem or part == "quest item"
+        taken = taken or TAKEN_ROLES[part] == true
+    end
+    return questItem and not taken
+end
+
+-- "turned in" and "objective, provided" -> "turned in, objective, provided".
+local function JoinRoles(first, second)
+    local joined = first
+    for part in second:gmatch("[^,]+") do
+        part = strtrim(part)
+        if not joined:find(part, 1, true) then
+            joined = joined .. ", " .. part
+        end
+    end
+    return joined
+end
+
+-- The quests the two sources name for an item: those that take it (questID -> role) and
+-- those it starts (questID -> true). nil for either when there are none. QuestieDB's are
+-- from the index built over every quest, and there are none of them while there is no index.
 function CaerdonQuestItems:GetIndexedQuests(itemID)
     if not itemID then
         return nil, nil
@@ -1493,7 +1765,10 @@ function CaerdonQuestItems:GetIndexedQuests(itemID)
     local indexed = provider.index and provider.index[itemID] or nil
     local started = provider.starters and provider.starters[itemID] or nil
 
-    -- What AllTheThings names beside that. The index's tables are not written to.
+    -- What AllTheThings names beside that. The index's tables are not written to. Where
+    -- both name a quest for the item, what the item is to it is said by the source the
+    -- quest is judged from, and what the other adds to that comes after (QuestieDB's
+    -- "provided" or "objective" for what AllTheThings has as a quest's item: IsHandedOver).
     local takes, starts = SecondSource:GetItemQuests(itemID)
     if takes then
         local merged = {}
@@ -1501,7 +1776,14 @@ function CaerdonQuestItems:GetIndexedQuests(itemID)
             merged[questID] = role
         end
         for questID, role in pairs(takes) do
-            merged[questID] = merged[questID] or role
+            local had = merged[questID]
+            if not had then
+                merged[questID] = role
+            elseif JUDGES_FIRST == "AllTheThings" then
+                merged[questID] = JoinRoles(role, had)
+            else
+                merged[questID] = JoinRoles(had, role)
+            end
         end
         indexed = merged
     end
@@ -1594,16 +1876,25 @@ end
 --                  the option for quests not picked up yet: that one is about what a quest
 --                  will ask for.
 --   quests         every candidate quest with its verdict, the rejected ones included:
---                  { questID, name, role, isActive, eligible, over, repeating, setAside,
---                  reason, requiredLevel, questLevel, levelFromClient, clientState, starts,
---                  startsByClient, startable, done, canStart }; clientState says why the
---                  client had no word where it was wanted, canStart that this item or copy
---                  would start the quest
+--                  { questID, name, role, source, isActive, eligible, over, repeating, setAside,
+--                  reason, reasons, requiredLevel, questLevel, levelFromClient, levelStoodIn,
+--                  levelFilled, clientState, refusedByClient, starts, startsByClient,
+--                  startable, done, canStart }; source is the source of quest data it was
+--                  judged from, clientState says why the client had no word where it was
+--                  wanted, refusedByClient that its refusal keeps the quest out, canStart
+--                  that this item or copy would start the quest. For a quest judged from
+--                  AllTheThings, levelStoodIn: its level is QuestieDB's until the client has
+--                  said it; levelFilled: the level it asks for is QuestieDB's
 --
 -- startsQuestID: the quest the client says this copy starts, for a copy in a bag slot
 -- (GetSlotQuestInfo). It is a quest of the item's like one the quest data names, also where
 -- no quest data is loaded or the data does not tie the item to it.
-function CaerdonQuestItems:GetItemQuestInfo(itemID, itemName, startsQuestID)
+--
+-- whatIf: { first, verdicts }: the same answer as it would be with that source judging the
+-- quests both have (JudgeQuest's first), made beside the one the icons are drawn from: the
+-- client is asked for nothing, and nothing is kept but in whatIf.verdicts (questID ->
+-- verdict, the caller's own table, for a run over many items). For CompareItemSources.
+function CaerdonQuestItems:GetItemQuestInfo(itemID, itemName, startsQuestID, whatIf)
     EnsureQuestLog()
     EnsureProvider()
 
@@ -1627,7 +1918,18 @@ function CaerdonQuestItems:GetItemQuestInfo(itemID, itemName, startsQuestID)
             return
         end
 
-        local verdict = EvaluateQuest(questID)
+        local verdict
+        if whatIf then
+            verdict = whatIf.verdicts and whatIf.verdicts[questID]
+            if not verdict then
+                verdict = JudgeQuest(questID, whatIf.first, true)
+                if whatIf.verdicts then
+                    whatIf.verdicts[questID] = verdict
+                end
+            end
+        else
+            verdict = EvaluateQuest(questID)
+        end
         entry = {
             questID = questID,
             name = verdict.name,
@@ -1639,10 +1941,15 @@ function CaerdonQuestItems:GetItemQuestInfo(itemID, itemName, startsQuestID)
             optedOut = verdict.optedOut == true,
             repeating = verdict.repeating == true,
             reason = verdict.reason,
+            reasons = verdict.reasons,
             requiredLevel = verdict.requiredLevel,
             questLevel = verdict.questLevel,
             levelFromClient = verdict.levelFromClient == true,
+            levelStoodIn = verdict.levelStoodIn == true,
+            levelFilled = verdict.levelFilled == true,
+            otherQuestsFilled = verdict.otherQuestsFilled,
             clientState = verdict.clientState,
+            refusedByClient = verdict.refusedByClient == true,
             reputation = verdict.reputation,
             pending = verdict.pending == true,
             starts = starts == true,
@@ -1674,7 +1981,9 @@ function CaerdonQuestItems:GetItemQuestInfo(itemID, itemName, startsQuestID)
     end
     -- The client's word for the copy in its bag slot, beside what the quest data names.
     if startsQuestID then
-        namedByClient[startsQuestID] = true
+        if not whatIf then
+            namedByClient[startsQuestID] = true
+        end
         if not (byQuest[startsQuestID] and byQuest[startsQuestID].starts) then
             Add(startsQuestID, "starts quest", true)
         end
@@ -1724,7 +2033,7 @@ function CaerdonQuestItems:GetItemQuestInfo(itemID, itemName, startsQuestID)
     if not info.isOver then
         local handedOutAndOver = false
         for _, entry in ipairs(info.quests) do
-            if entry.over and entry.role:find("provided", 1, true) then
+            if entry.over and IsHandedOver(entry.role) then
                 handedOutAndOver = true
                 break
             end
@@ -1771,7 +2080,7 @@ function CaerdonQuestItems:GetItemQuestInfo(itemID, itemName, startsQuestID)
                         held = type(owned) == "number" and owned > 0
                     end
                     local waiting
-                    count, waiting = ClientCount(entry.questID, itemName, held)
+                    count, waiting = ClientCount(entry.questID, itemName, held and not whatIf)
                     if count then
                         entry.count, entry.countSource = count, "the client's objectives for the quest"
                     elseif waiting then
@@ -1846,6 +2155,288 @@ function CaerdonQuestItems:GetItemQuestInfo(itemID, itemName, startsQuestID)
     return info
 end
 
+----------------------------------------------------------------------------------------------
+-- The two sources compared
+----------------------------------------------------------------------------------------------
+
+-- Which source judges a quest both have, and the other one.
+function CaerdonQuestItems:GetJudgingSources()
+    return JUDGES_FIRST, OTHER_SOURCE[JUDGES_FIRST]
+end
+
+-- Whether a quest can be judged from either source: QuestieDB's index is built, so that it is
+-- known which quests it has, and AllTheThings' data is there. nil and why where not.
+local function SourcesComparable()
+    if provider.state ~= "ready" or provider.known == nil then
+        return nil, "QuestieDB is " .. tostring(provider.state)
+    end
+    local second = SecondSource:GetDebugState().state
+    if second ~= "ready" then
+        return nil, "AllTheThings is " .. tostring(second)
+    end
+    return true
+end
+
+function CaerdonQuestItems:AreSourcesComparable()
+    EnsureProvider()
+    return SourcesComparable()
+end
+
+local function SourceWord(verdict)
+    -- A mark of reputation that is the other source's: the judging one has none of that kind.
+    local marksFilled
+    for _, mark in ipairs(verdict.reputation or {}) do
+        if mark.source and mark.source ~= verdict.source then
+            marksFilled = (marksFilled or 0) + 1
+        end
+    end
+    return { state = StateOf(verdict), reason = verdict.reason, reasons = verdict.reasons, requiredLevel = verdict.requiredLevel,
+        questLevel = verdict.questLevel, levelStoodIn = verdict.levelStoodIn == true or nil,
+        levelFilled = verdict.levelFilled == true or nil, otherQuestsFilled = verdict.otherQuestsFilled,
+        marksFilled = marksFilled, clientState = verdict.clientState,
+        refusedByClient = verdict.refusedByClient == true or nil }
+end
+
+-- What each source says of one quest both have, judged as it would be with that source the
+-- one to judge and the other asked last: { QuestieDB = word, AllTheThings = word, differs },
+-- a word being { state, reason, requiredLevel, questLevel, clientState, ... } with state what
+-- the verdict means for an icon (StateOf), and differs whether the two states are not the
+-- same. nil for a quest one of them lacks, and while they cannot be compared.
+--
+-- Both are judged now and quietly: the client is asked for nothing and no verdict is kept, so
+-- a word may lack what the client would have said (clientState).
+function CaerdonQuestItems:CompareSources(questID)
+    if not SourcesComparable() or not provider.known[questID] or not SecondSource:Knows(questID) then
+        return nil
+    end
+    local first, second = SourceWord((JudgeQuest(questID, "QuestieDB", true))),
+        SourceWord((JudgeQuest(questID, "AllTheThings", true)))
+    return { QuestieDB = first, AllTheThings = second, differs = first.state ~= second.state }
+end
+
+-- What an item's quests come to for its icon, in words: the parts of GetItemQuestInfo's
+-- answer that GetCaerdonStatus goes by.
+local function IconWords(info)
+    if not info then
+        return "no quest is known for it"
+    end
+    local parts = {}
+    if info.isActive then
+        parts[#parts + 1] = "a quest in the log takes it"
+    elseif info.isUpcoming then
+        parts[#parts + 1] = "a quest still to come takes it"
+    end
+    if info.needed then
+        parts[#parts + 1] = format("its quests take %d", info.needed)
+    end
+    if info.starts then
+        parts[#parts + 1] = format("it starts quest %d%s", info.starts.questID,
+            info.starts.belowLevel and ", which asks for a level the toon has not" or "")
+    end
+    if info.isOver then
+        parts[#parts + 1] = info.repeatableLeft and "only a quest that can be done again is left for it" or
+            "every quest of it is behind the toon"
+    elseif info.keptOutByOptions then
+        parts[#parts + 1] = "the player's options keep out every quest left for it"
+    elseif #parts == 0 then
+        parts[#parts + 1] = "its quests are out of reach for now"
+    end
+    return table.concat(parts, ", ")
+end
+
+-- An item's quests judged with each source first, side by side: what would differ for its
+-- icon were the other source the one to judge the quests both have.
+--   { QuestieDB = words, AllTheThings = words, differs, shared, quests }
+-- words: what the item's quests come to for its icon (IconWords); differs: the two are not
+-- the same; shared: how many of its quests both sources have; quests: questID -> { QuestieDB =
+-- { state, reason }, AllTheThings = { state, reason }, differs } for those.
+-- nil where no quest is known for the item or the sources cannot be compared.
+--
+-- Both sides are made quietly (GetItemQuestInfo's whatIf), so neither is the answer the icons
+-- are drawn from: that one may hold what the client was asked for.
+-- memo: { QuestieDB = {}, AllTheThings = {} }, the caller's, for a run over many items.
+function CaerdonQuestItems:CompareItemSources(itemID, itemName, startsQuestID, memo)
+    EnsureProvider()
+    if not SourcesComparable() then
+        return nil
+    end
+    memo = memo or { QuestieDB = {}, AllTheThings = {} }
+    local first = self:GetItemQuestInfo(itemID, itemName, startsQuestID, { first = "QuestieDB", verdicts = memo.QuestieDB })
+    local second = self:GetItemQuestInfo(itemID, itemName, startsQuestID, { first = "AllTheThings", verdicts = memo.AllTheThings })
+    if not first or not second then
+        return nil
+    end
+
+    local result = { QuestieDB = IconWords(first), AllTheThings = IconWords(second), shared = 0, quests = {} }
+    result.differs = result.QuestieDB ~= result.AllTheThings
+    local bySecond = {}
+    for _, entry in ipairs(second.quests) do
+        bySecond[entry.questID] = entry
+    end
+    for _, entry in ipairs(first.quests) do
+        local other = bySecond[entry.questID]
+        -- Judged from another source each time: both have the quest.
+        if other and entry.source == "QuestieDB" and other.source == "AllTheThings" then
+            result.shared = result.shared + 1
+            local firstState, secondState = StateOf(entry), StateOf(other)
+            result.quests[entry.questID] = {
+                QuestieDB = { state = firstState, reason = entry.reason, reasons = entry.reasons },
+                AllTheThings = { state = secondState, reason = other.reason, reasons = other.reasons, levelStoodIn = other.levelStoodIn or nil,
+                    levelFilled = other.levelFilled or nil },
+                differs = firstState ~= secondState,
+            }
+        end
+    end
+    return result
+end
+
+-- Every quest QuestieDB has, as a list, and every item either source names a quest for, as a
+-- set. For the test addon's run over all of them; nil while the sources cannot be compared.
+function CaerdonQuestItems:GetComparableQuestsAndItems()
+    EnsureProvider()
+    if not SourcesComparable() then
+        return nil
+    end
+    local questIDs, itemIDs = {}, {}
+    for questID in pairs(provider.known) do
+        questIDs[#questIDs + 1] = questID
+    end
+    table.sort(questIDs)
+    for itemID in pairs(provider.index or {}) do
+        itemIDs[itemID] = true
+    end
+    for itemID in pairs(provider.starters or {}) do
+        itemIDs[itemID] = true
+    end
+    SecondSource:AddItemIDs(itemIDs)
+    return questIDs, itemIDs
+end
+
+-- How each source has a quest as one to do again, by its own data alone:
+--   { QuestieDB = word, AllTheThings = word }
+-- a word being what says so ("repeatable", "daily", AllTheThings' field names), false for a
+-- quest the source has as one done once, nil for a source that is not there, is not ready or
+-- lacks the quest. For the test addon, which puts the client's own word beside the two (its
+-- contract quest.repeatable).
+function CaerdonQuestItems:GetRepeatingBySource(questID)
+    EnsureProvider()
+    local words = {}
+    if provider.state == "ready" and provider.known and provider.known[questID] then
+        local Get = provider.lib.Quest.Get
+        local ok, word = pcall(function()
+            local found = {}
+            if HasBit(Get(questID, "specialFlags") or 0, SPECIAL_FLAG_REPEATABLE) then
+                found[#found + 1] = "repeatable"
+            end
+            local questFlags = Get(questID, "questFlags") or 0
+            for _, flag in ipairs(REPEATING_QUEST_FLAGS) do
+                if HasBit(questFlags, flag) then
+                    found[#found + 1] = REPEATING_FLAG_NAMES[flag]
+                end
+            end
+            return #found > 0 and table.concat(found, ", ") or false
+        end)
+        if ok then
+            words.QuestieDB = word
+        end
+    end
+    words.AllTheThings = SecondSource:GetRepeatFields(questID)
+    return words
+end
+
+-- Who each source has a quest as being for, by its own data alone:
+--   { QuestieDB = word, AllTheThings = word }
+-- a word being false for anyone, or { faction = "Alliance" or "Horde", races = { raceID, ... } }
+-- with what the source names: QuestieDB's race mask is the races whose bit it has, and the
+-- faction where it is a bare classic faction mask; AllTheThings' is its r and its list of
+-- races. Nil for a source that is not there, is not ready or lacks the quest. For the test
+-- addon, which puts the client's own word beside the two (its contract quest.faction).
+function CaerdonQuestItems:GetTakersBySource(questID)
+    EnsureProvider()
+    local words = {}
+    if provider.state == "ready" and provider.known and provider.known[questID] then
+        local ok, word = pcall(function()
+            local mask = provider.lib.Quest.Get(questID, "requiredRaces") or 0
+            if mask == 0 then
+                return false
+            end
+            local faction = CLASSIC_FACTION_MASK[mask]
+            if faction then
+                return { faction = faction }
+            end
+            local races = {}
+            local enum = provider.lib.Enum
+            local flags = type(enum) == "table" and type(enum.raceMaskById) == "table" and enum.raceMaskById or {}
+            for raceID, flag in pairs(flags) do
+                if type(raceID) == "number" and type(flag) == "number" and flag > 0 and HasBit(mask, flag) then
+                    races[#races + 1] = raceID
+                end
+            end
+            table.sort(races)
+            return { races = races }
+        end)
+        if ok then
+            words.QuestieDB = word
+        end
+    end
+    words.AllTheThings = SecondSource:GetTakers(questID)
+    return words
+end
+
+-- Whether Questie's policy can be asked: "missing" without Questie, "starting" until it has
+-- filled its list of hidden quests, "ready" after.
+local function QuestieState()
+    local modules = GetQuestieModules()
+    local hidden = modules and modules.corrections and modules.corrections.hiddenQuests
+    if type(hidden) ~= "table" then
+        return "missing"
+    end
+    return next(hidden) ~= nil and "ready" or "starting"
+end
+
+-- Whether each source has a quest as one that is in the game, by its own data alone:
+--   { QuestieDB = true, Questie = word, AllTheThings = word, event = AllTheThings' event }
+-- QuestieDB: true where it has the quest, nil where not; its data has no word on a quest that
+-- is not offered. That word is Questie's policy where Questie is loaded: "hidden" or "event"
+-- for a quest it keeps out, false for one it lets in, nil without Questie or before its list
+-- is filled. AllTheThings: "there", "event", "removed", or what hides the only copies it has
+-- ("never implemented", "hidden trigger", "unsorted"), nil for a quest it does not list. For
+-- the test addon, which puts the client's own word beside them (its contract quest.there).
+function CaerdonQuestItems:GetPresenceBySource(questID)
+    EnsureProvider()
+    local words = {}
+    if provider.state == "ready" and provider.known and provider.known[questID] then
+        words.QuestieDB = true
+    end
+    if QuestieState() == "ready" then
+        local reason = self:GetQuestieHiddenReason(questID)
+        words.Questie = reason == "hidden by Questie" and "hidden" or reason == "event quest" and "event" or false
+    end
+    words.AllTheThings, words.event = SecondSource:GetPresence(questID)
+    return words
+end
+
+-- Every quest either source has, as a sorted list, from whichever of the two is there, and
+-- the state of each ({ QuestieDB = "ready", AllTheThings = "missing", Questie = "ready" }): a
+-- source that is "building" or "not ready" has its quests a moment later, and Questie's
+-- policy is "starting" until its list is filled. For the test addon.
+function CaerdonQuestItems:GetSourceQuestIDs()
+    EnsureProvider()
+    local set, questIDs = {}, {}
+    if provider.state == "ready" then
+        for questID in pairs(provider.known or {}) do
+            set[questID] = true
+        end
+    end
+    SecondSource:AddQuestIDs(set)
+    for questID in pairs(set) do
+        questIDs[#questIDs + 1] = questID
+    end
+    table.sort(questIDs)
+    return questIDs, { QuestieDB = provider.state, AllTheThings = SecondSource:GetDebugState().state,
+        Questie = QuestieState() }
+end
+
 -- State for the Debug Frame export.
 function CaerdonQuestItems:GetDebugState()
     local lib = provider.lib
@@ -1862,9 +2453,16 @@ function CaerdonQuestItems:GetDebugState()
         professions = table.concat(professions, ", ")
     end
 
-    local answeredCount = 0
-    for _ in pairs(answered) do
+    local askedForPresenceCount = 0
+    for _ in pairs(askedForPresence) do
+        askedForPresenceCount = askedForPresenceCount + 1
+    end
+    local answeredCount, refusedCount = 0, 0
+    for _, verdict in pairs(answered) do
         answeredCount = answeredCount + 1
+        if verdict.refusedByClient then
+            refusedCount = refusedCount + 1
+        end
     end
 
     return {
@@ -1897,6 +2495,9 @@ function CaerdonQuestItems:GetDebugState()
             error = provider.error,
         },
         second = SecondSource:GetDebugState(),
+        -- Which source judges a quest both have, and whether the two can be compared now.
+        judgesFirst = JUDGES_FIRST,
+        comparable = (SourcesComparable()) == true,
         client = QuestClient:GetDebugState(),
         clientChecks = clientHistory.checks,
         clientChanges = clientHistory.changes,
@@ -1913,6 +2514,11 @@ function CaerdonQuestItems:GetDebugState()
         trivialRange = player.trivialRange,
         -- How many quests a quest event judges again (CompareWithAnswers).
         answeredCount = answeredCount,
+        -- And how many of those the client's refusal keeps out.
+        refusedCount = refusedCount,
+        -- Quests the client was asked about this session for whether they are in the game
+        -- alone.
+        askedForPresence = askedForPresenceCount,
     }
 end
 
@@ -1997,9 +2603,29 @@ NS.Refresh:Watch({
     delay = REFRESH_DELAY,
 })
 
+-- A spell learned, an achievement earned: AllTheThings has quests locked by one (its lock
+-- criteria), and only the answered quests whose verdict rests on that are judged again
+-- (CompareWithLocks), which is none for nearly everything a bag holds.
+NS.Refresh:Watch({
+    name = "quest locks: a spell",
+    events = { "LEARNED_SPELL_IN_SKILL_LINE" },
+    compare = function()
+        return CaerdonQuestItems:CompareWithLocks("spell")
+    end,
+    delay = REFRESH_DELAY,
+})
+NS.Refresh:Watch({
+    name = "quest locks: an achievement",
+    events = { "ACHIEVEMENT_EARNED" },
+    compare = function()
+        return CaerdonQuestItems:CompareWithLocks("achievement")
+    end,
+    delay = REFRESH_DELAY,
+})
+
 -- Reputation gained or lost: UPDATE_FACTION comes for every point, and only the answered
--- quests with a mark of reputation are judged again, which is none for most of what a bag
--- holds (CompareWithReputation). A renown level has an event of its own.
+-- quests with a mark of reputation, or locked at a standing, are judged again, which is none
+-- for most of what a bag holds (CompareWithReputation). A renown level has an event of its own.
 NS.Refresh:Watch({
     name = "quest reputation",
     events = { "UPDATE_FACTION", "MAJOR_FACTION_RENOWN_LEVEL_CHANGED" },

@@ -21,6 +21,8 @@ Journal.lua
 Counters.lua
 Snapshot.lua
 QuestProbe.lua
+QuestSources.lua
+QuestOffers.lua
 Sightings.lua
 Integrations.lua
 Rotation.lua

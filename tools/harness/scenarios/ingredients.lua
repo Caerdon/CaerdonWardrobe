@@ -158,6 +158,7 @@ return function(H, S)
         if options.vendors then
             game:Set("LibQuestieDB.RequireContract", function() return true end)
             game:Set("LibQuestieDB.Item.Get", function(itemID, field)
+                world.vendorAsks = (world.vendorAsks or 0) + 1
                 local count = field == "vendors" and world.vendors[itemID]
                 if not count then
                     return nil
@@ -168,6 +169,54 @@ return function(H, S)
                 end
                 return npcs
             end)
+        end
+        -- AllTheThings, as far as the vendor goods module reads it: an item under the world's
+        -- Common Vendor Items header (world.common), one under a holiday's header of that
+        -- number (world.holiday) and one it has elsewhere (world.elsewhere). The shapes are
+        -- its own (5.5.3): the headers' numbers in a table of constants that fails on a name
+        -- it does not have, a header's ID a raw field, a filter between the world's header
+        -- and the item, the holiday's under its vendors and the holiday as Winter Veil's is,
+        -- every group with its parent. It has no quests to speak of.
+        world.common, world.holiday, world.elsewhere, world.listReady, world.listHandlers = {}, {}, {}, true, {}
+        if options.allTheThings then
+            world.constants = setmetatable({ COMMON_VENDOR_ITEMS = -22, OUTDOOR_ZONES = -732 }, { __index = function(_, name)
+                error("no header constant " .. tostring(name))
+            end })
+            local database = { key = "headerID" }
+            local root = { key = "headerID", headerID = -732, parent = database }
+            local commonHeader = { key = "headerID", headerID = -22, parent = root }
+            local supplies = { key = "filterID", filterID = 56, parent = commonHeader }
+            local crafted = { key = "headerID", headerID = -23, parent = root }
+            local holidays = { key = "headerID", headerID = -36, parent = database }
+            local winterVeil = { key = "headerID", headerID = -574, e = 14, parent = holidays }
+            local holidayVendors = { key = "headerID", headerID = -58, e = 14, parent = winterVeil }
+            local holidayCommon = { key = "headerID", headerID = -22, e = 14, parent = holidayVendors }
+            local app = { HeaderConstants = world.constants }
+            function app.GetRawField(field, id)
+                if not world.listReady or field ~= "itemID" then
+                    return nil
+                end
+                local groups = {}
+                if world.elsewhere[id] then
+                    groups[#groups + 1] = { key = "itemID", itemID = id, parent = crafted }
+                end
+                if world.holiday[id] then
+                    groups[#groups + 1] = { key = "itemID", itemID = id, e = 14, parent = holidayCommon }
+                end
+                if world.common[id] then
+                    groups[#groups + 1] = { key = "itemID", itemID = id, parent = supplies }
+                end
+                return #groups > 0 and groups or nil
+            end
+            function app.GetRawFieldContainer(field)
+                -- One quest, so that its data counts as built.
+                return world.listReady and field == "questID" and { [1] = {} } or {}
+            end
+            function app.GetRelativeValue() return nil end
+            function app.AddEventHandler(name, handler)
+                world.listHandlers[#world.listHandlers + 1] = { name = name, handler = handler }
+            end
+            game:Set("AllTheThings", app)
         end
 
         local client = H.Client.New({ flavor = options.flavor, provider = game })
@@ -1088,6 +1137,162 @@ return function(H, S)
             iconConfig.IngredientsForOtherToons = "skill"
         end
         world.Errors("send")
+
+        -- AllTheThings' word on what vendors everywhere sell: its list. Alone, as on retail
+        -- and for a WoW Forever player without QuestieDB.
+        for _, flavor in ipairs({ "forever", "retail" }) do
+            local label = "list, " .. flavor
+            local alone = Start({ flavor = flavor, label = label, saved = saved, professions = professions, tooltip = true,
+                allTheThings = true })
+            Equal(alone.Status(SPICE), "send", label .. ": an ingredient AllTheThings does not list is one to send")
+            local vendorInfo = alone.Item(SPICE):GetVendorInfo()
+            Check(vendorInfo ~= nil and vendorInfo.isCommon == false and vendorInfo.source == "AllTheThings" and
+                vendorInfo.listed == false and vendorInfo.vendorCount == nil,
+                label .. ": which the item reads as not common, by AllTheThings, with no count")
+            local section = alone.Section(SPICE)
+            Check(Has(section, "  Under AllTheThings' Common Vendor Items: false"), label .. ": the export has its word (" ..
+                tostring(section) .. ")")
+            Check(Has(section, "  Vendors That Sell It: not known (QuestieDB is not loaded)"), label .. ": and that nothing counts the vendors")
+            Check(Has(section, "  Common Vendor Good: false (not in AllTheThings' list, and nothing counts its vendors)"),
+                label .. ": and what that comes to")
+
+            alone.common[SPICE] = true
+            alone.env.CaerdonWardrobe:RefreshItems("test")
+            Equal(alone.Status(SPICE), "", label .. ": one under its Common Vendor Items is not one to send")
+            Equal(alone.TooltipLines(SPICE), "", label .. ": and its tooltip names nobody")
+            Equal(alone.Status(BOAR), "send", label .. ": the other ingredient of the same recipe still is")
+            vendorInfo = alone.Item(SPICE):GetVendorInfo()
+            Check(vendorInfo ~= nil and vendorInfo.isCommon == true and vendorInfo.source == "AllTheThings" and vendorInfo.listed == true,
+                label .. ": the item reads it as common, by AllTheThings")
+            section = alone.Section(SPICE)
+            Check(Has(section, "  Under AllTheThings' Common Vendor Items: true"), label .. ": the export says it is listed")
+            Check(Has(section, "  Common Vendor Good: true (by AllTheThings' list; never one to send)"),
+                label .. ": and whose word makes it common (" .. tostring(section) .. ")")
+            Check(Has(section, "  Status From This Rule: none"), label .. ": and that the rule gave nothing")
+
+            -- Listed elsewhere in its data as well: the list still has it.
+            alone.elsewhere[SPICE] = true
+            alone.env.CaerdonWardrobe:RefreshItems("test")
+            Equal(alone.Status(SPICE), "", label .. ": an item it also has elsewhere is common all the same")
+            -- Elsewhere alone: no word.
+            alone.common[SPICE] = nil
+            alone.env.CaerdonWardrobe:RefreshItems("test")
+            Equal(alone.Status(SPICE), "send", label .. ": one it has elsewhere and not under that header is one to send")
+            alone.elsewhere[SPICE] = nil
+
+            -- Under a holiday's header of that number (Holiday Spices, which Winter Veil's
+            -- vendors sell while it lasts): not the world's list, so no word.
+            alone.holiday[SPICE] = true
+            alone.env.CaerdonWardrobe:RefreshItems("test")
+            Equal(alone.Status(SPICE), "send", label .. ": what a holiday's vendors have in common is still one to send")
+            vendorInfo = alone.Item(SPICE):GetVendorInfo()
+            Check(vendorInfo ~= nil and vendorInfo.isCommon == false and vendorInfo.listed == false,
+                label .. ": the item reads it as not listed")
+            Check(Has(alone.Section(SPICE), "  Under AllTheThings' Common Vendor Items: false"), label .. ": and the export says so")
+            -- Under both, the holiday's group asked first: the world's list has it.
+            alone.common[SPICE] = true
+            alone.env.CaerdonWardrobe:RefreshItems("test")
+            Equal(alone.Status(SPICE), "", label .. ": one the world's list has too is common")
+            alone.common[SPICE], alone.holiday[SPICE] = nil, nil
+
+            -- Its data comes after the first question: nothing is known, then the icons are
+            -- drawn again by its ready call.
+            alone.common[SPICE] = true
+            alone.listReady = false
+            alone.env.CaerdonWardrobe:RefreshItems("test")
+            Equal(alone.Item(SPICE):GetVendorInfo(), nil, label .. ": while AllTheThings has no data nothing is known")
+            Equal(alone.Status(SPICE), "send", label .. ": and the ingredient is one to send")
+            Check(Has(alone.Section(SPICE), "  Under AllTheThings' Common Vendor Items: not known (AllTheThings has no data yet)"),
+                label .. ": the export says why")
+            alone.listReady = true
+            Check(#alone.listHandlers > 0, label .. ": its ready call is listened for")
+            for _, entry in ipairs(alone.listHandlers) do
+                if entry.name == "OnReady" then
+                    entry.handler()
+                end
+            end
+            alone.client:Tick(60)
+            Equal(alone.Status(SPICE), "", label .. ": its ready call brings the answer, with no other refresh")
+
+            -- An AllTheThings with no such header: nothing is known of it, and nothing fails.
+            alone.constants.COMMON_VENDOR_ITEMS = nil
+            alone.env.CaerdonWardrobe:RefreshItems("test")
+            Equal(alone.Item(SPICE):GetVendorInfo(), nil, label .. ": an AllTheThings without the header says nothing")
+            Check(Has(alone.Section(SPICE), "  Under AllTheThings' Common Vendor Items: not known (this AllTheThings is not one the addon can read)"),
+                label .. ": and the export says so")
+            Equal(alone.Status(SPICE), "send", label .. ": the ingredient is one to send then")
+            alone.constants.COMMON_VENDOR_ITEMS = -22
+            -- Nor does one that does not name Outdoor Zones, which says which header is the
+            -- world's.
+            alone.constants.OUTDOOR_ZONES = nil
+            alone.env.CaerdonWardrobe:RefreshItems("test")
+            Equal(alone.Item(SPICE):GetVendorInfo(), nil, label .. ": an AllTheThings that does not name Outdoor Zones says nothing")
+            Equal(alone.Status(SPICE), "send", label .. ": and the ingredient is one to send")
+            alone.constants.OUTDOOR_ZONES = -732
+
+            -- Outgrown here, once this toon's own recipes are recorded, and common: sold, not
+            -- sent.
+            alone.Open()
+            Equal(alone.Status(BOAR), "send", label .. ": an outgrown ingredient another toon uses is one to send")
+            alone.common[BOAR] = true
+            alone.env.CaerdonWardrobe:RefreshItems("test")
+            Equal(alone.Status(BOAR), "sellable", label .. ": and one to sell where AllTheThings lists it as common")
+            alone.Errors(label)
+        end
+
+        -- Beside QuestieDB: AllTheThings' list first, QuestieDB's count for an item the list
+        -- does not have.
+        do
+            local label = "list and count"
+            local both = Start({ flavor = "forever", label = label, saved = saved, professions = professions, tooltip = true,
+                vendors = true, allTheThings = true })
+            -- Listed, and few vendors by QuestieDB: the list's word stands, and the count is
+            -- not asked for it.
+            both.common[SPICE], both.vendors[SPICE] = true, 3
+            both.env.CaerdonWardrobe:RefreshItems("test")
+            Equal(both.Status(SPICE), "", label .. ": an item AllTheThings lists is common, whatever the count")
+            both.vendorAsks = 0
+            local vendorInfo = both.Item(SPICE):GetVendorInfo()
+            Check(vendorInfo ~= nil and vendorInfo.source == "AllTheThings" and vendorInfo.isCommon == true and vendorInfo.vendorCount == nil,
+                label .. ": by AllTheThings' word")
+            Equal(both.vendorAsks, 0, label .. ": and QuestieDB is not asked")
+            local section = both.Section(SPICE)
+            Check(Has(section, "  Under AllTheThings' Common Vendor Items: true") and Has(section, "  Vendors That Sell It: 3 (QuestieDB)") and
+                Has(section, "  Common Vendor Good: true (by AllTheThings' list; never one to send)"),
+                label .. ": the export has both words and whose it was (" .. tostring(section) .. ")")
+
+            -- Not listed, in its data elsewhere, and many vendors by QuestieDB (Flint and
+            -- Tinder in WoW Forever's data): the count is asked, and makes it common.
+            both.common[SPICE], both.elsewhere[SPICE], both.vendors[SPICE] = nil, true, 88
+            both.env.CaerdonWardrobe:RefreshItems("test")
+            Equal(both.Status(SPICE), "", label .. ": an item the list does not have is common by QuestieDB's count")
+            vendorInfo = both.Item(SPICE):GetVendorInfo()
+            Check(vendorInfo ~= nil and vendorInfo.source == "QuestieDB" and vendorInfo.vendorCount == 88 and vendorInfo.listed == false,
+                label .. ": by QuestieDB's word, with AllTheThings' beside it")
+            section = both.Section(SPICE)
+            Check(Has(section, "  Under AllTheThings' Common Vendor Items: false") and Has(section, "  Vendors That Sell It: 88 (QuestieDB)") and
+                Has(section, "  Common Vendor Good: true (from 20 vendors on; never one to send)"),
+                label .. ": and the export says so (" .. tostring(section) .. ")")
+            -- Not listed and few vendors: one to send.
+            both.vendors[SPICE] = 5
+            both.env.CaerdonWardrobe:RefreshItems("test")
+            Equal(both.Status(SPICE), "send", label .. ": an item neither calls common is one to send")
+            -- Under a holiday's header and few vendors (Holiday Spices: 5 by QuestieDB): the
+            -- count is asked and answers.
+            both.elsewhere[SPICE], both.holiday[SPICE] = nil, true
+            both.env.CaerdonWardrobe:RefreshItems("test")
+            Equal(both.Status(SPICE), "send", label .. ": what a holiday's vendors sell is one to send by the count")
+            vendorInfo = both.Item(SPICE):GetVendorInfo()
+            Check(vendorInfo ~= nil and vendorInfo.source == "QuestieDB" and vendorInfo.vendorCount == 5 and vendorInfo.listed == false,
+                label .. ": by QuestieDB's word, the holiday's header being none")
+            both.holiday[SPICE] = nil
+            -- An AllTheThings that cannot be read leaves the count to answer.
+            both.constants.COMMON_VENDOR_ITEMS = nil
+            both.vendors[SPICE] = 40
+            both.env.CaerdonWardrobe:RefreshItems("test")
+            Equal(both.Status(SPICE), "", label .. ": without AllTheThings' header the count answers alone")
+            both.Errors(label)
+        end
     end
 
     ------------------------------------------------------------------------------------

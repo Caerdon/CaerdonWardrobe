@@ -1539,8 +1539,9 @@ function CaerdonItemMixin:GetTransformLookInfo(sourceID, upgradeDisabled, trace)
     return CaerdonTransformLooks:GetItemInfo(self, sourceID, upgradeDisabled, trace)
 end
 
--- Whether vendors sell the item, as far as anything says: nil when nothing does (QuestieDB is
--- not loaded). See CaerdonVendorGoods:GetItemInfo for the fields.
+-- Whether vendors everywhere sell the item, as far as anything says: nil when nothing does
+-- (neither AllTheThings nor QuestieDB is loaded). See CaerdonVendorGoods:GetItemInfo for the
+-- fields.
 function CaerdonItemMixin:GetVendorInfo()
     local itemID = self:GetItemID()
     if not itemID then
@@ -2397,12 +2398,33 @@ function CaerdonItemMixin:GetBindingStatus(tooltipData)
     }
 end
 
+-- What a use spell's text says about combining: { spellID, combineCount }, or nil for a text
+-- that says nothing of it (a potion's, a food's, none at all).
+local function ReadCombineText(spellID, spellDescription)
+    -- local isCollectDescription = string.find(spellDescription, L["^Collect .* appearances.*"]) ~= nil
+    local isCombineDescription = string.find(spellDescription, L["^Combine"]) ~= nil
+    local isArrangeDescription = string.find(spellDescription, L["^Arrange %d+"]) ~= nil
+    if isCombineDescription or isArrangeDescription then
+        return {
+            spellID = spellID,
+            combineCount = tonumber((strmatch(spellDescription, L["Combine (%d+)"]) or strmatch(spellDescription, L["Arrange (%d+)"]) or 0)),
+        }
+    end
+    return nil
+end
+
 -- A use spell whose text the client has not loaded reads as an empty description, which is the
 -- answer for a spell with nothing to combine. Kept, that answer left the item without its icon
 -- until something else refreshed (retail client: after a login the combine icon was missing on
 -- whichever bank items' spells had not been loaded, and there after a reload). So such an
 -- answer is not kept: the spell's data is asked for, once a session, and the items are drawn
--- again when it is here. True while the answer is still on its way.
+-- again when a text is here that says something of combining. True while the answer is still
+-- on its way.
+--
+-- Any other text changes nothing: until it came the item read as one with nothing to combine,
+-- which is what that text makes of it. Refreshing for every text that came was a full refresh
+-- for each potion, food and scroll in the bags after the game was started (WoW Forever
+-- client: 19 in one login, none of them for an icon).
 local function IsCopySpellLoading(spellID)
     if C_Spell.IsSpellDataCached(spellID) then
         return false
@@ -2412,9 +2434,8 @@ local function IsCopySpellLoading(spellID)
         copySpellLoads[spellID] = "asked"
         CaerdonSpellEventListener:AddCallback(spellID, function()
             copySpellLoads[spellID] = "answered"
-            -- Only for a text that came: many use spells have none (a recipe's).
-            if (C_Spell.GetSpellDescription(spellID) or "") ~= "" then
-                CaerdonWardrobe:RefreshItems("spell text")
+            if ReadCombineText(spellID, C_Spell.GetSpellDescription(spellID) or "") then
+                CaerdonWardrobe:RefreshItems("spell text", "spell " .. tostring(spellID))
             end
         end, function()
             -- The client has no data for it: the empty description is the answer after all.
@@ -2442,15 +2463,7 @@ local function GetCopySpellFacts(itemLink)
                 if spellDescription == "" and IsCopySpellLoading(spellID) then
                     return false
                 end
-                -- local isCollectDescription = string.find(spellDescription, L["^Collect .* appearances.*"]) ~= nil
-                local isCombineDescription = string.find(spellDescription, L["^Combine"]) ~= nil
-                local isArrangeDescription = string.find(spellDescription, L["^Arrange %d+"]) ~= nil
-                if isCombineDescription or isArrangeDescription then
-                    facts = {
-                        spellID = spellID,
-                        combineCount = tonumber((strmatch(spellDescription, L["Combine (%d+)"]) or strmatch(spellDescription, L["Arrange (%d+)"]) or 0)),
-                    }
-                end
+                facts = ReadCombineText(spellID, spellDescription) or false
             end
         end
         copySpellCache[itemLink] = facts

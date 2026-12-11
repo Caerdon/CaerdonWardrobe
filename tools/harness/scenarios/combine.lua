@@ -26,9 +26,11 @@ return function(H, S)
         [940004] = Thing("Plain Recipe", 7004),     -- loaded, and has no text
         [940005] = Thing("Late Recipe", 7005),      -- comes when asked for, and has no text
         [940006] = Thing("Late Twin", 7002),        -- the same spell as the handiwork
+        [940007] = Thing("Late Potion", 7006),      -- comes when asked for, and says nothing of combining
+        [940008] = Thing("Late Tiles", 7007),       -- comes when asked for, and is to be arranged
     }
     local TEXT = { [7001] = "Combine 5 of these into a ledger.", [7002] = "Combine 10 of these into a handiwork.",
-        [7004] = "", [7005] = "" }
+        [7004] = "", [7005] = "", [7006] = "Restores 700 to 900 health.", [7007] = "Arrange 4 of these into a floor." }
 
     local loaded, asked, slotOf = { [7001] = true, [7004] = true }, {}, {}
     local refreshes = 0
@@ -104,6 +106,7 @@ return function(H, S)
 
     local ready, late, lost = InBags(940001), InBags(940002), InBags(940003)
     local plain, lateRecipe, twin = InBags(940004), InBags(940005), InBags(940006)
+    local latePotion, lateTiles = InBags(940007), InBags(940008)
     refreshes, asked = 0, {}
 
     -- The first draw, as after a login.
@@ -120,11 +123,21 @@ return function(H, S)
     Equal(asked[7004], nil, "first draw: and is not asked for")
     Equal(Status(lateRecipe), "", "first draw: an unloaded spell with no text gives no icon")
     Equal(asked[7005], 1, "first draw: its data is asked for")
+    Equal(Status(latePotion), "", "first draw: an unloaded potion gives no icon")
+    Equal(asked[7006], 1, "first draw: its data is asked for")
     Equal(refreshes, 0, "first draw: nothing refreshed yet")
 
     -- The answers come.
     client:Tick(20)
-    Equal(refreshes, 1, "answers: one refresh, for the one text that came (not for the spell without a text, not for the one without data)")
+    Equal(refreshes, 1, "answers: one refresh, for the one text about combining that came (not for the potion's text, not for the spell without a text, not for the one without data)")
+    Equal(Status(latePotion), "", "answers: the potion is as it was, its text read")
+
+    -- A text that is to be arranged is one about combining too.
+    Equal(Status(lateTiles), "", "arrange: an unloaded text gives no icon yet")
+    Equal(asked[7007], 1, "arrange: its data is asked for")
+    client:Tick(20)
+    Equal(refreshes, 2, "arrange: its text refreshes when it comes")
+    Equal(Status(lateTiles), "canCombine", "arrange: and is read")
     Equal(Status(late), "canCombine", "answers: the late text is read now")
     Equal(Status(twin), "canCombine", "answers: for both items with that spell")
     Equal(Status(ready), "canCombine", "answers: the first item is as it was")
@@ -142,6 +155,8 @@ return function(H, S)
     Equal(asked[7002], 1, "later: the late spell was asked for once in all")
     Equal(asked[7003], 1, "later: so was the one without data, although it is still not loaded")
     Equal(asked[7005], 1, "later: and the one without a text")
+    Equal(Status(latePotion), "", "later: still none for the potion")
+    Equal(asked[7006], 1, "later: whose spell was asked for once")
     Equal(refreshes, 0, "later: no refresh comes of it")
 
     Equal(#client.errors, 0, "end: no error reached the error handler")

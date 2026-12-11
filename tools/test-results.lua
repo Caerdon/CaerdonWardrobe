@@ -7,7 +7,7 @@
 -- install folders. --file reads one saved variables file instead.
 --
 -- Sections (all of them when none is named): sessions, contracts, verdicts, snapshot,
--- timing, counters, journal, probes, sources, search, teaches, traces, sightings, cache, integrations, rotation, errors. "detail" adds
+-- timing, counters, journal, probes, questsources, questoffers, sources, search, teaches, traces, sightings, cache, integrations, rotation, errors. "detail" adds
 -- every contract's stored detail, and
 -- "contract:<id>" prints one contract in full.
 --
@@ -879,6 +879,216 @@ local function printQuestProbes(db)
     end
 end
 
+-- /cwtest questsources: the two sources of quest data against each other.
+local function printQuestSources(db)
+    local function byCount(map)
+        local keys = sortedKeys(map)
+        table.sort(keys, function(a, b)
+            if map[a].count ~= map[b].count then return map[a].count > map[b].count end
+            return tostring(a) < tostring(b)
+        end)
+        return keys
+    end
+    local function ids(list)
+        local parts = {}
+        for _, id in ipairs(list or {}) do parts[#parts + 1] = tostring(id) end
+        return table.concat(parts, ", ")
+    end
+    for _, toon in ipairs(sortedKeys(db.questSources or {})) do
+        local record = db.questSources[toon]
+        print(("  Quest sources, %s, level %s  (%s, build %s)"):format(toon, tostring(record.level), when(record.at),
+            tostring(record.build)))
+        if record.note then
+            print("    " .. tostring(record.note))
+        end
+        local quests, items = record.quests, record.items
+        if quests then
+            local versions, settings = record.versions or {}, record.settings or {}
+            print(("    %s judges a quest both have; QuestieDB %s, AllTheThings %s; quests up to %s levels ahead, trivial ones %s"):format(
+                tostring(record.judging), tostring(versions.QuestieDB), tostring(versions.AllTheThings),
+                tostring(settings.levels), settings.trivial and "included" or "left out"))
+            print(("    quests: %d in QuestieDB, %d of them in AllTheThings too"):format(quests.inQuestieDB or 0, quests.inBoth or 0))
+            print(("      the same for an icon: %d for the same reason, %d for another"):format(quests.same or 0,
+                quests.sameOtherReason or 0))
+            print(("      another answer for an icon: %d"):format(quests.differ or 0))
+            for _, states in ipairs(byCount(quests.states or {})) do
+                local entry = quests.states[states]
+                print(("        %5d  %s"):format(entry.count, states))
+                for _, reasons in ipairs(byCount(entry.reasons or {})) do
+                    local reason = entry.reasons[reasons]
+                    print(("               %5d  %s  (quests %s)"):format(reason.count, reasons, ids(reason.examples)))
+                end
+            end
+            if next(quests.otherReasons or {}) then
+                print("      the same for an icon, by another reason (QuestieDB -> AllTheThings):")
+                for _, reasons in ipairs(byCount(quests.otherReasons)) do
+                    local entry = quests.otherReasons[reasons]
+                    print(("        %5d  %s  (quests %s)"):format(entry.count, reasons, ids(entry.examples)))
+                end
+            end
+            print(("      judged from AllTheThings: the level asked for was QuestieDB's for %d; the client's word was wanted and not held for %d, and QuestieDB's level stood in for %d of those"):format(
+                quests.levelFilled or 0, quests.clientNotHeld or 0, quests.levelStoodIn or 0))
+            if quests.clientRefused then
+                print(("      kept out by the client's refusal of its data this session, on both sides: %d, %d of them by that alone for one of the sources (quests %s%s)"):format(
+                    quests.clientRefused, quests.refusedAlone or 0, ids(quests.refusedQuests),
+                    quests.clientRefused > #(quests.refusedQuests or {}) and ", ..." or ""))
+            end
+            if quests.tiesFilled then
+                print(("      and of QuestieDB's, asked last: its ties to other quests kept %d out (%d of them behind the toon by those alone); a mark of reputation was its for %d"):format(
+                    quests.tiesFilled, quests.tiesDecided or 0, quests.marksFilled or 0))
+                for _, reason in ipairs(byCount(quests.ties or {})) do
+                    local entry = quests.ties[reason]
+                    print(("        %5d  %s  (quests %s)"):format(entry.count, reason, ids(entry.examples)))
+                end
+            end
+        end
+        if items then
+            print(("    items: %d listed by either source, %d with a quest known, %d with a quest both have"):format(
+                items.named or 0, items.withQuests or 0, items.withShared or 0))
+            print(("      would come out another way judged from the other source: %d"):format(items.differ or 0))
+            for _, kind in ipairs(byCount(items.kinds or {})) do
+                local entry = items.kinds[kind]
+                print(("        %5d  %s  (items %s)"):format(entry.count, kind, ids(entry.examples)))
+            end
+            local held = items.held or {}
+            print(("      held by this toon, with a quest both have: %d, %d of them another way"):format(#held, items.heldDiffer or 0))
+            for _, entry in ipairs(held) do
+                if entry.differs then
+                    print(("        %s %s (%s held): %s by QuestieDB; %s by AllTheThings"):format(tostring(entry.id),
+                        tostring(entry.name), tostring(entry.owned), tostring(entry.QuestieDB), tostring(entry.AllTheThings)))
+                    for _, quest in ipairs(entry.quests or {}) do
+                        print("            quest " .. tostring(quest))
+                    end
+                end
+            end
+            for _, entry in ipairs(held) do
+                if not entry.differs then
+                    print(("        %s %s: the same (%s)"):format(tostring(entry.id), tostring(entry.name), tostring(entry.QuestieDB)))
+                end
+            end
+        end
+    end
+end
+
+-- Quest offers and hand-ins (CaerdonWardrobe_Tests/QuestOffers.lua): what the game showed of
+-- doing a quest again, beside what each source has for it.
+local function printQuestOffers(db, withDetail)
+    -- A source's word in one of three: it has the quest as one to do again, as done once,
+    -- or it has no word (it lacks the quest, or was not ready).
+    local function side(value)
+        if value == nil then return "no word" end
+        if value == false then return "once" end
+        return "again"
+    end
+    local function named(value)
+        if value == nil then return "no word" end
+        if value == false then return "once" end
+        return tostring(value)
+    end
+    -- As QuestOffers.lua's GameWord: a hand-in is the surer word, and a list that says "not
+    -- repeatable" is none.
+    local function gameWord(record)
+        local handIn = record.handIn
+        if handIn and handIn.flaggedAfter == false then return "again", "handed in and not flagged as done after it" end
+        if record.offer and record.offer.repeatable then return "again", "offered as one to do again" end
+        if record.active and record.active.repeatable then return "again", "listed as one to do again" end
+        if record.detail and (record.detail.daily or record.detail.weekly) then
+            return "again", record.detail.daily and "its page calls it a daily" or "its page calls it a weekly"
+        end
+        if handIn and handIn.flaggedAfter == true then
+            if handIn.unflaggedAt then
+                return "again", "flagged as done after its hand-in and no longer at a later login (" .. when(handIn.unflaggedAt) .. ")"
+            end
+            return "once", "flagged as done after its hand-in"
+        end
+        return nil
+    end
+    local function line(questID, record)
+        local sources = record.sources or {}
+        local parts = {}
+        local listed = record.offer or record.active
+        if listed then
+            parts[#parts + 1] = ("%s %s time%s (%s): repeatable %s, frequency %s"):format(record.offer and "offered" or "listed as taken",
+                tostring(listed.times), listed.times == 1 and "" or "s", tostring(listed.via), tostring(listed.repeatable),
+                tostring(listed.frequency))
+        end
+        if record.detail then
+            parts[#parts + 1] = ("its page: daily %s, weekly %s"):format(tostring(record.detail.daily), tostring(record.detail.weekly))
+        end
+        local handIn = record.handIn
+        if handIn then
+            parts[#parts + 1] = ("handed in %s (%s time%s): flagged as done before %s, after %s%s"):format(when(handIn.at),
+                tostring(record.handIns or 1), (record.handIns or 1) == 1 and "" or "s", tostring(handIn.flaggedBefore),
+                tostring(handIn.flaggedAfter), handIn.unflaggedAt and (", no longer flagged " .. when(handIn.unflaggedAt)) or
+                (handIn.checkedAt and (", still flagged " .. when(handIn.checkedAt)) or ""))
+        end
+        return ("%s %s: QuestieDB %s, AllTheThings %s; %s"):format(tostring(questID), tostring(record.title or "?"),
+            named(sources.QuestieDB), named(sources.AllTheThings), table.concat(parts, "; "))
+    end
+    for _, toon in ipairs(sortedKeys(db.questOffers or {})) do
+        local quests = (db.questOffers[toon] or {}).quests or {}
+        local ids = sortedKeys(quests)
+        print(("  Quest offers and hand-ins, %s: %d quests"):format(toon, #ids))
+        -- By what the two sources say: how many were on a list, how many of those the list
+        -- had as one to do again, how many were handed in, how many of those were not
+        -- flagged as done after it.
+        local groups, apart = {}, {}
+        for _, questID in ipairs(ids) do
+            local record = quests[questID]
+            local sources = record.sources or {}
+            local key = ("QuestieDB %s, AllTheThings %s"):format(side(sources.QuestieDB), side(sources.AllTheThings))
+            local group = groups[key]
+            if not group then
+                group = { listed = 0, listedAgain = 0, pageAgain = 0, handedIn = 0, notFlagged = 0, reset = 0 }
+                groups[key] = group
+            end
+            local listed = record.offer or record.active
+            if listed then
+                group.listed = group.listed + 1
+                if (record.offer and record.offer.repeatable) or (record.active and record.active.repeatable) then
+                    group.listedAgain = group.listedAgain + 1
+                end
+            end
+            if record.detail and (record.detail.daily or record.detail.weekly) then
+                group.pageAgain = group.pageAgain + 1
+            end
+            if record.handIn then
+                group.handedIn = group.handedIn + 1
+                if record.handIn.flaggedAfter == false then
+                    group.notFlagged = group.notFlagged + 1
+                elseif record.handIn.unflaggedAt then
+                    group.reset = group.reset + 1
+                end
+            end
+            local word, how = gameWord(record)
+            if word then
+                for _, source in ipairs({ "QuestieDB", "AllTheThings" }) do
+                    local has = sources[source]
+                    -- "Once" by the flag says nothing against a daily, flagged until its reset.
+                    if (word == "again" and has == false) or (word == "once" and has == "repeatable") then
+                        apart[#apart + 1] = ("%s: %s; %s has it as %s"):format(line(questID, record), how, source,
+                            has == false and "done once" or named(has))
+                    end
+                end
+            end
+        end
+        for _, key in ipairs(sortedKeys(groups)) do
+            local group = groups[key]
+            print(("    %s: on a list %d, %d of them as one to do again; a daily or weekly by its page %d; handed in %d, %d of them not flagged as done after it, %d more no longer flagged at a later login")
+                :format(key, group.listed, group.listedAgain, group.pageAgain, group.handedIn, group.notFlagged, group.reset))
+        end
+        if #apart > 0 then
+            print("    the game and a source apart:")
+            for _, text in ipairs(apart) do print("      " .. text) end
+        else
+            print("    the game and a source apart: none")
+        end
+        if withDetail then
+            for _, questID in ipairs(ids) do print("      " .. line(questID, quests[questID])) end
+        end
+    end
+end
+
 local function printSources(db)
     for _, toon in ipairs(sortedKeys(db.sources)) do
         local record = db.sources[toon]
@@ -1396,6 +1606,8 @@ for _, file in ipairs(files) do
             if wants("journal") then printJournal(db) end
             if wants("probes") then printProbes(db) end
             if wants("probes") then printQuestProbes(db) end
+            if wants("questsources") then printQuestSources(db) end
+            if wants("questoffers") then printQuestOffers(db, sections.detail) end
             if wants("sources") then printSources(db) end
             if wants("search") then printSearch(db) end
             if wants("teaches") then printTeaches(db) end

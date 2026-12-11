@@ -3613,6 +3613,38 @@ function DebugFrameMixin:BuildClipboardPayload(item)
             end
         end
         addKV(1, "Quests Answered Since The Last Refresh", questState.answeredCount)
+        -- The two sources of quest data side by side: which one judges a quest both have,
+        -- and what this item's quests would come to for its icon were it the other one. Both
+        -- sides are judged now and without asking the client, so neither is the answer the
+        -- icon was drawn from.
+        local sourcesCompared
+        if CaerdonQuestItems.CompareItemSources then
+            local judging, otherSource = CaerdonQuestItems:GetJudgingSources()
+            local comparable, whyNot = CaerdonQuestItems:AreSourcesComparable()
+            if not comparable then
+                addKV(1, "Both Sources Compared", string.format("no (%s); a quest is judged from the source that has it",
+                    tostring(whyNot)))
+            else
+                local slotQuest = item.GetSlotQuestInfo and item:GetSlotQuestInfo()
+                sourcesCompared = CaerdonQuestItems:CompareItemSources(item:GetItemID(), item:GetItemName(),
+                    slotQuest and slotQuest.questID or nil)
+                local text = string.format("a quest both have is judged from %s, and %s is asked last, for what that one has no word on",
+                    judging, otherSource)
+                if not sourcesCompared then
+                    text = text .. "; no quest is known for this item"
+                elseif sourcesCompared.shared == 0 then
+                    text = text .. "; none of its quests is in both"
+                elseif sourcesCompared.differs then
+                    text = text .. string.format("; %d of its quests are in both, and judged from %s first the item would come out another way: %s; where judged from %s first: %s",
+                        sourcesCompared.shared, otherSource, tostring(sourcesCompared[otherSource]), judging,
+                        tostring(sourcesCompared[judging]))
+                else
+                    text = text .. string.format("; %d of its quests are in both, and judged from %s first the item comes out the same (%s)",
+                        sourcesCompared.shared, otherSource, tostring(sourcesCompared[judging]))
+                end
+                addKV(1, "Both Sources Compared", text)
+            end
+        end
         -- The client's own word on a quest's level and on trivial (CaerdonQuestClient.lua):
         -- what it was asked to load and what came of it, this session.
         local clientState = questState.client
@@ -3621,13 +3653,15 @@ function DebugFrameMixin:BuildClipboardPayload(item)
                 addKV(1, "The Client's Quest Data", "not asked (this client lacks a function for it)")
             else
                 addKV(1, "The Client's Quest Data", string.format(
-                    "since the last refresh %d quests judged with its word, %d with what it said earlier, %d without; this session asked for %d (%d waiting their turn, %d not answered yet): %d came%s, %d refused, %d not answered, %d answered late, %d were there by their turn",
+                    "since the last refresh %d quests judged with its word, %d with what it said earlier, %d without, %d kept out by its refusal (not in the game now); this session asked for %d (%d waiting their turn, %d not answered yet): %d came%s, %d refused, %d not answered, %d answered late, %d were there by their turn; %d quests it had no word on were asked about for whether they are in the game alone",
                     clientState.withData or 0, clientState.fromMemory or 0, clientState.without or 0,
+                    questState.refusedCount or 0,
                     clientState.asked or 0, clientState.queued or 0, clientState.inFlight or 0,
                     clientState.came or 0,
                     clientState.averageWait and string.format(" (after %.2fs on average, %.2fs at the longest)",
                         clientState.averageWait, clientState.longestWait or 0) or "",
-                    clientState.refused or 0, clientState.silent or 0, clientState.late or 0, clientState.already or 0))
+                    clientState.refused or 0, clientState.silent or 0, clientState.late or 0, clientState.already or 0,
+                    questState.askedForPresence or 0))
                 -- What it costs with no window being drawn: the asking, and the judging again.
                 addKV(1, "The Client's Quest Data Cost", string.format(
                     "putting the requests took %.2fms in all over %d frames, %.2fms at the most in one; judging %d quests again when their answers came took %.2fms in all, %.2fms at the most for one run",
@@ -3653,6 +3687,56 @@ function DebugFrameMixin:BuildClipboardPayload(item)
                         levelText = levelText .. " (the item's icon waits for the answer)"
                     end
                 end
+                -- Which source the quest was judged from, what of it is the other one's, and
+                -- what the other one says of the quest where both have it.
+                local sourceText = ""
+                -- The client's refusal is no source's word: it keeps the quest out whichever
+                -- of them judges.
+                if quest.refusedByClient then
+                    sourceText = "; the client refused its data, which keeps the quest out whichever source judges it"
+                end
+                -- A source's reasons where it has more than the one named: a later one may
+                -- be what puts the quest behind the toon.
+                local function allReasons(word)
+                    local reasons = word.reasons
+                    if type(reasons) == "table" and #reasons > 1 then
+                        return table.concat(reasons, "; ")
+                    end
+                    return tostring(word.reason)
+                end
+                if quest.source then
+                    sourceText = sourceText .. "; judged from " .. quest.source
+                    if type(quest.reasons) == "table" and #quest.reasons > 1 then
+                        sourceText = sourceText .. " (every reason: " .. table.concat(quest.reasons, "; ") .. ")"
+                    end
+                    if quest.levelFilled then
+                        sourceText = sourceText .. ", the level it asks for being QuestieDB's"
+                    end
+                    if quest.levelStoodIn then
+                        sourceText = sourceText .. ", its level being QuestieDB's until the client has said it"
+                    end
+                    if quest.otherQuestsFilled then
+                        sourceText = sourceText .. ", QuestieDB's ties to other quests asked last (" ..
+                            tostring(quest.otherQuestsFilled) .. ")"
+                    end
+                    local compared = sourcesCompared and sourcesCompared.quests[quest.questID]
+                    if compared then
+                        local otherName = quest.source == "QuestieDB" and "AllTheThings" or "QuestieDB"
+                        local mine, other = compared[quest.source], compared[otherName]
+                        if compared.differs then
+                            sourceText = sourceText .. string.format(
+                                "; %s says otherwise: %s (for the icon: %s by %s, %s by %s)", otherName,
+                                allReasons(other), tostring(mine.state), quest.source, tostring(other.state), otherName)
+                        elseif mine.reason ~= other.reason then
+                            sourceText = sourceText .. string.format("; %s says %s, which is the same for the icon (%s)",
+                                otherName, allReasons(other), tostring(other.state))
+                        else
+                            sourceText = sourceText .. string.format("; %s says the same", otherName)
+                        end
+                    elseif sourcesCompared then
+                        sourceText = sourceText .. "; the other source does not have the quest"
+                    end
+                end
                 -- How many of the item the quest takes, for a quest that counts.
                 local countText = ""
                 if quest.counts then
@@ -3666,28 +3750,34 @@ function DebugFrameMixin:BuildClipboardPayload(item)
                 -- The standing with a faction the quest is offered from or up to, or is a
                 -- way to gain reputation up to, and the toon's, in what the mark is counted
                 -- in: points, a friendship's rank, a renown level. Which source said so where
-                -- it is not QuestieDB, and the other source's mark where the two differ.
+                -- it is not QuestieDB, or not the one the quest is judged from (that one has
+                -- no bound of the kind then), and the other source's mark where the two differ.
                 local reputationText = ""
                 local REPUTATION_UNITS = { rank = "rank ", renown = "renown " }
                 for _, mark in ipairs(quest.reputation or {}) do
                     local unit = REPUTATION_UNITS[mark.kind] or ""
+                    local bySource = mark.source and mark.source ~= "QuestieDB" and (" by " .. mark.source) or ""
+                    if mark.source and quest.source and mark.source ~= quest.source then
+                        bySource = string.format(" by %s (%s has no bound of that kind)", mark.source, quest.source)
+                    end
                     reputationText = reputationText .. string.format("; %s %s%d with %s (faction %d)%s, where the toon has %s%s",
                         mark.below and "offered below" or (mark.from and "offered from" or
                             "a way to gain reputation up to"),
                         unit, mark.below or mark.from or mark.upTo,
                         tostring(mark.name or "a faction the client does not name"), mark.factionID,
-                        mark.source and mark.source ~= "QuestieDB" and (" by " .. mark.source) or "",
+                        bySource,
                         mark.have and (unit .. tostring(mark.have)) or "no standing the client knows of",
-                        mark.other and string.format(" (AllTheThings has %d with faction %d)", mark.other[2], mark.other[1]) or "")
+                        mark.other and string.format(" (%s has %d with faction %d)", tostring(mark.otherSource or "AllTheThings"),
+                            mark.other[2], mark.other[1]) or "")
                 end
-                addLine(2, string.format("- %d %s%s (%s%s): %s%s%s%s%s%s",
+                addLine(2, string.format("- %d %s%s (%s%s): %s%s%s%s%s%s%s",
                     quest.questID,
                     tostring(quest.name or "unknown"),
                     levelText,
                     tostring(quest.role),
                     quest.startsByClient and ", by the client's word for its bag slot" or "",
                     quest.eligible and "" or "skipped, ",
-                    tostring(quest.reason) .. (quest.source and (", judged from " .. quest.source) or ""),
+                    tostring(quest.reason),
                     quest.over and " (behind the toon)" or
                         quest.setAside and " (not counted: the quest that handed the item over is behind the toon)" or
                         -- The reason is the first one found; this one is what takes the
@@ -3699,7 +3789,8 @@ function DebugFrameMixin:BuildClipboardPayload(item)
                         (quest.over and " (so says the quest data; the client names the quest for this copy, which can still start it)" or
                             " (the item can still start it)") or "",
                     reputationText,
-                    countText))
+                    countText,
+                    sourceText))
             end
         else
             addLine(1, "Quests: none")
@@ -3927,16 +4018,32 @@ function DebugFrameMixin:BuildClipboardPayload(item)
             addKV(1, "Status From This Rule", (item:GetIngredientStatus()) or "none")
             addKV(1, "Kept From The Auction Icon", item:IsIngredientKeptFromAuction())
         end
-        -- Who sells it, which keeps the mail icon off what any toon buys for itself.
+        -- Who sells it, which keeps the mail icon off what any toon buys for itself: each
+        -- source's word, whichever of them the answer is made from (AllTheThings' list
+        -- first, QuestieDB's count for an item that list does not have).
         if CaerdonVendorGoods and item.GetVendorInfo then
             local vendorInfo = item:GetVendorInfo()
-            if vendorInfo then
-                addKV(1, "Vendors That Sell It", string.format("%d (%s)", vendorInfo.vendorCount, vendorInfo.source))
+            local vendorState = CaerdonVendorGoods:GetDebugState(item:GetItemID())
+            if vendorState.listed ~= nil then
+                addKV(1, "Under AllTheThings' Common Vendor Items", vendorState.listed)
+            else
+                addKV(1, "Under AllTheThings' Common Vendor Items", string.format("not known (%s)",
+                    tostring(vendorState.listedUnknownReason)))
+            end
+            if vendorState.vendorCount then
+                addKV(1, "Vendors That Sell It", string.format("%d (QuestieDB)", vendorState.vendorCount))
+            else
+                addKV(1, "Vendors That Sell It", string.format("not known (%s)", tostring(vendorState.countUnknownReason)))
+            end
+            if not vendorInfo then
+                -- Neither addon is loaded: the rule is as it is without the question.
+            elseif vendorInfo.source == "QuestieDB" then
                 addKV(1, "Common Vendor Good", string.format("%s (from %d vendors on; never one to send)",
                     tostring(vendorInfo.isCommon), vendorInfo.commonFrom))
+            elseif vendorInfo.isCommon then
+                addKV(1, "Common Vendor Good", "true (by AllTheThings' list; never one to send)")
             else
-                addKV(1, "Vendors That Sell It", string.format("not known (%s)",
-                    tostring(CaerdonVendorGoods:GetDebugState(item:GetItemID()).unknownReason)))
+                addKV(1, "Common Vendor Good", "false (not in AllTheThings' list, and nothing counts its vendors)")
             end
         end
         if not ingredientInfo or #ingredientInfo.recipes == 0 then

@@ -144,8 +144,8 @@ return function(H, S)
     -- options: saved, professions (another toon's recorded recipes and ranks, with the
     -- tooltip feature loaded), change (the settings), noATT (AllTheThings is not installed), objectives (the
     -- client's objectives for quests that are not in the log; without them it names none),
-    -- lacks ([quest] = "answers" or "refuses": the client does not hold the quest's data and
-    -- is asked for it), levels ([quest] = the level the client says it has; 8 without).
+    -- lacks ([quest] = "answers", "refuses" or "silent": the client does not hold the quest's
+    -- data and is asked for it; silent, it never answers), levels ([quest] = the level the client says it has; 8 without).
     local function World(flavor, questie, slots, options)
         options = options or {}
         local change = options.change
@@ -277,7 +277,11 @@ return function(H, S)
         end
         game:Set("C_QuestLog.IsOnQuest", function(questID) return world.onQuest[questID] == true end)
         game:Set("C_QuestLog.IsQuestFlaggedCompleted", function(questID) return world.completed[questID] == true end)
-        game:Set("C_QuestLog.GetTitleForQuestID", function(questID) return "Quest " .. tostring(questID) end)
+        -- The client's title for a quest is the quest's name: the one QuestieDB has for it
+        -- where that is in this world, as in the game.
+        game:Set("C_QuestLog.GetTitleForQuestID", function(questID)
+            return questie and QUESTIE[questID] and QUESTIE[questID].name or ("Quest " .. tostring(questID))
+        end)
         game:Set("C_QuestLog.IsQuestTrivial", function() return false end)
         game:Set("C_QuestLog.GetQuestDifficultyLevel", function(questID)
             return options.levels and options.levels[questID] or 8
@@ -288,6 +292,9 @@ return function(H, S)
         game:Set("C_QuestLog.RequestLoadQuestByID", function(questID)
             world.requested[questID] = (world.requested[questID] or 0) + 1
             local how = options.lacks and options.lacks[questID]
+            if how == "silent" then
+                return
+            end
             world.client.env.C_Timer.After(0.3, function()
                 if how == "answers" then
                     world.lacking[questID] = nil
@@ -417,6 +424,12 @@ return function(H, S)
             local item = Loaded(client.env.CaerdonItem:CreateFromBagAndSlot(bag, slot))
             local ready, _, waitsFor = item:GetCaerdonStatus()
             return ready, waitsFor
+        end
+        -- One question, with no waiting: whether the verdict is ready, and the status.
+        function world.StatusNow(bag, slot)
+            local item = Loaded(client.env.CaerdonItem:CreateFromBagAndSlot(bag, slot))
+            local ready, status = item:GetCaerdonStatus()
+            return ready, status
         end
         function world.Quest(bag, slot, questID)
             local info = select(2, world.At(bag, slot)):GetQuestItemInfo()
@@ -665,12 +678,45 @@ return function(H, S)
         Equal(world.Quest(0, 2, 1581).countSource, "the client's objectives for the quest", label .. "asked: by the client's word")
         world.NoErrors(label .. "asked: ")
 
-        -- It refuses: AllTheThings' cost is what is left to go by.
+        -- It never answers: AllTheThings' cost is what is left to go by.
+        world = World(flavor, questie, H.DeepCopy(PILES), { objectives = { [1581] = BLADELEAF_OBJECTIVES },
+            lacks = { [1581] = "silent" } })
+        Equal(world.At(0, 2), "quest", label .. "silent: the stack of three keeps the quest icon")
+        Equal(world.At(0, 1), world.At(0, 3), label .. "silent: the stack of twenty is left over")
+        Equal(world.Quest(0, 2, 1581).countSource, "AllTheThings", label .. "silent: by AllTheThings' cost")
+        Equal(world.Quest(0, 2, 1581).refusedByClient, false, label .. "silent: no answer is no refusal")
+        world.NoErrors(label .. "silent: ")
+
+        -- It refuses: the quest is not in the game now, whichever source judges it, and no
+        -- pile is one a quest takes. The piles waited for the answer and are drawn with it:
+        -- asked frame by frame for two seconds, the stack of three never has the quest icon.
         world = World(flavor, questie, H.DeepCopy(PILES), { objectives = { [1581] = BLADELEAF_OBJECTIVES },
             lacks = { [1581] = "refuses" } })
-        Equal(world.At(0, 2), "quest", label .. "refused: the stack of three keeps the quest icon")
-        Equal(world.At(0, 1), world.At(0, 3), label .. "refused: the stack of twenty is left over")
-        Equal(world.Quest(0, 2, 1581).countSource, "AllTheThings", label .. "refused: by AllTheThings' cost")
+        local refusedReady, refusedWaitsFor = world.Now(0, 2)
+        Equal(refusedReady, false, label .. "refused: the verdict waits while the client is asked for the quest")
+        Equal(refusedWaitsFor, "quest:1581", label .. "refused: and names the quest it waits for")
+        local readyAt, sawQuest = nil, false
+        for frame = 1, 40 do
+            local ready, status = world.StatusNow(0, 2)
+            if ready then
+                readyAt = readyAt or frame
+                sawQuest = sawQuest or status == "quest"
+            end
+            world.client:Tick(1)
+        end
+        Check(readyAt ~= nil and readyAt > 1, label .. "refused: the verdict is ready once the client has answered")
+        Check(not sawQuest, label .. "refused: and from then on the stack of three never has the quest icon")
+        Equal(world.At(0, 2), world.At(0, 3), label .. "refused: the stack of three is as an elixir no quest takes")
+        Equal(world.At(0, 1), world.At(0, 3), label .. "refused: and so is the stack of twenty")
+        local refusedEntry, refusedInfo = world.Quest(0, 2, 1581)
+        Equal(refusedEntry.reason, "not in the game now", label .. "refused: the quest's line says why")
+        Equal(refusedEntry.refusedByClient, true, label .. "refused: and that it is the client's refusal")
+        Equal(refusedEntry.over, false, label .. "refused: which is not for good")
+        Check(refusedInfo ~= nil and not refusedInfo.hasQuestValue, label .. "refused: the elixir has no quest value")
+        Equal(world.requested[1581], 1, label .. "refused: the quest was asked for once")
+        row = world.Row(0, 2, "- 1581")
+        Check(row:find("the client refused its data, which keeps the quest out whichever source judges it", 1, true) ~= nil,
+            label .. "refused: the export says so (" .. row .. ")")
         world.NoErrors(label .. "refused: ")
 
         -- A pile left over that another toon's recipes take is one to send, and the tooltip

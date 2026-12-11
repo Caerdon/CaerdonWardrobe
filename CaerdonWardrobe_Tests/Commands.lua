@@ -173,6 +173,7 @@ local HELP = {
     "/cwtest timing open - with the bags closed: one refresh, then open the bags when told; times what the opening draws",
     "/cwtest probe <item ID> ... - record everything about some items",
     "/cwtest quest <quest ID> [item ID ...] - what the client, AllTheThings and the addon say of a quest and of items it takes",
+    "/cwtest questsources - every quest QuestieDB and AllTheThings both have judged from each, and the items whose icon would differ",
     "/cwtest cache - measure what makes item data leave the client's cache (a minute and a half, standing still, bags closed)",
     "/cwtest cache evict - load other items until the worn pieces' data has left the cache, and leave it so",
     "/cwtest record <item ID or link> ... | slot <bag> <slot> | bags | list | clear - record the client's answers behind a verdict, for the offline harness",
@@ -283,6 +284,10 @@ COMMANDS.quest = function(rest)
         local questID = table.remove(ids, 1)
         T.ProbeQuest(questID, ids)
     end
+end
+
+COMMANDS.questsources = function()
+    T.CompareQuestSources()
 end
 
 COMMANDS.cache = function(rest)
