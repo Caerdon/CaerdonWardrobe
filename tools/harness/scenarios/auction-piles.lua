@@ -190,6 +190,11 @@ return function(H, S)
 
         local env = client.env
         world.env, world.config, world.refreshes = env, env.CaerdonWardrobeConfig, {}
+        world.tooltips = namespace.Tooltip
+        function world.Fire(...)
+            client:Fire(...)
+            client:Tick(1)
+        end
         local core = env.CaerdonWardrobe
         local refreshItems = core.RefreshItems
         function core:RefreshItems(reason, ...)
@@ -255,7 +260,19 @@ return function(H, S)
             function tooltip:GetPrimaryTooltipData()
                 return { id = itemID, lines = {}, guid = bag and ("Item-1-0-0000" .. bag .. "00" .. slot) or nil }
             end
+            -- The client's own sell price line, where a case has one (world.sellLine: its
+            -- price): asked about before the line is added, as the client asks, and added
+            -- with its coins where the addon does not keep it off.
+            local data = { type = env.Enum.TooltipDataType.Item, id = itemID }
+            function tooltip:GetProcessingTooltipInfo() return { tooltipData = data } end
+            if world.sellLine then
+                if namespace.Tooltip:OnSellPriceLine(tooltip, { price = world.sellLine, maxPrice = world.sellLineMost }) ~= true then
+                    tooltip.lines[#tooltip.lines + 1] = "(the client's coins) " .. world.sellLine
+                end
+            end
             namespace.Tooltip:OnTooltipSetItem(tooltip)
+            -- The call that adds the price rows after every other addon's.
+            namespace.Tooltip:OnPricesDue(tooltip)
             return table.concat(tooltip.lines, " | ")
         end
         function world.BagsChanged()
@@ -313,6 +330,133 @@ return function(H, S)
         Equal(world.Tooltip(SUPERIOR, 0, 4), "", label .. "tooltip: switched off, no row")
         world.config.Tooltip.ShowAuctionValue = true
         Check(world.Line(0, 4, "Tooltip Row") == "Tooltip Row: switched on", label .. "tooltip: the export has the switch")
+
+        -- The plain prices on every item, where the player asked for them: a row for the
+        -- auction's and one for the vendor's, each for one.
+        Equal(world.Tooltip(SUPERIOR, 0, 2), "", label .. "prices: off unless asked for")
+        world.config.Tooltip.ShowPrices = true
+        -- Of the whole pile (five in the slot), each with its icon; of one while Shift is held.
+        local PILE, ONE = "(auction) Auction => 30s | (sellable) Vendor => 12s 50c", "(auction) Auction => 6s | (sellable) Vendor => 2s 50c"
+        Equal(world.Tooltip(SUPERIOR, 0, 2), PILE, label .. "prices: a pile in a slot has both, for the pile")
+        rawset(world.env, "IsShiftKeyDown", function() return true end)
+        Equal(world.Tooltip(SUPERIOR, 0, 2), "(auction) Auction => 6s each | (sellable) Vendor => 2s 50c each",
+            label .. "prices: and for one of it while Shift is held")
+        Equal(world.Tooltip(SUPERIOR), ONE, label .. "prices: Shift says nothing new of a link, which is one")
+        rawset(world.env, "IsShiftKeyDown", nil)
+        Equal(world.Tooltip(SUPERIOR), ONE, label .. "prices: a link has both, for one")
+        Equal(world.Tooltip(SUPERIOR, 0, 4), "(auction) Auction 6 at 6s each => +16s 95c over vendor | (sellable) Vendor => 2s 50c",
+            label .. "prices: a copy with the auction icon has the icon's row for the auction's")
+        -- The client's own sell price line is kept off where the rows stand in its place,
+        -- and its price is the vendor row's.
+        world.sellLine = 1250
+        Equal(world.Tooltip(SUPERIOR, 0, 2), PILE, label .. "sell line: kept off, the rows in its place")
+        Equal(world.Tooltip(SUPERIOR), "(auction) Auction => 30s | (sellable) Vendor => 12s 50c",
+            label .. "sell line: a tooltip of no slot has the pile's size from the client's price")
+        world.sellLine = 1300
+        Equal(world.Tooltip(SUPERIOR), "(auction) Auction => 6s | (sellable) Vendor => 13s",
+            label .. "sell line: a price that is no number of the item's is the row's as it is")
+        world.sellLine, world.sellLineMost = 1250, 2000
+        Equal(world.Tooltip(SUPERIOR, 0, 2), "(the client's coins) 1250 | (auction) Auction => 30s",
+            label .. "sell line: a range of prices is left to the client, with no vendor row")
+        world.sellLineMost = nil
+        world.config.Tooltip.ShowPrices = false
+        Equal(world.Tooltip(SUPERIOR, 0, 2), "(the client's coins) 1250", label .. "sell line: left alone with the rows off")
+        world.config.Tooltip.ShowPrices = true
+        -- A line kept off whose rows do not come after all: the client's coins are added.
+        do
+            local added
+            rawset(world.env, "GameTooltip_OnTooltipAddMoney", function(_, price) added = price end)
+            local tooltip = { lines = {} }
+            local data = { type = world.env.Enum.TooltipDataType.Item, id = SUPERIOR }
+            function tooltip:GetProcessingTooltipInfo() return { tooltipData = data } end
+            Equal(world.tooltips:OnSellPriceLine(tooltip, { price = 1250 }), true, label .. "sell line: kept off for an item's tooltip")
+            world.tooltips:OnPricesDue(tooltip)
+            Equal(added, 1250, label .. "sell line: with no row after all, the client's coins are added")
+            -- And what is left of a filling that never ended is not the next one's.
+            added = nil
+            world.tooltips:OnSellPriceLine(tooltip, { price = 1250 })
+            data = { type = world.env.Enum.TooltipDataType.Item, id = SUPERIOR }
+            world.tooltips:OnPricesDue(tooltip)
+            Equal(added, nil, label .. "sell line: a filling that never ended leaves nothing for the next")
+            local unit = { lines = {} }
+            function unit:GetProcessingTooltipInfo() return { tooltipData = { type = world.env.Enum.TooltipDataType.Unit } } end
+            Equal(world.tooltips:OnSellPriceLine(unit, { price = 1250 }), nil, label .. "sell line: no tooltip but an item's")
+            Equal(world.tooltips:OnSellPriceLine({ isShopping = true, GetProcessingTooltipInfo = tooltip.GetProcessingTooltipInfo },
+                { price = 1250 }), nil, label .. "sell line: nor a comparison tooltip")
+            rawset(world.env, "GameTooltip_OnTooltipAddMoney", nil)
+        end
+        world.sellLine = nil
+        -- The rows come by a call of their own, registered a frame after login, so after the
+        -- calls other addons registered: until then with the addon's other rows.
+        do
+            local function Filled(bag, slot)
+                local tooltip = { lines = {}, refreshed = 0, shownID = SUPERIOR }
+                function tooltip:AddLine(line) self.lines[#self.lines + 1] = H.PlainRowIcons(line) end
+                function tooltip:AddDoubleLine(left, right) self.lines[#self.lines + 1] = H.PlainRowIcons(left) .. " => " .. H.PlainRowIcons(right) end
+                function tooltip:GetName() return "ScenarioTooltip" end
+                function tooltip:IsShown() return true end
+                function tooltip:RefreshData() self.refreshed = self.refreshed + 1 end
+                function tooltip:GetPrimaryTooltipData()
+                    return { type = world.env.Enum.TooltipDataType.Item, id = SUPERIOR, lines = {},
+                        guid = bag and ("Item-1-0-0000" .. bag .. "00" .. slot) or nil }
+                end
+                world.tooltips:OnTooltipSetItem(tooltip)
+                return tooltip
+            end
+            if not world.tooltips:PricesComeLate() then
+                Equal(table.concat(Filled(0, 2).lines, " | "), PILE, label .. "late: before login the rows come with the others")
+                world.Fire("PLAYER_LOGIN")
+            end
+            Equal(world.tooltips:PricesComeLate(), true, label .. "late: a frame after login the rows' own call is registered")
+            local pile = Filled(0, 2)
+            Equal(#pile.lines, 0, label .. "late: and the addon's other rows come without them")
+            world.tooltips:OnPricesDue(pile)
+            Equal(table.concat(pile.lines, " | "), PILE, label .. "late: which that call adds")
+            -- Shift pressed or let go: the tooltip of a pile is filled again, no other.
+            local one = Filled()
+            world.tooltips:OnPricesDue(one)
+            world.Fire("MODIFIER_STATE_CHANGED", "LCTRL", 1)
+            Equal(pile.refreshed, 0, label .. "shift: another key fills nothing again")
+            world.Fire("MODIFIER_STATE_CHANGED", "LSHIFT", 1)
+            Equal(pile.refreshed, 1, label .. "shift: a pile's tooltip is filled again")
+            Equal(one.refreshed, 0, label .. "shift: a tooltip of one is not")
+            world.Fire("MODIFIER_STATE_CHANGED", "LSHIFT", 0)
+            Equal(pile.refreshed, 1, label .. "shift: nor one that was not filled since")
+        end
+        -- Another addon's own price lines on: the rows are left out, and the icon's row stays.
+        local others = world.env.CaerdonAuctionValue
+        Equal(#others:GetOtherPriceLines(), 0, label .. "prices: no other addon's price lines are on")
+        local auctionatorOn = { auction_tooltips = true, vendor_tooltips = false }
+        rawset(world.env.Auctionator, "Config", {
+            Options = { AUCTION_TOOLTIPS = "auction_tooltips", VENDOR_TOOLTIPS = "vendor_tooltips" },
+            Get = function(name) return auctionatorOn[name] end,
+        })
+        Equal(table.concat(others:GetOtherPriceLines(), ","), "Auctionator", label .. "prices: Auctionator's auction line is on")
+        Equal(world.Tooltip(SUPERIOR, 0, 2), "", label .. "prices: and the rows are left out")
+        Equal(world.Tooltip(SUPERIOR, 0, 4), "(auction) Auction 6 at 6s each => +16s 95c over vendor",
+            label .. "prices: the icon's row is not one of them")
+        world.sellLine = 1250
+        Equal(world.Tooltip(SUPERIOR, 0, 2), "(the client's coins) 1250", label .. "prices: nor is the client's sell price line kept off then")
+        world.sellLine = nil
+        Equal(others:HasOtherPriceLines("Daylight UI"), false, label .. "prices: which says nothing of Daylight UI's")
+        auctionatorOn.auction_tooltips = false
+        Equal(world.Tooltip(SUPERIOR, 0, 2), PILE, label .. "prices: with both of its lines off the rows are back")
+        -- Its settings gone by another name: counted as off, with no error.
+        world.env.Auctionator.Config.Get = function() error("no such setting") end
+        Equal(#others:GetOtherPriceLines(), 0, label .. "prices: settings that cannot be read count as off")
+        -- Daylight UI's, by its own word: the third value of AuctionPrices.Shown.
+        rawset(world.env.Auctionator, "Config", nil)
+        local daylightOn = true
+        rawset(world.env, "DaylightUI", { API = { major = 1 }, AuctionPrices = {
+            Item = function() return nil end,
+            Shown = function() return nil, nil, daylightOn end,
+        } })
+        Equal(table.concat(others:GetOtherPriceLines(), ","), "Daylight UI", label .. "prices: Daylight UI's price lines are on")
+        Equal(world.Tooltip(SUPERIOR), "", label .. "prices: and the rows are left out for it too")
+        daylightOn = false
+        Equal(world.Tooltip(SUPERIOR), ONE, label .. "prices: switched off there, they are back")
+        rawset(world.env, "DaylightUI", nil)
+        world.config.Tooltip.ShowPrices = false
 
         -- Two of the spare stack are drunk: the piles are the ones they were, and four do not
         -- pay. Only the slot that changed is drawn again, so the stacks watched say so.

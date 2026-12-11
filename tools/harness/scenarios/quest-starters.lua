@@ -46,6 +46,7 @@ return function(H, S)
     local WRIT, LETTER, MAP, CHART, NOTE, SEAL, DEED, BANNER, TWIN, FLYER, ORDERS, TOME, DIARY, SCRAP = 994001, 994002,
         994003, 994004, 994005, 994006, 994007, 994008, 994009, 994010, 994011, 994012, 994013, 994014
     local PAIR, RELIC, CHOICE, ELIXIR = 994015, 994016, 994017, 994018
+    local PARCEL = 994021
     local TOKEN, OWN_TOKEN = 994019, 994020
     -- A raid's token as a retail client answered for Essence of the Iron Protector 120210 in a
     -- warband bank (an export: class 15, subclass 0, quality 4, level 16, asks for level 40,
@@ -106,14 +107,20 @@ return function(H, S)
         [CHOICE] = QuestItem("Two-Sided Token"),
         -- A writ as the client answered for it, whose quest the quest data has as another
         -- race's.
+        [PARCEL] = { name = "Tied Parcel", quality = 1, level = 1, minLevel = 0, type = "Miscellaneous", subType = "Junk",
+            stack = 1, equipLoc = "INVTYPE_NON_EQUIP_IGNORE", price = 0, classID = 15, subClassID = 0, bindType = 1,
+            tooltip = {} },
         [ELIXIR] = { name = "Craftsman's Writ: Elixir", quality = 3, level = 1, minLevel = 10, type = "Consumable",
             subType = "Other", stack = 1, equipLoc = "INVTYPE_NON_EQUIP_IGNORE", price = 1, classID = 0, subClassID = 8,
             bindType = 0,
             tooltip = { { text = "Journeyman", type = 0 }, BEGINS_LINE,
                 { text = "Requires Level 10", type = 43, requirementType = 5 } } },
     }
+    -- PARCEL: an item the quest data has as one that starts a quest, which the client names no
+    -- quest for (STARTS has none): a thing that is carried to the one who takes it, and does
+    -- nothing when used. Junk by its class.
     local BAG = { WRIT, LETTER, MAP, CHART, NOTE, SEAL, DEED, BANNER, TWIN, FLYER, ORDERS, TOME, DIARY, SCRAP, PAIR, RELIC,
-        CHOICE, ELIXIR, TOKEN, OWN_TOKEN }
+        CHOICE, ELIXIR, TOKEN, OWN_TOKEN, PARCEL }
     local SLOT = {}
     for slot, id in ipairs(BAG) do
         SLOT[id] = slot
@@ -126,6 +133,8 @@ return function(H, S)
         return fields
     end
     local QUESTS = {
+        -- Can be done again, and is offered where the parcel is brought.
+        [8324] = Started(PARCEL, { name = "A Parcel Brought", requiredLevel = 10, questLevel = 0, specialFlags = 1 }),
         -- Scales with the toon (level 0), can be done again, and takes the writ back.
         [8301] = Started(WRIT, { name = "A Writ to Fill", requiredLevel = 10, questLevel = 0, specialFlags = 1,
             objectives = { [3] = { { WRIT } } } }),
@@ -163,7 +172,7 @@ return function(H, S)
             requiredClasses = 581, specialFlags = 1 }),
     }
     local ALL_QUESTS = { 8301, 8302, 8303, 8304, 8305, 8306, 8307, 8308, 8309, 8310, 8311, 8312, 8313, 8314, 8315, 8316,
-        8317, 8318, 8319, 8320, 8321, 8322, 8323 }
+        8317, 8318, 8319, 8320, 8321, 8322, 8323, 8324 }
     -- What the client says each copy in the bags starts. The seal's quest is in no quest data.
     local STARTS = { [WRIT] = 8301, [LETTER] = 8302, [MAP] = 8303, [CHART] = 8304, [NOTE] = 8305, [SEAL] = 8399,
         [DEED] = 8306, [BANNER] = 8308, [TWIN] = 8309, [FLYER] = 8311, [ORDERS] = 8312, [TOME] = 8313, [DIARY] = 8314,
@@ -323,6 +332,14 @@ return function(H, S)
         Equal(quest.startsByClient, true, "writ: the client names the quest for the copy in the bags")
         Equal(InBag(WRIT), "own+quest", "writ: the star with the quest's mark")
         Equal(ByLink(WRIT), "own+quest", "writ: by its bare link too")
+        -- An item the quest data alone has as a starter: the copy in a slot, which the client
+        -- names no quest for, is a quest's item and no more; the bare link goes by the data.
+        Equal(InBag(PARCEL), "quest", "parcel: the copy the client names no quest for has the quest icon, no star")
+        Equal(ByLink(PARCEL), "own+quest", "parcel: its bare link is one to start, by the quest data")
+        Equal(Info(PARCEL, true).starts and Info(PARCEL, true).starts.carried, true,
+            "parcel: the copy's quest info has the quest as one it is carried to")
+        Equal(Info(PARCEL).starts and Info(PARCEL).starts.carried, nil, "parcel: the link's as one it starts")
+        Equal(Info(PARCEL).starts and Info(PARCEL).starts.questID, 8324, "parcel: the link's names the quest")
         Equal(Info(WRIT).quests[1].startsByClient, nil, "writ: where the quest data alone names the quest")
     end
 
@@ -385,6 +402,40 @@ return function(H, S)
         Check(not InBag(WRIT):find("own", 1, true), "options: nor the writ (" .. InBag(WRIT) .. ")")
         config.ShowQuestItems = true
         Refresh()
+    end
+
+    -- A faction the toon has moved to Inactive in the reputation window: a quest that can be
+    -- done again for that faction's reputation is not wanted, and the item that starts it is
+    -- no starter, the copy in the bags included. By QuestieDB's word on what the quest gives
+    -- reputation with: the gains count, and every faction of them has to be inactive.
+    do
+        local inactive = {}
+        local readInactive = env.CaerdonQuestItems.IsFactionInactive
+        env.CaerdonQuestItems.IsFactionInactive = function(_, factionID) return inactive[factionID] == true end
+        QUESTS[8301].reputationReward = { { 2587, 175 }, { 2586, 175 }, { 76, -25 } }
+        inactive[2587] = true
+        Refresh()
+        Equal(InBag(WRIT), "own+quest", "inactive: with one of its two factions still active the writ keeps its star")
+        inactive[2586] = true
+        Refresh()
+        local info = Info(WRIT, true)
+        local quest = info and info.quests[1] or {}
+        Check(quest.optedOut == true and quest.startable == false and quest.over == false and
+            quest.inactiveFactions ~= nil and #quest.inactiveFactions == 2,
+            "inactive: with both inactive its quest is kept out as the player's choice, a loss with a third faction aside")
+        Equal(info and info.starts, nil, "inactive: and the writ starts nothing for this toon, the client's word for the copy included")
+        Check(not InBag(WRIT):find("own", 1, true) and not InBag(WRIT):find("quest", 1, true),
+            "inactive: so it has neither star nor quest icon (" .. InBag(WRIT) .. ")")
+        Check(not ByLink(WRIT):find("own", 1, true), "inactive: by its bare link neither (" .. ByLink(WRIT) .. ")")
+        -- A quest that is done once is done for what else it gives, whatever its reputation.
+        QUESTS[8302].reputationReward = { { 2587, 175 } }
+        Refresh()
+        Equal(InBag(LETTER), "own+quest", "inactive: a quest done once keeps its starter, whatever reputation it gives")
+        QUESTS[8302].reputationReward = nil
+        QUESTS[8301].reputationReward = nil
+        env.CaerdonQuestItems.IsFactionInactive = readInactive
+        Refresh()
+        Equal(InBag(WRIT), "own+quest", "inactive: and with no word on its reputation the writ is a starter as before")
     end
 
     -- Only the client names the quest: the copy in the bags is a starter, the bare link is not.

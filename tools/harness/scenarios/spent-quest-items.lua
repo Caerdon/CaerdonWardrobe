@@ -42,6 +42,7 @@ return function(H, S)
     local PAGE, LETTER, TOOTH, HORN, BADGE, STONE, RELIC, SCRAP, TOKEN, COIN, SLIP, KEY, HALF, ORB = 993001, 993002,
         993003, 993004, 993005, 993006, 993007, 993008, 993009, 993010, 993011, 993012, 993013, 993014
     local PLUME, SEAL, CHIT, CREST, STRAP = 993015, 993016, 993017, 993018, 993019
+    local FEATHER = 993020
     -- The factions of the quests with a mark of reputation, and the toon's points with each.
     local FAIR, GUILD, STRANGERS = 909, 59, 577
     local points = { [FAIR] = 1700, [GUILD] = 0 }
@@ -90,9 +91,15 @@ return function(H, S)
         -- toon's: the last point before a standing, and a point inside one.
         [CREST] = QuestItem("Guild Crest"),
         [STRAP] = QuestItem("Fair Strap"),
+        -- A quest's item by its class that no quest takes, as a Forever client answered for
+        -- an Undamaged Hippogryph Feather (an export: no binding, stacks of 20, a vendor
+        -- price, a tooltip of its name and price alone, no quest item for the client).
+        [FEATHER] = QuestItem("Stray Feather", { stack = 20, price = 396, bindType = 0, tooltip = {} }),
     }
+    -- The copies the client does not call a quest's item.
+    local notQuestItems = { [FEATHER] = true }
     local BAG = { PAGE, LETTER, TOOTH, HORN, BADGE, STONE, RELIC, SCRAP, TOKEN, COIN, SLIP, PLUME, SEAL, CHIT, CREST,
-        STRAP }
+        STRAP, FEATHER }
     local SLOT = {}
     for slot, id in ipairs(BAG) do
         SLOT[id] = slot
@@ -175,7 +182,9 @@ return function(H, S)
             isReadable = ITEMS[id].readable == true, hasLoot = false } or nil
     end)
     game:Set("C_Container.GetContainerItemPurchaseInfo", function() return nil end)
-    game:Set("C_Container.GetContainerItemQuestInfo", function() return { isQuestItem = true, isActive = false } end)
+    game:Set("C_Container.GetContainerItemQuestInfo", function(bag, slot)
+        return { isQuestItem = not (bag == 0 and notQuestItems[BAG[slot]]), isActive = false }
+    end)
     game:Set("C_TooltipInfo.GetBagItem", function(bag, slot) return BAG[slot] and hyperlink(game.Link(BAG[slot])) end)
     game:Set("LibQuestieDB.RequireContract", function() return true end)
     game:Set("LibQuestieDB.Quest.GetAllIds", function() return ALL_QUESTS end)
@@ -318,6 +327,17 @@ return function(H, S)
         Equal(InBag(LETTER), "quest", "letter: and in the bags, though it can be read")
         Equal(InBag(LETTER), "quest", "letter: the same from the kept verdict")
         Equal(MarkInBag(LETTER), "readable", "letter: said to be one that can be read")
+
+        -- A quest's item by its class that looks like one no quest takes: it keeps the quest
+        -- icon, since the quest data knows nothing of what is hidden in the game, and its
+        -- tooltip says that no quest is known for it.
+        Equal(Info(FEATHER), nil, "feather: no quest is known for it")
+        Equal(ByLink(FEATHER), "quest", "feather: the quest icon by its class all the same")
+        Equal(InBag(FEATHER), "quest", "feather: and in the bags")
+        Equal(Loaded(env.CaerdonItem:CreateFromBagAndSlot(0, SLOT[FEATHER])):IsQuestItemOfNoQuest(nil), true,
+            "feather: the export's word that nothing but its class says a quest takes it")
+        Equal(Loaded(env.CaerdonItem:CreateFromBagAndSlot(0, SLOT[LETTER])):IsQuestItemOfNoQuest(nil), false,
+            "feather: which it does not say of a letter that binds to its quest")
     end
 
     -- A finished quest's items.
@@ -505,7 +525,9 @@ return function(H, S)
         Equal(QuestRows(CHIT), "(!) [33] Among Strangers => (nothing)", "rows: a quest still to come has its row as before, with no reputation")
         Equal(QuestRows(TOOTH), "", "rows: nothing for an item whose quests are behind the toon")
         Equal(QuestRows(STONE), "", "rows: nor for one the player's options keep the quests of out")
-        Equal(QuestRows(LETTER), "", "rows: nor for one no quest is known for")
+        Equal(QuestRows(LETTER), "(!) Quest unknown => (nothing)",
+            "rows: one no quest is known for, with the quest icon by its class, says so")
+        Equal(QuestRows(FEATHER), "(!) Quest unknown => (nothing)", "rows: and so does the feather")
         env.CaerdonWardrobeConfig.Tooltip.ShowQuestNames = false
         Equal(QuestRows(PLUME), "", "rows: none with the quests' rows switched off")
         env.CaerdonWardrobeConfig.Tooltip.ShowQuestNames = true

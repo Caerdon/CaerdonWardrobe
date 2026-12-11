@@ -61,6 +61,11 @@ function TooltipMixin:OnLoad()
     -- (OnRequirementLine): asked before the client adds a requirement line to any tooltip.
     TooltipDataProcessor.AddLinePreCall(Enum.TooltipDataLineType.UsageRequirement,
         function(...) return Tooltip:OnRequirementLine(...) end)
+    -- For the price rows (AddPrices): the client's own sell price line is kept off where they
+    -- stand in its place, and they are added after everything else.
+    TooltipDataProcessor.AddLinePreCall(Enum.TooltipDataLineType.SellPrice,
+        function(...) return Tooltip:OnSellPriceLine(...) end)
+    self:WatchForPrices()
     -- For the upgrade lines (OweUpgradeLines): the tooltips of the item looked at, and the
     -- comparison tooltips the client puts beside each of them.
     self:PlaceUpgradeLines(GameTooltip, ItemRefTooltip)
@@ -68,6 +73,8 @@ function TooltipMixin:OnLoad()
 end
 
 local tooltipItem
+-- The comparison tooltips the client puts beside an item's tooltip (NoteComparisonTooltips).
+local comparisonTooltips = {}
 
 -- The item level of the piece a tooltip shows, where its link is not the piece's own: a
 -- tooltip the auction house fills by item key (item, level, suffix) has the plain item's link.
@@ -168,14 +175,22 @@ local function ShowItemTooltip(tooltip)
             Tooltip:AddIngredientUsers(tooltip, copyItem or shownItem)
         end, geterrorhandler())
         xpcall(function() Tooltip:AddTaughtLearners(tooltip, shownItem) end, geterrorhandler())
+        xpcall(function() Tooltip:AddQuestSendToons(tooltip, copyItem or shownItem) end, geterrorhandler())
         xpcall(function() Tooltip:AddOwnCopies(tooltip, shownItem) end, geterrorhandler())
         -- The quest lines are of the copy too: a pile its quests leave over has none.
         xpcall(function() Tooltip:AddQuestNames(tooltip, copyItem or shownItem) end, geterrorhandler())
+        -- And a Waylaid Crate's bundles, or the crates a pile is kept for: of the copy as well.
+        xpcall(function() Tooltip:AddCrateRows(tooltip, copyItem or shownItem) end, geterrorhandler())
         -- The weapon line is of the copy alone: one weapon is kept for a skill.
         xpcall(function() Tooltip:AddWeaponToTrain(tooltip, copyItem) end, geterrorhandler())
         -- The auction line is of the copy too: the icon is one of the bags and the bank, and
         -- a spare pile has a verdict of its own.
-        xpcall(function() Tooltip:AddAuctionValue(tooltip, copyItem) end, geterrorhandler())
+        local iconRow = false
+        xpcall(function() iconRow = Tooltip:AddAuctionValue(tooltip, copyItem) == true end, geterrorhandler())
+        -- The plain prices, where the player asked for them on every item: added last
+        -- (OnPricesDue), of this item.
+        local build = Tooltip:GetPriceBuild(tooltip)
+        build.item, build.iconRow = copyItem or shownItem, iconRow
         Tooltip:OweUpgradeLines(tooltip, shownItem, copyNote)
 
         Tooltip:ProcessTooltip(tooltip, shownItem, false)
@@ -192,6 +207,10 @@ function TooltipMixin:OnTooltipSetItem(tooltip)
     tooltip.caerdonProcessing = true
     xpcall(ShowItemTooltip, geterrorhandler(), tooltip)
     tooltip.caerdonProcessing = false
+    -- The price rows, until the call that adds them after every other addon's is registered.
+    if not Tooltip:PricesComeLate() then
+        Tooltip:OnPricesDue(tooltip)
+    end
 end
 
 -- Whether an item is an ensemble that still has something to teach: a consumable that teaches
@@ -311,6 +330,9 @@ local ROW_ICONS = {
     send = { atlas = "ui-hud-minimap-mail-up", texture = "Interface\\MailFrame\\Mail-Icon" },
     -- The auction icon, as on the button (STATUS_ICONS.auctionGoods).
     auction = { atlas = "Auctioneer", texture = "Interface\\MoneyFrame\\UI-GoldIcon" },
+    -- The sellable icon's bag, as on the button (STATUS_ICONS.sellable): the ring in the
+    -- middle half of the store's file.
+    sellable = { texture = "Interface\\Store\\category-icon-bag", file = 64, from = 16, to = 48 },
     later = { texture = "Interface\\WorldMap\\Gear_64Grey", file = 64, from = 6, to = 58 },
     has = { atlas = "UI-LFG-ReadyMark", texture = "Interface\\RaidFrame\\ReadyCheck-Ready" },
     unknown = { atlas = "UI-LFG-PendingMark", texture = "Interface\\RaidFrame\\ReadyCheck-Waiting" },
@@ -457,6 +479,43 @@ function TooltipMixin:AddIngredientUsers(tooltip, item)
                 rows[#rows + 1] = { icon = "send", left = toon.name,
                     right = format(L["%s %s, no skill"], toon.professionName, tostring(toon.rank)) }
             end
+        end
+    end
+    self:AddRows(tooltip, rows, true)
+end
+
+-- A quest's item this toon has given up with its factions, which has the mail icon: the
+-- player's other toons that would still hand it in (CaerdonItemMixin:GetQuestSendInfo), a row
+-- a toon (AddRows): send, green, with the faction it is working on on the right; later, for
+-- a toon below the level the quest asks for, with the level it had when last played, as a
+-- book's rows have it (AddTaughtLearners). Only where the verdict is the mail icon. Tooltip.ShowRecipeLearners turns it off with the other rows
+-- that name a toon.
+function TooltipMixin:AddQuestSendToons(tooltip, item)
+    local tooltipConfig = CaerdonWardrobeConfig and CaerdonWardrobeConfig.Tooltip
+    if tooltipConfig and tooltipConfig.ShowRecipeLearners == false then
+        return
+    end
+    if not item or item:IsItemEmpty() or not item.GetQuestSendInfo then
+        return
+    end
+    local toons = item:GetQuestSendInfo()
+    if not toons then
+        return
+    end
+    local isReady, status = item:GetCaerdonStatus()
+    if not isReady or status ~= "send" then
+        return
+    end
+
+    local rows = {}
+    for _, toon in ipairs(toons) do
+        if toon.later then
+            rows[#rows + 1] = { icon = "later", left = toon.name,
+                right = toon.level and format(L["level %d"], toon.level) or nil }
+        else
+            local faction = toon.factionID and C_Reputation.GetFactionDataByID(toon.factionID)
+            rows[#rows + 1] = { icon = "send", left = toon.name, right = type(faction) == "table" and faction.name or nil,
+                colour = TOON_GREEN }
         end
     end
     self:AddRows(tooltip, rows, true)
@@ -627,6 +686,215 @@ function TooltipMixin:AddAuctionValue(tooltip, copyItem)
     local right = info.vendorValue > 0 and format(L["%s over vendor"], gain) or format(L["%s profit"], gain)
     local size = self:GetQuestRowIconSize(tooltip)
     tooltip:AddDoubleLine(self:GetRowIcon("auction", size) .. left, right, 1, 1, 1, 0.1, 1, 0.1)
+    return true
+end
+
+-- The auction and the vendor price of any item, icon or none (Tooltip.ShowPrices, off unless
+-- the player switches it on: Auctionator and Daylight UI have lines of their own for this, and
+-- these are for a player who would have the addon's in their place):
+--   "Auction"  with the auction icon: what the pile shown goes for, by the price a verdict
+--              judges by (CaerdonAuctionValue:GetUnitPrice). Not for a copy that is bound, nor
+--              an item that binds when picked up or is a quest's; and not on a copy that has
+--              the icon's own row (AddAuctionValue), which says that price.
+--   "Vendor"   with the sellable icon's bag: what a vendor pays for the pile shown.
+-- Both are of the whole pile, and of one of it, "12s each", while Shift is held (author
+-- decision: the total is what is looked for, as the client's own line has it). A row only
+-- where there is a price. Left out altogether while another addon's own price lines are on
+-- (GetOtherPriceLines), and on a comparison tooltip.
+--
+-- The client has a line of its own for what a vendor pays (a tooltip data line of the type
+-- SellPrice, for which its rule adds the coins; Daylight UI's tooltip draws it as "Vendor"),
+-- so with these rows there were two. It is kept off before the client adds it
+-- (OnSellPriceLine, a line pre-call), and what it would have said is the "Vendor" row's
+-- total: the client's word for the pile shown, which for a tooltip of no slot of the toon's
+-- (mail, loot, a quest's reward) is also how the pile's size is known. Where the row is then
+-- not added after all, the client's coins are (OnPricesDue): nothing is lost for a line kept
+-- off. A line that has a range of prices is left to the client, with no "Vendor" row.
+--
+-- The rows are the last thing on the tooltip as far as that can be had (author decision: they
+-- are looked for at the bottom): they are added by a call of their own that is registered a
+-- frame after login (RegisterPricesLate), so after the calls other addons registered as they
+-- loaded and logged in, where the rest of the addon's rows are added as the addon loads.
+-- What another addon adds later than that (when the tooltip is shown, a frame on) is below.
+--
+-- priceBuilds: per tooltip, what one filling of it has for the rows: the build it is of (the
+-- client's data for it, so that what is left of a filling that never ended is not taken for
+-- the next), the item, whether the icon's row is on, the price of a client's line kept off.
+local priceBuilds = setmetatable({}, { __mode = "k" })
+-- The tooltips whose rows are of a pile, by the item: asked to fill again when Shift changes.
+local pricedPiles = setmetatable({}, { __mode = "k" })
+local pricesRegisteredLate = false
+
+local function WantsPrices()
+    local tooltipConfig = CaerdonWardrobeConfig and CaerdonWardrobeConfig.Tooltip
+    return tooltipConfig ~= nil and tooltipConfig.ShowPrices == true and CaerdonAuctionValue ~= nil and
+        #CaerdonAuctionValue:GetOtherPriceLines() == 0
+end
+
+local function BuildOf(tooltip)
+    local info = tooltip and tooltip.GetProcessingTooltipInfo and tooltip:GetProcessingTooltipInfo() or nil
+    return type(info) == "table" and info.tooltipData or nil
+end
+
+local function PriceBuild(tooltip)
+    local data = BuildOf(tooltip)
+    local build = priceBuilds[tooltip]
+    if not build or build.data ~= data then
+        build = { data = data }
+        priceBuilds[tooltip] = build
+    end
+    return build
+end
+
+-- Asked by the client before it adds its sell price line to a tooltip. True keeps the line
+-- off; the tooltip's data still holds it. Only where the rows will be there in its place.
+function TooltipMixin:OnSellPriceLine(tooltip, lineData)
+    if type(lineData) ~= "table" or type(tooltip) ~= "table" or tooltip.isShopping or comparisonTooltips[tooltip] then
+        return nil
+    end
+    local price, maxPrice = lineData.price, lineData.maxPrice
+    if price == nil or issecretvalue(price) or type(price) ~= "number" or price <= 0 then
+        return nil
+    end
+    local data = BuildOf(tooltip)
+    if type(data) ~= "table" or issecretvalue(data.type) or data.type ~= Enum.TooltipDataType.Item then
+        return nil
+    end
+    if not WantsPrices() then
+        return nil
+    end
+    local build = PriceBuild(tooltip)
+    if maxPrice ~= nil and (issecretvalue(maxPrice) or (type(maxPrice) == "number" and maxPrice > price)) then
+        build.clientSells = true
+        return nil
+    end
+    build.sell = price
+    return true
+end
+
+function TooltipMixin:AddPrices(tooltip, build)
+    local item = build.item
+    if not WantsPrices() or tooltip.isShopping or comparisonTooltips[tooltip] then
+        return false
+    end
+    if not item or item:IsItemEmpty() then
+        return false
+    end
+    local itemID = item:GetItemID()
+    if not itemID then
+        return false
+    end
+    local _, _, _, _, _, _, _, _, _, _, vendorPrice, _, _, bindType = C_Item.GetItemInfo(itemID)
+    local bindTypes = Enum.ItemBind or {}
+    local bound = bindType ~= nil and (bindType == bindTypes.OnAcquire or bindType == bindTypes.Quest)
+    local count = 1
+    local location = item.GetItemLocation and item:GetItemLocation() or nil
+    if location and location.IsBagAndSlot and location:IsBagAndSlot() and C_Item.DoesItemExist(location) then
+        count = C_Item.GetStackCount(location) or 1
+        bound = bound or C_Item.IsBound(location) == true
+    end
+    local vendorEach = type(vendorPrice) == "number" and vendorPrice > 0 and vendorPrice or nil
+    local vendorTotal
+    if build.sell then
+        -- The client's own word for the pile shown.
+        vendorTotal = build.sell
+        if count == 1 and vendorEach and vendorTotal > vendorEach and vendorTotal % vendorEach == 0 then
+            count = vendorTotal / vendorEach
+        end
+        vendorEach = count > 1 and math.floor(vendorTotal / count + 0.5) or vendorTotal
+    elseif vendorEach and not build.clientSells then
+        vendorTotal = vendorEach * count
+    end
+    local auctionEach = not bound and not build.iconRow and CaerdonAuctionValue:GetUnitPrice(itemID) or nil
+    if not (type(auctionEach) == "number" and auctionEach > 0) then
+        auctionEach = nil
+    end
+    if not auctionEach and not vendorTotal then
+        return false
+    end
+    local one = count > 1 and IsShiftKeyDown ~= nil and IsShiftKeyDown() == true
+    local size = self:GetQuestRowIconSize(tooltip)
+    local function Row(icon, label, each, total)
+        local text = one and format(L["%s each"], MoneyText(each)) or MoneyText(total)
+        tooltip:AddDoubleLine(self:GetRowIcon(icon, size) .. label, text, 1, 0.82, 0, 1, 1, 1)
+    end
+    if auctionEach then
+        Row("auction", L["Auction"], auctionEach, auctionEach * count)
+    end
+    if vendorTotal then
+        Row("sellable", L["Vendor"], vendorEach, vendorTotal)
+    end
+    pricedPiles[tooltip] = count > 1 and itemID or nil
+    return vendorTotal ~= nil
+end
+
+-- After everything else was added to an item's tooltip (RegisterPricesLate; by OnTooltipSetItem
+-- itself until that is registered): the rows, or the client's coins for a line kept off that
+-- has no row after all.
+function TooltipMixin:OnPricesDue(tooltip)
+    local build = priceBuilds[tooltip]
+    priceBuilds[tooltip] = nil
+    pricedPiles[tooltip] = nil
+    if not build or build.data ~= BuildOf(tooltip) then
+        return
+    end
+    local vendorRow = false
+    if build.item then
+        xpcall(function() vendorRow = Tooltip:AddPrices(tooltip, build) == true end, geterrorhandler())
+    end
+    if build.sell and not vendorRow and GameTooltip_OnTooltipAddMoney then
+        GameTooltip_OnTooltipAddMoney(tooltip, build.sell)
+    end
+end
+
+function TooltipMixin:GetPriceBuild(tooltip)
+    return PriceBuild(tooltip)
+end
+
+function TooltipMixin:PricesComeLate()
+    return pricesRegisteredLate
+end
+
+local function RegisterPricesLate()
+    if pricesRegisteredLate then
+        return
+    end
+    pricesRegisteredLate = true
+    TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tooltip) Tooltip:OnPricesDue(tooltip) end)
+end
+
+-- Shift pressed or let go: a tooltip whose rows are of a pile is filled again, so that they
+-- change with the key and not at the tooltip's next filling.
+local function OnShiftChanged()
+    local shown = {}
+    for tooltip, itemID in pairs(pricedPiles) do
+        local data = tooltip.IsShown and tooltip:IsShown() and tooltip.GetPrimaryTooltipData and tooltip:GetPrimaryTooltipData() or nil
+        if type(data) == "table" and not issecretvalue(data.type) and data.type == Enum.TooltipDataType.Item and
+            not issecretvalue(data.id) and data.id == itemID and tooltip.RefreshData then
+            shown[#shown + 1] = tooltip
+        end
+    end
+    wipe(pricedPiles)
+    for _, tooltip in ipairs(shown) do
+        xpcall(tooltip.RefreshData, geterrorhandler(), tooltip)
+    end
+end
+
+function TooltipMixin:WatchForPrices()
+    local watcher = CreateFrame("Frame")
+    watcher:RegisterEvent("MODIFIER_STATE_CHANGED")
+    watcher:SetScript("OnEvent", function(_, event, key)
+        if event == "PLAYER_LOGIN" then
+            C_Timer.After(0, RegisterPricesLate)
+        elseif key == "LSHIFT" or key == "RSHIFT" then
+            OnShiftChanged()
+        end
+    end)
+    if IsLoggedIn and IsLoggedIn() then
+        C_Timer.After(0, RegisterPricesLate)
+    else
+        watcher:RegisterEvent("PLAYER_LOGIN")
+    end
 end
 
 -- An item a quest takes, or one that starts a quest: which quest, and how many. The quest icon
@@ -893,7 +1161,25 @@ function TooltipMixin:AddQuestNames(tooltip, item)
         return
     end
     local info = item:GetQuestItemInfo()
-    if not info or info.waitingFor then
+    -- A quest's item by its class that no quest is known for, with the quest icon all the
+    -- same (GetCaerdonStatus): a row that says so, where there is quest data to have asked.
+    -- An icon for a quest with no quest named looked like a fault, and it leaves to the
+    -- player what to make of an item the game may have a hidden use for.
+    if not info then
+        if showNames and item:GetItemTypeID() == Enum.ItemClass.Questitem and CaerdonQuestItems.HasQuestData and
+            CaerdonQuestItems:HasQuestData() then
+            local isReady, status = item:GetCaerdonStatus()
+            if isReady and status == "quest" then
+                local size = self:GetQuestRowIconSize(tooltip)
+                tooltip:AddDoubleLine(format("|T%s:%d:%d:0:0:%d:%d:%d:%d:%d:%d|t ", QUEST_ICON, size, size, QUEST_ICON_FILE,
+                    QUEST_ICON_FILE, -QUEST_ICON_MARGIN, QUEST_ICON_FILE + QUEST_ICON_MARGIN, -QUEST_ICON_MARGIN,
+                    QUEST_ICON_FILE + QUEST_ICON_MARGIN) .. L["Quest unknown"], QUEST_NO_COUNT,
+                    0.6, 0.6, 0.6, 1, 1, 1)
+            end
+        end
+        return
+    end
+    if info.waitingFor then
         return
     end
     local starter = info.starts and info.starts.questID or nil
@@ -1010,6 +1296,102 @@ function TooltipMixin:AddQuestNames(tooltip, item)
         local text, hr, hg, hb = Held()
         tooltip:AddDoubleLine(Icon(QUEST_ICON) .. L["Collected for quests"], text, 1, 1, 1, hr, hg, hb)
         Note("collected for quests", "two sides")
+    end
+end
+
+-- Waylaid Crates (CaerdonCrates.lua). The quest icon on a crate, and on the goods kept to
+-- fill one, is explained as a quest's is, in rows of the same build:
+--   on a crate      a row for each bundle of its list: the goods' name, with the quest icon in
+--                   front of the bundle the crate keeps and the others grey; on the right what
+--                   the toon has for the crates of what those of this kind take of it, "34/20",
+--                   green once that is enough, and before it what the bundle costs at auction
+--                   where a price is known (not while Daylight UI's own price lines are on,
+--                   which price each bundle under the tooltip). What the toon has for the crates is what it owns
+--                   less what the item's quests take, which come first: sixty silk a quest
+--                   takes all of is "0/40" here, and the silk's own rows name the quest. The
+--                   crate's own text lists the bundles already; the rows say which one and
+--                   how far along it is.
+--   on the goods    a row for each kind of crate that keeps some of this pile's item: the
+--                   crate's name, and what is kept for it of what it takes. Not on a pile the
+--                   crates leave over, which has no quest icon.
+-- Under the switch of the quests' rows (Tooltip.ShowQuestNames): the rows explain the same
+-- icon. Nothing for a crate that is not wanted, or whose list is not known.
+local CRATE_LINES = 3
+
+local function CrateRowIcon(texture, size)
+    if texture == QUEST_ICON then
+        return format("|T%s:%d:%d:0:0:%d:%d:%d:%d:%d:%d|t ", texture, size, size, QUEST_ICON_FILE, QUEST_ICON_FILE,
+            -QUEST_ICON_MARGIN, QUEST_ICON_FILE + QUEST_ICON_MARGIN, -QUEST_ICON_MARGIN,
+            QUEST_ICON_FILE + QUEST_ICON_MARGIN)
+    end
+    return format("|T%s:%d:%d|t ", texture, size, size)
+end
+
+local function CrateItemName(itemID)
+    local name = C_Item.GetItemNameByID and C_Item.GetItemNameByID(itemID) or nil
+    return type(name) == "string" and name ~= "" and name or format(L["item %d"], itemID)
+end
+
+function TooltipMixin:AddCrateRows(tooltip, item)
+    local tooltipConfig = CaerdonWardrobeConfig and CaerdonWardrobeConfig.Tooltip
+    if tooltipConfig and tooltipConfig.ShowQuestNames == false then
+        return
+    end
+    local iconConfig = CaerdonWardrobeConfig and CaerdonWardrobeConfig.Icon
+    if not iconConfig or not iconConfig.ShowQuestItems or not item or item:IsItemEmpty() or not item.GetCrateInfo then
+        return
+    end
+
+    local crate = item:GetCrateInfo()
+    if crate then
+        if not crate.wanted or crate.listHolds == false then
+            return
+        end
+        local size = self:GetQuestRowIconSize(tooltip)
+        local daylightPrices = CaerdonAuctionValue ~= nil and CaerdonAuctionValue.HasOtherPriceLines ~= nil and
+            CaerdonAuctionValue:HasOtherPriceLines("Daylight UI")
+        for _, bundle in ipairs(crate.bundles) do
+            local chosen = bundle.crates > 0
+            local need = bundle.amount * math.max(1, bundle.crates)
+            local free = bundle.free or bundle.owned
+            local held = format("%d/%d", free, need)
+            -- Not while Daylight UI's own price lines are on: it prices each bundle below.
+            if bundle.worthFrom == "auction" and bundle.value and not daylightPrices then
+                held = MoneyText(bundle.value * math.max(1, bundle.crates)) .. "  " .. held
+            end
+            local enough = free >= need
+            local shade = chosen and 1 or 0.6
+            tooltip:AddDoubleLine(CrateRowIcon(chosen and QUEST_ICON or QUEST_NO_ICON, size) .. CrateItemName(bundle.item),
+                held, shade, chosen and 0.82 or 0.6, chosen and 0 or 0.6,
+                enough and 0.1 or shade, enough and 1 or shade, enough and 0.1 or shade)
+        end
+        return
+    end
+
+    local info = item.GetQuestItemInfo and item:GetQuestItemInfo() or nil
+    if not (info and info.crateNeed and info.crates) or info.waitingFor then
+        return
+    end
+    if item:GetItemTypeID() ~= Enum.ItemClass.Questitem and item:GetQuestPileInfo(info) then
+        return
+    end
+    local rows = {}
+    for _, by in pairs(info.crates.by) do
+        rows[#rows + 1] = by
+    end
+    table.sort(rows, function(left, right)
+        return left.crateID < right.crateID
+    end)
+    local size = self:GetQuestRowIconSize(tooltip)
+    for index = 1, math.min(#rows, CRATE_LINES) do
+        local by = rows[index]
+        local need = by.amount * by.crates
+        local enough = by.missing == 0
+        tooltip:AddDoubleLine(CrateRowIcon(QUEST_ICON, size) .. CrateItemName(by.crateID), format("%d/%d", by.take, need),
+            1, 0.82, 0, enough and 0.1 or 1, 1, enough and 0.1 or 1)
+    end
+    if #rows > CRATE_LINES then
+        tooltip:AddLine(CrateRowIcon(QUEST_NO_ICON, size) .. format(L["and %d more"], #rows - CRATE_LINES), 0.6, 0.6, 0.6)
     end
 end
 
@@ -1273,7 +1655,6 @@ end
 -- pointer has left the item, when the comparison is gone.
 local upgradeItems = {}
 local clientTooltips = {}
-local comparisonTooltips = {}
 -- Comparison tooltip -> how often the client has filled it since the addon last looked.
 local pendingBuilds = {}
 local pawnAddsValues = nil

@@ -228,10 +228,17 @@ end
 
 -- A control with dependsOn is only usable while that checkbox is checked and usable itself.
 -- Controls are kept in creation order, so a parent is always settled before its children.
+-- One with usable (a function) is not while that says no: an option that does nothing right
+-- now for a reason outside the page (another addon does the same), asked each time the page
+-- opens.
 function CaerdonWardrobeConfigPanelMixin:UpdateDependents()
     for _, control in ipairs(self.controls) do
-        if control.caerdonDependsOn then
-            control.caerdonSetEnabled(control.caerdonDependsOn.caerdonIsOn())
+        if control.caerdonDependsOn or control.caerdonUsable then
+            local usable = not control.caerdonDependsOn or control.caerdonDependsOn.caerdonIsOn()
+            if usable and control.caerdonUsable then
+                usable = control.caerdonUsable() == true
+            end
+            control.caerdonSetEnabled(usable)
         end
     end
 end
@@ -398,6 +405,7 @@ function CaerdonWardrobeConfigPanelMixin:CreateCheckbox(info, x, y, opts)
     end
 
     checkbox.caerdonDependsOn = opts.dependsOn
+    checkbox.caerdonUsable = opts.usable
     checkbox.caerdonRefresh = function()
         checkbox:SetChecked(Forced() or (GetValue(info) and true or false))
     end
@@ -418,7 +426,29 @@ function CaerdonWardrobeConfigPanelMixin:CreateCheckbox(info, x, y, opts)
     return checkbox
 end
 
--- One checkbox on its own row. opts = { indent = levels, dependsOn = checkbox }
+-- A label whose text is asked for each time the page opens: getText() returns the text, or
+-- nil for none, and whether it is a warning (drawn in orange). The room is that of
+-- opts.longest, the longest text it can have, so that nothing below it moves.
+function CaerdonWardrobeConfigPanelMixin:AddNotice(getText, opts)
+    opts = opts or {}
+    local x = self.bodyX + (opts.indent or 0) * INDENT_STEP
+    local y = self.nextPoint - 3
+    local label = self:CreateText("GameFontHighlightSmall", opts.longest or " ", x, y, CONTENT_RIGHT - x)
+    self.nextPoint = y - TextHeight(label, 10) - 3
+    label.caerdonRefresh = function()
+        local text, warning = getText()
+        label:SetText(text or "")
+        if warning then
+            label:SetTextColor(1, 0.5, 0.1)
+        else
+            label:SetTextColor(1, 1, 1)
+        end
+    end
+    self:RegisterControl(label)
+    return label
+end
+
+-- One checkbox on its own row. opts = { indent = levels, dependsOn = checkbox, usable = function }
 function CaerdonWardrobeConfigPanelMixin:AddCheckbox(info, opts)
     opts = opts or {}
     local x = self.bodyX + (opts.indent or 0) * INDENT_STEP

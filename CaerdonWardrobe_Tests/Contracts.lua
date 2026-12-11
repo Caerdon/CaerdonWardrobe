@@ -117,6 +117,79 @@ T.Contract({
     end,
 })
 
+-- A faction the toon has moved to Inactive in the reputation window is one whose turn-ins are
+-- not wanted (CaerdonQuestItems.lua, InactiveReputation; CaerdonRefresh.lua reads it). The
+-- client says it of a row of the window's list alone, so what the addon knows hangs on what
+-- that list holds: a faction under a closed group is in no list, and the addon then goes by
+-- what it last read or by the click it heard. Noted here: the list's groups and which are
+-- closed, the rows the client has as inactive and the group each lies under, and the two
+-- factions the Waylaid Crates are handed in for. Checked: for every row of the list the
+-- addon's word is the client's.
+T.Contract({
+    id = "reputation.inactive",
+    version = 1,
+    title = "The addon knows which factions of the reputation list are set to inactive",
+    run = function(c)
+        local R = C_Reputation
+        c:Note("hasIsFactionActive", R ~= nil and R.IsFactionActive ~= nil)
+        c:Note("hasSetFactionActive", R ~= nil and R.SetFactionActive ~= nil)
+        if not (R and R.GetNumFactions and R.GetFactionDataByIndex and R.IsFactionActive) then
+            return "skip", "the client has no reputation list to ask"
+        end
+        local rows = R.GetNumFactions() or 0
+        c:Note("rows", rows)
+        if rows == 0 then
+            return "skip", "the reputation list is empty for now"
+        end
+        local groups, closed, inactive, differing = {}, {}, {}, {}
+        local group = "(none)"
+        local factions = 0
+        for index = 1, rows do
+            local data = R.GetFactionDataByIndex(index)
+            if type(data) == "table" then
+                local name = tostring(data.name)
+                if data.isHeader and not data.isChild then
+                    group = name
+                    groups[#groups + 1] = name
+                    if data.isCollapsed then
+                        closed[#closed + 1] = name
+                    end
+                end
+                if type(data.factionID) == "number" and data.factionID > 0 and (not data.isHeader or data.isHeaderWithRep) then
+                    factions = factions + 1
+                    local clientInactive = R.IsFactionActive(index) == false
+                    local addonInactive = CaerdonQuestItems:IsFactionInactive(data.factionID) == true
+                    if clientInactive then
+                        inactive[#inactive + 1] = string.format("%s (%d) under %s", name, data.factionID, group)
+                    end
+                    if clientInactive ~= addonInactive then
+                        differing[#differing + 1] = string.format("%s (%d): the client %s, the addon %s", name, data.factionID,
+                            clientInactive and "inactive" or "active", addonInactive and "inactive" or "active")
+                    end
+                end
+            end
+        end
+        c:Note("factions", factions)
+        c:Note("groups", Join(groups, 30))
+        c:Note("closedGroups", #closed > 0 and Join(closed, 30) or "none")
+        c:Note("inactive", #inactive > 0 and Join(inactive, 40) or "none")
+        -- The crates' two factions, by their IDs: whether the client knows them for this
+        -- toon, and whether it lets them be set to inactive.
+        for _, factionID in ipairs({ 2586, 2587 }) do
+            local data = R.GetFactionDataByID and R.GetFactionDataByID(factionID)
+            if type(data) == "table" then
+                c:Note("faction" .. factionID, string.format("%s, standing %s, canSetInactive %s, the addon has it as %s",
+                    tostring(data.name), tostring(data.reaction), tostring(data.canSetInactive),
+                    CaerdonQuestItems:IsFactionInactive(factionID) and "inactive" or "active"))
+            else
+                c:Note("faction" .. factionID, "the client has no data for it")
+            end
+        end
+        c:Check(#differing == 0, "the addon and the client differ on %s of the list's factions: %s", tostring(#differing),
+            Join(differing, 10))
+    end,
+})
+
 -- The transmog info of a piece of equipment is kept with the cached status, which is per
 -- link. So a piece in a bag slot can be drawn with the info that was made for another copy of
 -- its link, or for the bare link (the mail, a vendor, a loot window). That is right as long

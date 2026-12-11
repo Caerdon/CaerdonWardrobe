@@ -652,6 +652,8 @@ function Counters:Attach()
     Probe("CaerdonAuctionValue", CaerdonAuctionValue, "OnBagsChanged")
     -- And the quest piles' look at the items with a plan, on every change in the bags or the bank.
     Probe("CaerdonQuestPiles", CaerdonQuestPiles, "OnPilesChanged")
+    -- And the crates' plan, made again on every change in the bags or the bank once it was asked for.
+    Probe("CaerdonCrates", CaerdonCrates, "OnStockChanged")
     -- What a run of quest events costs where it refreshes nothing: the answered quests judged again.
     Probe("CaerdonQuestItems", CaerdonQuestItems, "CompareWithAnswers")
     -- And a run of the client's answers about quests it was asked to load.

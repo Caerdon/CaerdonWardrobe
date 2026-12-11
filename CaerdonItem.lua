@@ -1413,8 +1413,69 @@ function CaerdonItemMixin:GetQuestItemInfo()
     if not itemID then
         return nil
     end
+    -- The quest the client names for the copy's slot, false where it answered and named
+    -- none, nil for a copy in no slot.
     local slotQuestInfo = self:GetSlotQuestInfo()
-    return CaerdonQuestItems:GetItemQuestInfo(itemID, self:GetItemName(), slotQuestInfo and slotQuestInfo.questID or nil)
+    local startsQuestID = nil
+    if slotQuestInfo then
+        startsQuestID = type(slotQuestInfo.questID) == "number" and slotQuestInfo.questID > 0 and slotQuestInfo.questID or false
+    end
+    local info = CaerdonQuestItems:GetItemQuestInfo(itemID, self:GetItemName(), startsQuestID)
+
+    -- What the toon's Waylaid Crates take of the item (CaerdonCrates.lua) is kept as what a
+    -- quest takes is, so it is told here, where everything that asks about an item's quests
+    -- reads it: the verdict, the piles left over, what is spare for the auction house, the
+    -- ingredient rule, the tooltip.
+    --   crates       CaerdonCrates:GetMaterialInfo's answer
+    --   crateNeed    the crates give this copy quest value: a copy in a slot of the toon's
+    --                while they take some of what it owns, a copy anywhere else (a vendor's,
+    --                an auction, a mail) while they still lack some
+    --   needed       with what the crates take of what is owned added, where the quests' own
+    --                number is known (questsNeeded) or no quest takes the item
+    local material = CaerdonCrates:GetMaterialInfo(itemID)
+    if not material then
+        return info
+    end
+    local itemLocation = self:GetItemLocation()
+    local inSlot = itemLocation ~= nil and itemLocation:IsBagAndSlot()
+    local wanted
+    if inSlot then
+        wanted = material.reserved > 0
+    else
+        wanted = material.short > 0
+    end
+    if not wanted then
+        if info then
+            info.crates = material
+        end
+        return info
+    end
+    info = info or { hasQuestValue = false, isActive = false, isUpcoming = false, isOver = false, quests = {} }
+    info.crates = material
+    info.crateNeed = true
+    if info.hasQuestValue then
+        if info.needed then
+            info.questsNeeded = info.needed
+            info.needed = info.needed + material.reserved
+        end
+    else
+        info.hasQuestValue = true
+        info.needed = material.reserved > 0 and material.reserved or nil
+    end
+    return info
+end
+
+-- A Waylaid Crate as the toon's plan for its crates has it: whether it is wanted, its bundles
+-- and which of them it takes, how many of its copies have a whole one. nil for anything else.
+-- See CaerdonCrates:GetCrateInfo for the fields. Second value: whether this copy lies in a
+-- slot of the toon's bags or bank.
+function CaerdonItemMixin:GetCrateInfo()
+    local itemID = self:GetItemID()
+    if not itemID or not CaerdonCrates:IsCrate(itemID) then
+        return nil, false
+    end
+    local itemLocation = self:GetItemLocation()
+    return CaerdonCrates:GetCrateInfo(itemID), itemLocation ~= nil and itemLocation:IsBagAndSlot()
 end
 
 -- Whether this copy is a pile its quests leave over: they take a known number of the item
@@ -1739,7 +1800,7 @@ function CaerdonItemMixin:GetIngredientStatus(petAside)
         return nil, info
     end
     local questInfo = self:GetQuestItemInfo()
-    if questInfo and (questInfo.isActive or questInfo.isUpcoming or questInfo.starts) then
+    if questInfo and (questInfo.isActive or questInfo.isUpcoming or questInfo.starts or questInfo.crateNeed) then
         -- But for a pile its quests leave over, which the verdict judges without them; with
         -- the quest icon switched off no pile is told apart there, and none is here.
         if not (iconConfig.ShowQuestItems and self:GetQuestPileInfo(questInfo)) then
@@ -1837,6 +1898,39 @@ end
 -- items have no vendor price and can only be destroyed; the icon is the same, since what it
 -- says is that nothing is left to do with the item. A copy that can be read shows that in its
 -- bag slot instead (GetCopyStatus).
+-- A Quest-class item that looks like one no quest takes: what is left in the game of a quest
+-- that is not (an Undamaged Hippogryph Feather of WoW Forever: a hippogryph's drop that
+-- stacks, is traded at auction and that a vendor pays for). For the export alone. No verdict
+-- rests on it (author's question, and the reason): the quest data knows nothing of what is
+-- hidden in the game, and WoW Forever gave the feather three creatures of its own new zone to
+-- drop from, so "no quest known" is not "nothing takes it", and an icon that says "sell" on
+-- that would be the one mistake to keep from. The item keeps its class's quest icon, and its
+-- tooltip says that no quest is known for it (TooltipMixin:AddQuestNames). What it reads:
+--   no quest names it     in any quest data that is loaded, with at least one source ready
+--                         (questItemInfo is nil: nor does a quest in the log, nor the client
+--                         for the copy's slot)
+--   it binds to nothing   the item's own bind type is none; a quest's item binds to its
+--                         quest or when picked up
+--   a vendor pays for it
+--   the client            does not call the copy in a bag slot a quest's item, where it lies
+--                         in one (GetSlotQuestInfo's isQuestItem)
+function CaerdonItemMixin:IsQuestItemOfNoQuest(questItemInfo)
+    if questItemInfo ~= nil or not CaerdonQuestItems:HasQuestData() then
+        return false
+    end
+    local itemLink = self:GetItemLink()
+    if not itemLink then
+        return false
+    end
+    local _, _, _, _, _, _, _, _, _, _, sellPrice, classID, _, bindType = C_Item.GetItemInfo(itemLink)
+    if classID ~= Enum.ItemClass.Questitem or type(sellPrice) ~= "number" or sellPrice <= 0 or
+        bindType ~= (Enum.ItemBind and Enum.ItemBind.None or 0) then
+        return false
+    end
+    local slotQuestInfo = self:GetSlotQuestInfo()
+    return not (slotQuestInfo and slotQuestInfo.isQuestItem == true)
+end
+
 function CaerdonItemMixin:IsSpentQuestItem(bindingResult)
     local itemLink = self:GetItemLink()
     if not itemLink then
@@ -1967,6 +2061,27 @@ function CaerdonItemMixin:GetLearnerInfo(answer)
         return nil
     end
     return CaerdonLearners:GetItemInfo(self:GetItemID(), answer)
+end
+
+-- A quest's item this toon has given up with its factions (the quest info's givenUp: every
+-- quest left for it is a turn-in for factions the toon has moved to Inactive) and that can be
+-- handed over: the player's other toons that would still hand it in, each as its reputation
+-- was last read (the quest info's wantedBy: { name, level, questID, factionID }). nil where
+-- there is none, or the mail icon for them is switched off (Icon.ShowQuestItemsForOtherToons).
+function CaerdonItemMixin:GetQuestSendInfo(questItemInfo)
+    if CaerdonWardrobeConfig.Icon.ShowQuestItemsForOtherToons == false then
+        return nil
+    end
+    if questItemInfo == nil then
+        questItemInfo = self:GetQuestItemInfo()
+    end
+    if not questItemInfo or not questItemInfo.givenUp or not questItemInfo.wantedBy then
+        return nil
+    end
+    if self:IsSoulbound() or self:GetBinding() == CaerdonItemBind.BindOnPickup then
+        return nil
+    end
+    return questItemInfo.wantedBy
 end
 
 -- An item that teaches, asks for no skill and that this toon has no use for (another class's,
@@ -2639,9 +2754,14 @@ local function StatusCacheKey(item, itemLink)
     -- Which quest a copy starts is the client's word for the copy in its bag slot, and makes
     -- it one to act on where no quest data names the quest. A copy the client names a quest
     -- for does not share an entry with the bare link (the mail, an auction).
+    -- Nor does a copy in a slot the client names no quest for, of an item the quest data has
+    -- as one that starts a quest: that copy has the quest icon with no star, and the bare
+    -- link goes by the data.
     local slotQuestInfo = item:GetSlotQuestInfo()
-    if slotQuestInfo and slotQuestInfo.questID then
+    if slotQuestInfo and type(slotQuestInfo.questID) == "number" and slotQuestInfo.questID > 0 then
         key = key .. "|q" .. tostring(slotQuestInfo.questID)
+    elseif slotQuestInfo and select(2, CaerdonQuestItems:GetIndexedQuests(item:GetItemID())) then
+        key = key .. "|q0"
     end
     -- A stackable item's auction verdict depends on how many are owned.
     if CaerdonWardrobeConfig.Icon.ShowAuctionValue then
@@ -2690,6 +2810,12 @@ local function StatusCacheKey(item, itemLink)
         if weaponPart then
             key = key .. weaponPart
         end
+    end
+    -- A Waylaid Crate, and what the toon's crates take, where a copy that lies in no slot of
+    -- the toon's is judged another way than one that does (CaerdonCrates.lua).
+    local cratePart = CaerdonCrates:KeyPart(item:GetItemID(), itemLocation ~= nil and itemLocation:IsBagAndSlot())
+    if cratePart then
+        key = key .. cratePart
     end
     -- A pile the item's quests leave over is judged without them, and the piles they need
     -- keep the quest icon. Last in the key: the verdict that finds a pile left over adds the
@@ -2845,16 +2971,22 @@ function CaerdonItemMixin:GetCaerdonStatus(feature, locationInfo)
     local hasQuestValue = false
     -- A Quest-class item has the quest icon by its class, until every quest known for it is
     -- behind the toon (turned in, or never to be taken): then it is judged as what is left of
-    -- it. One no quest is known for keeps the icon, since nothing says it is done with. That
+    -- it. One no quest is known for keeps the icon, since nothing says it is done with: not
+    -- that it looks like an item no quest takes either (IsQuestItemOfNoQuest). That
     -- is asked with the quest icon off too: what is left of the item does not hang on it.
     local questsOver = false
     -- Among them one that can be done again and was set aside (the item was handed over by a
     -- quest that is done): the quest icon stays, with what is left of the item as the small
     -- mark on it, since that quest can still take it.
     local questRepeats = false
+    -- One given up with its factions that another of the player's toons would still hand in
+    -- (GetQuestSendInfo): one to send where it would be one to sell.
+    local questSendTo = nil
     -- The item starts a quest the toon has neither done nor taken, and that is all its quests
     -- have left for it (the quest info's starts): one to act on, applied where quest value is.
     local questStarter = nil
+    -- A Waylaid Crate, as the plan for the toon's crates has it; applied where quest value is.
+    local crateInfo, crateHeld = self:GetCrateInfo()
     if isQuestItem or CaerdonWardrobeConfig.Icon.ShowQuestItems then
         local questItemInfo = self:GetQuestItemInfo()
         -- The client was asked about one of its quests and nothing else says whether that
@@ -2863,7 +2995,11 @@ function CaerdonItemMixin:GetCaerdonStatus(feature, locationInfo)
         if questItemInfo ~= nil and questItemInfo.waitingFor and CaerdonWardrobeConfig.Icon.ShowQuestItems then
             return false, "the client's word on a quest", "quest:" .. tostring(questItemInfo.waitingFor)
         end
-        questsOver = isQuestItem and questItemInfo ~= nil and questItemInfo.isOver == true
+        -- So is one whose every quest left is a turn-in for factions the toon has moved to
+        -- Inactive (givenUp): the player's own word that the toon is done with them.
+        questsOver = isQuestItem and questItemInfo ~= nil and
+            (questItemInfo.isOver == true or questItemInfo.givenUp == true)
+        questSendTo = questsOver and self:GetQuestSendInfo(questItemInfo) or nil
         questRepeats = questsOver and questItemInfo.repeatableLeft == true and
             CaerdonWardrobeConfig.Icon.ShowQuestItems == true
         if CaerdonWardrobeConfig.Icon.ShowQuestItems then
@@ -3400,7 +3536,7 @@ function CaerdonItemMixin:GetCaerdonStatus(feature, locationInfo)
     -- A quest's item whose quests are all behind the toon, and that does nothing else.
     if questsOver and (mogStatus == nil or mogStatus == "" or mogStatus == "oldexpansion") and
         self:IsSpentQuestItem(bindingResult) then
-        mogStatus = "sellable"
+        mogStatus = questSendTo and "send" or "sellable"
     end
 
     -- Bags (ordinary, reagent and profession bags, quivers) against the toon's own bag slots: one that
@@ -3507,12 +3643,31 @@ function CaerdonItemMixin:GetCaerdonStatus(feature, locationInfo)
     -- instead (author decision): the star, or the grey gear while the quest or the item asks
     -- for a level the toon has not, with the quest icon as the small mark on it. It replaces
     -- what quest value replaces, and the quest icon the item's class gave it.
+    --
+    -- A Waylaid Crate is a quest's thing while the sealed crate it becomes is wanted
+    -- (CaerdonCrates.lua): the quest icon, and for a copy the toon holds, once it owns a whole
+    -- bundle of what fills the crate, the same star: one to fill and hand in.
     local starterMark = nil
-    if questStarter and (not mogStatus or mogStatus == "" or mogStatus == "quest" or QUEST_REPLACES[mogStatus]) then
+    if questStarter and questStarter.carried and
+        (not mogStatus or mogStatus == "" or mogStatus == "quest" or QUEST_REPLACES[mogStatus]) then
+        -- The copy in a bag slot that the client names no quest for: using it starts nothing,
+        -- and it is brought to where the quest is offered (a sealed crate). The quest icon,
+        -- with no star to say "use it".
+        mogStatus = "quest"
+    elseif questStarter and (not mogStatus or mogStatus == "" or mogStatus == "quest" or QUEST_REPLACES[mogStatus]) then
         local belowLevel = questStarter.belowLevel or
             (type(itemMinLevel) == "number" and type(playerLevel) == "number" and itemMinLevel > playerLevel)
         mogStatus = belowLevel and "lowSkill" or "own"
         starterMark = "quest"
+    elseif crateInfo and crateInfo.wanted and (not mogStatus or mogStatus == "" or QUEST_REPLACES[mogStatus]) then
+        if crateHeld and crateInfo.fillable > 0 then
+            local belowLevel = type(itemMinLevel) == "number" and type(playerLevel) == "number" and
+                itemMinLevel > playerLevel
+            mogStatus = belowLevel and "lowSkill" or "own"
+            starterMark = "quest"
+        else
+            mogStatus = "quest"
+        end
     elseif hasQuestValue and (not mogStatus or mogStatus == "" or QUEST_REPLACES[mogStatus]) then
         mogStatus = "quest"
     end

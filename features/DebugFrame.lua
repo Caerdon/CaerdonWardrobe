@@ -3408,6 +3408,17 @@ function DebugFrameMixin:BuildClipboardPayload(item)
 
         addLine(0, "")
         addLine(0, "[Quest Value]")
+        -- The factions this toon has moved to Inactive in the reputation window, as last read
+        -- or clicked: a quest done for the reputation of those alone is kept out.
+        do
+            local inactive = NS.Refresh and NS.Refresh.GetInactiveFactions and NS.Refresh:GetInactiveFactions() or {}
+            local names = {}
+            for _, factionID in ipairs(inactive) do
+                local data = C_Reputation and C_Reputation.GetFactionDataByID and C_Reputation.GetFactionDataByID(factionID)
+                names[#names + 1] = string.format("%s (%d)", tostring(type(data) == "table" and data.name or "unnamed"), factionID)
+            end
+            addKV(1, "Factions Set to Inactive", #names > 0 and table.concat(names, ", ") or "none")
+        end
         addKV(1, "Has Quest Value", questItemInfo ~= nil and questItemInfo.hasQuestValue or false)
         addKV(1, "Active Quest", questItemInfo ~= nil and questItemInfo.isActive or false)
         addKV(1, "Upcoming Quest", questItemInfo ~= nil and questItemInfo.isUpcoming or false)
@@ -3431,6 +3442,11 @@ function DebugFrameMixin:BuildClipboardPayload(item)
         -- What takes the quest icon off a Quest-class item, and makes it one to get rid of
         -- where it has no use, is worn nowhere and has no equip effect.
         local behindText = "no quest is known for it"
+        if questItemInfo == nil and item.IsQuestItemOfNoQuest and item:IsQuestItemOfNoQuest(nil) then
+            behindText = "no quest is known for it, and nothing but its class says one takes it: quest data is loaded, " ..
+                "it binds to nothing, a vendor pays for it, and the client does not call this copy a quest's item " ..
+                "(the icon stays all the same: the quest data knows nothing of what is hidden in the game)"
+        end
         if questItemInfo ~= nil then
             behindText = questItemInfo.isOver and "true" or
                 "false (one of them is in the log, still to come, can be done again, or is only out of reach for now)"
@@ -3443,7 +3459,27 @@ function DebugFrameMixin:BuildClipboardPayload(item)
             addKV(1, "Its Own Required Level Is Beyond The Range", string.format("%s (it asks for level %s)",
                 tostring(beyond), tostring(itemMinLevel)))
         end
-        if questItemInfo ~= nil and questItemInfo.keptOutByOptions then
+        if questItemInfo ~= nil and questItemInfo.givenUp then
+            addKV(1, "Every Quest Left Is For A Faction Set To Inactive",
+                "true (no quest icon by its class, and it is judged as an item whose quests are behind the toon)")
+            -- The player's other toons, each as its reputation was last read while it was
+            -- played: which would still hand the item in, and why the others would not.
+            addKV(1, "Mail Icon For Another Toon Working On Them",
+                CaerdonWardrobeConfig.Icon.ShowQuestItemsForOtherToons == false and "switched off" or "switched on")
+            local otherToons = questItemInfo.otherToons or {}
+            if #otherToons == 0 then
+                addKV(1, "Other Toons", "none with its reputation recorded (each is recorded when it is played)")
+            else
+                addLine(1, "Other Toons:")
+                for _, toon in ipairs(otherToons) do
+                    addLine(2, string.format("- %s (level %s): %s", tostring(toon.name), tostring(toon.level),
+                        toon.takes and string.format("would hand it in for quest %s, working on faction %s%s",
+                            tostring(toon.questID), tostring(toon.factionID),
+                            toon.later and string.format(", once it is level %s", tostring(toon.requiredLevel)) or "") or
+                            ("no: " .. tostring(toon.reason))))
+                end
+            end
+        elseif questItemInfo ~= nil and questItemInfo.keptOutByOptions then
             addKV(1, "Every Quest Left Is Outside The Range Or Trivial",
                 "true (the player's options keep them out, so its class gives no quest icon)")
         end
@@ -3782,6 +3818,9 @@ function DebugFrameMixin:BuildClipboardPayload(item)
                         quest.setAside and " (not counted: the quest that handed the item over is behind the toon)" or
                         -- The reason is the first one found; this one is what takes the
                         -- quest icon off, whatever the first was.
+                        quest.inactiveFactions and string.format(" (done for the reputation of %s %s, set to inactive in the reputation window%s)",
+                            #quest.inactiveFactions == 1 and "faction" or "factions", table.concat(quest.inactiveFactions, ", "),
+                            quest.factionsFilled and "; the factions are QuestieDB's" or "") or
                         quest.optedOut and " (the player's options keep it out: beyond the range of levels, or trivial)" or "",
                     -- Skipped as a quest still to come, and one the item starts all the same;
                     -- behind the toon by the quest data, and named by the client for this copy.
@@ -4163,6 +4202,110 @@ function DebugFrameMixin:BuildClipboardPayload(item)
         end
     end
 
+    -- Waylaid Crates: the plan for the crates the toon owns, and what this item is to it (a
+    -- crate, or goods a crate keeps). Only on a client that has the crates.
+    if CaerdonCrates and item.GetCrateInfo and CaerdonCrates:IsAvailable() then
+        -- Asked first: the verdict's own questions, which make the plan where there is none.
+        local crateInfo, crateHeld = item:GetCrateInfo()
+        local crateItemID = item:GetItemID()
+        local crateLocation = item:GetItemLocation()
+        local crateInSlot = crateLocation ~= nil and crateLocation:IsBagAndSlot()
+        local crateKey = CaerdonCrates:KeyPart(crateItemID, crateInSlot)
+        local crateState = CaerdonCrates:GetDebugState(crateItemID)
+        local function ItemWords(itemID)
+            return string.format("%s (item %d)", tostring(C_Item.GetItemNameByID and C_Item.GetItemNameByID(itemID) or "?"),
+                itemID)
+        end
+        local function BundleLines(kind, indent)
+            for index, bundle in ipairs(kind.bundles) do
+                local worth = bundle.worth and string.format("%s each by %s, %s the bundle", GetMoneyString(bundle.worth),
+                    bundle.worthFrom == "auction" and "its auction price" or "what a vendor pays",
+                    GetMoneyString(bundle.value)) or "no worth known"
+                local given = bundle.crates > 0 and string.format("kept for %d of them: %d of what is owned, %d missing",
+                    bundle.crates, bundle.take, bundle.missing) or "not kept"
+                -- What the item's quests take comes off before the crates are planned.
+                local owned = (bundle.claimed or 0) > 0 and string.format("owned %d, of which its quests take %d first",
+                    bundle.owned, bundle.claimed) or string.format("owned %d", bundle.owned)
+                addLine(indent, string.format("- bundle %d: %d x %s; %s; %s; %s", index, bundle.amount,
+                    ItemWords(bundle.item), owned, worth, given))
+            end
+        end
+        -- What the item's quests take of it before the crates are planned, for goods of a
+        -- bundle of a crate the toon owns.
+        local function ClaimLine()
+            local claim = crateState.claim
+            if claim then
+                addKV(1, "Its Quests Take First", claim.need == 0 and "nothing" or string.format("%d of what is owned (%s %d)",
+                    claim.amount, claim.known and "they take" or "no number is known; at the least", claim.need))
+            end
+        end
+        addLine(0, "")
+        addLine(0, "[Crates]")
+        addKV(1, "Show Waylaid Crates", CaerdonWardrobeConfig.Icon.ShowCrates ~= false)
+        addKV(1, "Crates Known", string.format("%d, %d of them with the list of what fills them", crateState.known or 0,
+            crateState.listed or 0))
+        addKV(1, "The Plan", string.format("%s; made %d times this session, %d refreshes for a plan that came out another way%s",
+            crateState.planned and "made since the last refresh" or "none since the last refresh", crateState.builds,
+            crateState.refreshes, crateState.lastChange and (", the last: " .. crateState.lastChange) or ""))
+        if crateState.waiting then
+            addKV(1, "Waiting For", "an item's data, for its worth; the plan is made again when it comes")
+        end
+        if crateState.waitingQuests and #crateState.waitingQuests > 0 then
+            addKV(1, "Waiting For The Client's Word On", string.format("quest %s, for what it takes of a bundle's goods; the plan is made again when it comes",
+                table.concat(crateState.waitingQuests, ", ")))
+        end
+        if crateInfo then
+            addKV(1, "This Item", "a Waylaid Crate")
+            addKV(1, "Becomes", ItemWords(crateInfo.sealed))
+            addKV(1, "Wanted", string.format("%s (%s)", tostring(crateInfo.wanted), tostring(crateInfo.why)))
+            addKV(1, "Owned", crateInfo.copies)
+            addKV(1, "This Copy Lies In A Slot Of The Toon's", crateHeld)
+            if #crateInfo.bundles == 0 then
+                addKV(1, "What Fills It", "not written down yet (the quest icon alone)")
+            else
+                addKV(1, "Its List Against The Use Spell's Text", crateInfo.listHolds == nil and
+                    "the client has no text for the spell yet (gone by as written)" or crateInfo.listHolds and
+                    "its amounts are in the text, in their order" or
+                    "NOT in the text: the list is not gone by (the quest icon alone)")
+                if crateInfo.text then
+                    addKV(1, "The Use Spell's Text", (crateInfo.text:gsub("|", "||"):gsub("[\r\n]+", " / ")))
+                end
+                addKV(1, "Copies With A Whole Bundle", crateInfo.fillable)
+                addLine(1, "Its Bundles:")
+                BundleLines(crateInfo, 2)
+            end
+            addKV(1, "Status Cache Key Part", tostring(crateKey))
+        elseif crateState.material then
+            local material = crateState.material
+            addKV(1, "This Item", "goods a crate keeps")
+            addKV(1, "Kept Of What Is Owned", material.reserved)
+            addKV(1, "Still Missing", material.short)
+            ClaimLine()
+            addKV(1, "This Copy Lies In A Slot Of The Toon's", crateInSlot)
+            addKV(1, "Status Cache Key Part", tostring(crateKey))
+            addLine(1, "Kept For:")
+            for _, by in pairs(material.by) do
+                addLine(2, string.format("- %s x%d: a bundle is %d; %d of what is owned, %d missing", ItemWords(by.crateID),
+                    by.crates, by.amount, by.take, by.missing))
+            end
+        elseif crateState.claim then
+            addKV(1, "This Item", "goods of a bundle no crate keeps")
+            ClaimLine()
+        else
+            addKV(1, "This Item", "neither a crate nor goods a crate keeps")
+        end
+        if #crateState.kinds > 0 then
+            addLine(1, "The Toon's Crates:")
+            for _, kind in ipairs(crateState.kinds) do
+                addLine(2, string.format("- %s x%d: wanted %s (%s); %d with a whole bundle", ItemWords(kind.crateID), kind.copies,
+                    tostring(kind.wanted), tostring(kind.why), kind.fillable))
+                BundleLines(kind, 3)
+            end
+        elseif crateState.planned then
+            addLine(1, "The Toon's Crates: none")
+        end
+    end
+
     -- Bags: what is in each bag slot right now, and, for a bag, how it compares with them.
     -- Printed for every item: which bags a slot accepts and what a bag holds is not documented,
     -- so the slots and the item's bag family are how that gets found out.
@@ -4291,6 +4434,14 @@ function DebugFrameMixin:BuildClipboardPayload(item)
         addKV(1, "Kept From The Icon As A Consumable", item:IsConsumableKeptFromAuction())
         addKV(1, "Tooltip Row", (CaerdonWardrobeConfig.Tooltip and CaerdonWardrobeConfig.Tooltip.ShowAuctionValue == false) and
             "switched off" or "switched on")
+        -- The plain price rows (Tooltip.ShowPrices), and the addons whose own price lines are
+        -- on, which keep those rows and a crate's bundle prices off the tooltip.
+        do
+            local others = CaerdonAuctionValue.GetOtherPriceLines and CaerdonAuctionValue:GetOtherPriceLines() or {}
+            addKV(1, "Price Rows on Every Item", (CaerdonWardrobeConfig.Tooltip and CaerdonWardrobeConfig.Tooltip.ShowPrices == true) and
+                (#others > 0 and "switched on, left out for another addon's" or "switched on") or "switched off")
+            addKV(1, "Other Addons' Price Lines", #others > 0 and table.concat(others, ", ") or "none on")
+        end
         addLine(1, "Price Sources:")
         for _, source in ipairs(auctionState.sources) do
             addKV(2, source.name, source.available and

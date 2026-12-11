@@ -116,9 +116,14 @@ local function IsSupported()
 end
 
 -- A quest has its answer, of whatever kind: the buttons whose verdict was put off for it are
--- asked again, and no others (CaerdonWardrobe:RetryWaitingFor).
+-- asked again, and no others (CaerdonWardrobe:RetryWaitingFor). Before them the plan for the
+-- Waylaid Crates, where it was made without this answer (CaerdonCrates.lua): what the quest
+-- takes of a bundle's goods comes off before the crates, and the buttons read the plan.
 local function TellWaiting(questID)
     queuedAt[questID] = nil
+    if CaerdonCrates and CaerdonCrates.OnQuestAnswered then
+        CaerdonCrates:OnQuestAnswered(questID)
+    end
     if CaerdonWardrobe and CaerdonWardrobe.RetryWaitingFor then
         CaerdonWardrobe:RetryWaitingFor("quest:" .. questID)
     end

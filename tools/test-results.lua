@@ -811,6 +811,7 @@ local function printProbes(db)
             if probe.facts then print("        facts:    " .. inline(probe.facts)) end
             if probe.why then print("        binding:  " .. inline(probe.why)) end
             if probe.transmog then print("        transmog: " .. inline(probe.transmog)) end
+            if probe.useSpell then print("        use spell: " .. inline(probe.useSpell)) end
             for index, line in ipairs(probe.tooltip or {}) do
                 print(("        line %2d:  %s"):format(index, inline(line)))
             end

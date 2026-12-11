@@ -27,6 +27,7 @@
 	<Script file="CaerdonQuestItems.lua" />
 	<Script file="CaerdonQuestPiles.lua" />
 	<Script file="CaerdonAuctionValue.lua" />
+	<Script file="CaerdonCrates.lua" />
 	<Script file="CaerdonFoodDrink.lua" />
 	<Script file="CaerdonProfessionTools.lua" />
 	<Script file="CaerdonBagSlots.lua" />

@@ -253,6 +253,9 @@ function CaerdonWardrobeConfigMixin:OnEvent(event, ...)
         if CaerdonWardrobeConfig.Icon.ShowUpcomingQuestItems == nil then
             CaerdonWardrobeConfig.Icon.ShowUpcomingQuestItems = NS:GetDefaultConfig().Icon.ShowUpcomingQuestItems
         end
+        if CaerdonWardrobeConfig.Icon.ShowCrates == nil then
+            CaerdonWardrobeConfig.Icon.ShowCrates = NS:GetDefaultConfig().Icon.ShowCrates
+        end
         if CaerdonWardrobeConfig.Icon.ShowQuestItemsInAuction == nil then
             CaerdonWardrobeConfig.Icon.ShowQuestItemsInAuction = NS:GetDefaultConfig().Icon.ShowQuestItemsInAuction
         end
@@ -284,7 +287,7 @@ function CaerdonWardrobeConfigMixin:OnEvent(event, ...)
             CaerdonWardrobeConfig.Icon.ShowRecipesForOtherToons = NS:GetDefaultConfig().Icon.ShowRecipesForOtherToons
         end
         for _, key in ipairs({ "ShowIngredientsForOtherToons", "IngredientsForOtherToons", "ShowOutgrownIngredients",
-            "AuctionTradeGoods", "AuctionConsumables" }) do
+            "AuctionTradeGoods", "AuctionConsumables", "ShowQuestItemsForOtherToons" }) do
             if CaerdonWardrobeConfig.Icon[key] == nil then
                 CaerdonWardrobeConfig.Icon[key] = NS:GetDefaultConfig().Icon[key]
             end
@@ -330,6 +333,9 @@ function CaerdonWardrobeConfigMixin:OnEvent(event, ...)
         end
         if CaerdonWardrobeConfig.Tooltip.ShowAuctionValue == nil then
             CaerdonWardrobeConfig.Tooltip.ShowAuctionValue = NS:GetDefaultConfig().Tooltip.ShowAuctionValue
+        end
+        if CaerdonWardrobeConfig.Tooltip.ShowPrices == nil then
+            CaerdonWardrobeConfig.Tooltip.ShowPrices = NS:GetDefaultConfig().Tooltip.ShowPrices
         end
         if not CaerdonWardrobeConfig.Auction then
             CaerdonWardrobeConfig.Auction = {}
@@ -565,6 +571,8 @@ function NS:GetDefaultConfig()
 
             ShowQuestItems = true,
             ShowUpcomingQuestItems = true,
+            -- Waylaid Crates and the bundle of goods kept to fill each one (CaerdonCrates.lua).
+            ShowCrates = true,
             -- The quest icon on auction house listings: where an item for a quest still to
             -- come is bought.
             ShowQuestItemsInAuction = true,
@@ -596,6 +604,9 @@ function NS:GetDefaultConfig()
             -- icon on one this toon's recipes have outgrown, and which trade goods the auction
             -- icon leaves alone ("all" none, "skill", "professions", "none" every one).
             ShowIngredientsForOtherToons = true,
+            -- The mail icon on a quest's item this toon has given up with its factions, where
+            -- another toon is still working on one of them.
+            ShowQuestItemsForOtherToons = true,
             IngredientsForOtherToons = "skill",
             ShowOutgrownIngredients = outgrownIngredients,
             AuctionTradeGoods = "skill",
@@ -691,7 +702,10 @@ function NS:GetDefaultConfig()
             ShowQuestTotal = true,
             -- The row under an item with the auction icon: the price it is judged by, for how
             -- many, and how much more than a vendor that pays.
-            ShowAuctionValue = true
+            ShowAuctionValue = true,
+            -- A row each for the auction and the vendor price, on every item. Off: the auction
+            -- addons have lines of their own for this.
+            ShowPrices = false
         }
     }
 end

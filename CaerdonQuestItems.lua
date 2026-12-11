@@ -247,7 +247,8 @@ end
 --
 -- changed: what the refresh is about (CaerdonWardrobe:RefreshItems), nil for anything. A quest
 -- is judged from the log, the completion flags, the quest data and the toon's level, race,
--- class, faction, professions and reputation, and the client's word on the quest's level and on trivial
+-- class, faction, professions and reputation (its standings, and the factions it has moved to
+-- Inactive), and the client's word on the quest's level and on trivial
 -- (JudgeQuest, UpcomingBlocker), and the log's objectives name
 -- items whatever is worn or learned. So a refresh about what is worn or about something
 -- learned keeps all of it: no quest is judged again and the log is not read again. The answers
@@ -982,6 +983,165 @@ local function BlockByReputation(marks, Block)
     end
 end
 
+-- Why a quest is kept out whose reputation the toon is not after (InactiveReputation).
+local REPUTATION_INACTIVE = "its faction is set to inactive"
+
+-- Whether the toon has moved a faction to Inactive in the reputation window: the player's own
+-- word, to the game, that this toon is not working on it (CaerdonRefresh.lua reads it with
+-- the standings and keeps it for the toon). A method, so that a scenario has its own answer.
+function CaerdonQuestItems:IsFactionInactive(factionID)
+    return NS.Refresh ~= nil and NS.Refresh.IsFactionInactive ~= nil and
+        NS.Refresh:IsFactionInactive(factionID) == true
+end
+
+-- The factions a quest is done for the reputation of, by the source it is judged from:
+--   a mark it is offered below, or a way to gain reputation up to (ReputationMarks: below,
+--   upTo): such a quest is a turn-in for that faction's reputation by the data's own word
+--   for a quest that can be done again, the factions QuestieDB says it gives reputation with
+--   (reputationReward, the gains alone)
+-- A quest that is done once and has no such mark is not one of these, whatever reputation it
+-- gives: nearly every quest gives some with a city, and is done for what else it gives.
+-- AllTheThings names no faction a quest gives reputation with; for a quest judged from it
+-- that can be done again and has no mark, QuestieDB's are used last (second value: filled).
+local function ReputationFactions(questID, Get, judge, marks, repeating)
+    local factions, seen = {}, {}
+    local function Add(factionID)
+        if type(factionID) == "number" and not seen[factionID] then
+            seen[factionID] = true
+            factions[#factions + 1] = factionID
+        end
+    end
+    for _, mark in ipairs(marks or {}) do
+        if mark.below or mark.upTo then
+            Add(mark.factionID)
+        end
+    end
+    local filled = false
+    if repeating and Get and (judge == "QuestieDB" or #factions == 0) then
+        local rewards = Get(questID, "reputationReward")
+        if type(rewards) == "table" then
+            for _, pair in ipairs(rewards) do
+                if type(pair) == "table" and type(pair[1]) == "number" and type(pair[2]) == "number" and pair[2] > 0 then
+                    Add(pair[1])
+                end
+            end
+        end
+        filled = judge ~= "QuestieDB" and #factions > 0
+    end
+    return factions, filled
+end
+
+-- The factions of a quest that is done for reputation, where the toon has moved every one of
+-- them to Inactive: such a quest is not wanted on this toon, by the player's own choice, as
+-- one beyond the range of levels is (optedOut). nil where it is done for no faction's
+-- reputation, or one of them is still active. Second value: the factions are the other
+-- source's (ReputationFactions). Never asked of a quest in the log: that one was taken.
+local function InactiveReputation(questID, Get, judge, marks, repeating)
+    local factions, filled = ReputationFactions(questID, Get, judge, marks, repeating)
+    if #factions == 0 then
+        return nil
+    end
+    for _, factionID in ipairs(factions) do
+        if not CaerdonQuestItems:IsFactionInactive(factionID) then
+            return nil
+        end
+    end
+    return factions, filled
+end
+
+-- The player's other toons of the realm, each as its reputation was last read while it was
+-- played (CaerdonRefresh.lua: level, side, values, kinds, inactive). A method, so that a
+-- scenario has its own answer.
+function CaerdonQuestItems:GetOtherToons()
+    return NS.Refresh ~= nil and NS.Refresh.GetOtherToons ~= nil and NS.Refresh:GetOtherToons() or {}
+end
+
+-- Whether another toon would still hand in a quest this toon has given up with its factions
+-- (entry: the quest's entry of the item's quest info, with inactiveFactions), by what was
+-- kept of that toon: true and the faction it is working on, or false and why not. Third: it
+-- is below the level the quest asks for, so the item is for it later (as a book is for a
+-- toon that can learn it at a later level: one to send all the same).
+--   its side is this toon's (mail does not cross sides in classic's rules, and a quest of one
+--   side is then that toon's too); it has met one of
+--   the quest's factions and has not moved it to Inactive; and it stands where the quest is
+--   still offered and still gains: below a mark the quest is offered below or is a way to
+--   gain reputation up to, at a mark it is offered from, and below Exalted where the quest
+--   has no upper mark.
+-- What is not known of another toon keeps it out: a faction it never met, a mark counted in
+-- something else than was kept. Not asked: which quests it has done (a turn-in for
+-- reputation is one to do again), its race and its class.
+local function ToonStillTakes(toon, entry, side)
+    if toon.side ~= side then
+        return false, "of the other side"
+    end
+    local later = type(entry.requiredLevel) == "number" and toon.level < entry.requiredLevel
+    local working, anyActive
+    for _, factionID in ipairs(entry.inactiveFactions or {}) do
+        if toon.inactive[factionID] ~= true then
+            anyActive = true
+            if type(toon.values[factionID]) == "number" then
+                working = working or factionID
+            end
+        end
+    end
+    if not working then
+        return false, anyActive and "has not met the faction" or "has the faction set to inactive too"
+    end
+    local upper = false
+    for _, mark in ipairs(entry.reputation or {}) do
+        if mark.below or mark.upTo or mark.from then
+            local value = toon.values[mark.factionID]
+            if type(value) ~= "number" or (toon.kinds[mark.factionID] or "points") ~= (mark.kind or "points") then
+                return false, format("nothing kept of where it stands with faction %d", mark.factionID)
+            end
+            local top = mark.below or mark.upTo
+            if top then
+                upper = upper or mark.factionID == working
+                if value >= top then
+                    return false, format("at %d with faction %d, past %d", value, mark.factionID, top)
+                end
+            end
+            if mark.from and value < mark.from then
+                return false, format("at %d with faction %d, the quest asks for %d", value, mark.factionID, mark.from)
+            end
+        end
+    end
+    if not upper and (toon.kinds[working] or "points") == "points" and toon.values[working] >= EXALTED_POINTS then
+        return false, format("Exalted with faction %d", working)
+    end
+    return true, working, later
+end
+
+-- The player's other toons for an item this toon has given up with its factions (info.givenUp):
+-- every toon something is kept of, with whether it would still hand the item in and for which
+-- quest and faction, or why not ({ name, level, takes, later, requiredLevel, questID,
+-- factionID, reason }). later: only once it has the level the quest asks for (requiredLevel);
+-- a quest it is of the level for is the one named where there is one.
+local function OtherToonsFor(info)
+    local toons = CaerdonQuestItems:GetOtherToons()
+    local side = UnitFactionGroup and UnitFactionGroup("player") or nil
+    local list = {}
+    for _, toon in ipairs(toons) do
+        local row = { name = toon.name, level = toon.level, takes = false }
+        for _, entry in ipairs(info.quests) do
+            if not entry.over and entry.inactiveFactions then
+                local takes, word, later = ToonStillTakes(toon, entry, side)
+                if takes and (not row.takes or not later) then
+                    row.takes, row.questID, row.factionID, row.reason = true, entry.questID, word, nil
+                    row.later, row.requiredLevel = later or nil, later and entry.requiredLevel or nil
+                    if not later then
+                        break
+                    end
+                elseif not takes then
+                    row.reason = row.reason or word
+                end
+            end
+        end
+        list[#list + 1] = row
+    end
+    return list
+end
+
 -- The sources a quest is judged from: QuestieDB's reader for a quest it has (nil for one it
 -- lacks; while its index is not built yet nothing says which quests it has, and it is asked
 -- as though it had every one), and AllTheThings where that is the one to judge the quest:
@@ -1109,6 +1269,13 @@ local function UpcomingBlocker(questID, verdict, Get, quiet)
     -- turn-in for reputation is taken only while the toon stands below a mark with the faction.
     verdict.reputation = ReputationMarks(questID, Get, "QuestieDB")
     BlockByReputation(verdict.reputation, Block)
+    -- A turn-in for the reputation of factions the toon has moved to Inactive.
+    local inactive = InactiveReputation(questID, Get, "QuestieDB", verdict.reputation, verdict.repeating == true)
+    if inactive then
+        verdict.optedOut = true
+        verdict.inactiveFactions = inactive
+        Block(REPUTATION_INACTIVE)
+    end
 
     local requiredLevel = Get(questID, "requiredLevel") or 0
     local questLevel = Get(questID, "questLevel") or 0
@@ -1323,6 +1490,13 @@ local function JudgeQuest(questID, first, quiet)
                 BlockByReputation(verdict.reputation, function(_, behind)
                     verdict.over = verdict.over or behind == true
                 end)
+                -- And not wanted where its factions are ones the toon is not after.
+                local inactive, filled = InactiveReputation(questID, Get, judge, verdict.reputation, true)
+                if inactive then
+                    verdict.optedOut = true
+                    verdict.inactiveFactions = inactive
+                    verdict.factionsFilled = filled or nil
+                end
             end
         elseif second then
             -- Its marks of reputation: AllTheThings' own, QuestieDB's of a kind it has none
@@ -1330,8 +1504,19 @@ local function JudgeQuest(questID, first, quiet)
             verdict.reputation = ReputationMarks(questID, Get, "AllTheThings")
             local said = second:Blocker(questID, GetPlayerContext(), {
                 quiet = quiet,
-                reputation = function(Block)
+                -- True where the quest is a turn-in for the reputation of factions the
+                -- toon has moved to Inactive, which is the player's own choice.
+                reputation = function(Block, repeating)
                     BlockByReputation(verdict.reputation, Block)
+                    local inactive, filled = InactiveReputation(questID, Get, "AllTheThings", verdict.reputation,
+                        repeating == true)
+                    if inactive then
+                        verdict.inactiveFactions = inactive
+                        verdict.factionsFilled = filled or nil
+                        Block(REPUTATION_INACTIVE)
+                        return true
+                    end
+                    return false
                 end,
                 -- What QuestieDB has for the quest, each used last and only where
                 -- AllTheThings has no word of its own (Source:Blocker).
@@ -1800,6 +1985,13 @@ function CaerdonQuestItems:GetIndexedQuests(itemID)
     return indexed, started
 end
 
+-- Whether a source of quest data is there to ask: QuestieDB's index is built, or AllTheThings'
+-- data can be read. Without one, that no quest is known for an item says nothing.
+function CaerdonQuestItems:HasQuestData()
+    EnsureProvider()
+    return provider.state == "ready" or SecondSource:IsReady() == true
+end
+
 -- What the client itself says about the item in a bag slot, as Blizzard's bags read it for
 -- their quest border and bang: { isQuestItem, questID, isActive }, where questID is the quest
 -- the item starts and isActive whether that quest is in the log. nil where the client has no
@@ -1847,8 +2039,18 @@ end
 --                  behind the toon.
 --   repeatableLeft isOver is true by that alone: a quest that can be done again still takes
 --                  the item.
---   keptOutByOptions  every quest not behind the toon is beyond the player's range of levels
---                  or trivial where those are not wanted (optedOut on each)
+--   keptOutByOptions  every quest not behind the toon is beyond the player's range of levels,
+--                  trivial where those are not wanted, or a turn-in for the reputation of
+--                  factions the toon has moved to Inactive (optedOut on each; inactiveFactions
+--                  on the last kind)
+--   givenUp        keptOutByOptions is true by the last kind alone: every quest not behind the
+--                  toon is a turn-in for factions it has moved to Inactive. A quest's item by
+--                  its class is then judged as one whose quests are behind the toon
+--   otherToons     with givenUp: the player's other toons something is kept of, each with
+--                  whether it would still hand the item in ({ name, level, takes, later,
+--                  requiredLevel, questID, factionID, reason }; ToonStillTakes; later: once
+--                  it has the level the quest asks for); wantedBy: those that would, the
+--                  ones of the level first, nil where none
 --   waitingFor     a quest ID: the client was asked about that quest and has not answered,
 --                  and nothing else says whether it is trivial, or how many of the item it
 --                  takes is the client's to say, so what is above is not for drawing yet
@@ -1879,13 +2081,16 @@ end
 --                  { questID, name, role, source, isActive, eligible, over, repeating, setAside,
 --                  reason, reasons, requiredLevel, questLevel, levelFromClient, levelStoodIn,
 --                  levelFilled, clientState, refusedByClient, starts, startsByClient,
---                  startable, done, canStart }; source is the source of quest data it was
+--                  startable, done, canStart, inactiveFactions, factionsFilled }; source is the source of quest data it was
 --                  judged from, clientState says why the client had no word where it was
 --                  wanted, refusedByClient that its refusal keeps the quest out, canStart
 --                  that this item or copy would start the quest. For a quest judged from
 --                  AllTheThings, levelStoodIn: its level is QuestieDB's until the client has
 --                  said it; levelFilled: the level it asks for is QuestieDB's
 --
+-- startsQuestID: false where the client answered for the copy's bag slot and named no quest:
+-- a quest the quest data has the item start is then one the copy is carried to (the entry's
+-- and the starter's carried), which using it does not start. Otherwise
 -- startsQuestID: the quest the client says this copy starts, for a copy in a bag slot
 -- (GetSlotQuestInfo). It is a quest of the item's like one the quest data names, also where
 -- no quest data is loaded or the data does not tie the item to it.
@@ -1898,6 +2103,8 @@ function CaerdonQuestItems:GetItemQuestInfo(itemID, itemName, startsQuestID, wha
     EnsureQuestLog()
     EnsureProvider()
 
+    -- false: the client answered for the copy's bag slot and named no quest.
+    local clientNamesNone = startsQuestID == false
     if type(startsQuestID) ~= "number" or startsQuestID <= 0 then
         startsQuestID = nil
     end
@@ -1951,6 +2158,8 @@ function CaerdonQuestItems:GetItemQuestInfo(itemID, itemName, startsQuestID, wha
             clientState = verdict.clientState,
             refusedByClient = verdict.refusedByClient == true,
             reputation = verdict.reputation,
+            inactiveFactions = verdict.inactiveFactions,
+            factionsFilled = verdict.factionsFilled == true,
             pending = verdict.pending == true,
             starts = starts == true,
             startable = verdict.startable == true,
@@ -1974,9 +2183,18 @@ function CaerdonQuestItems:GetItemQuestInfo(itemID, itemName, startsQuestID, wha
             Add(questID, role)
         end
     end
+    -- What the quest data has as started by the item. For the copy in a bag slot that the
+    -- client names no quest for, it is a quest the item is carried to and not one that using
+    -- it starts (entry.carried): AllTheThings has an item a quest is offered for as one of
+    -- the quest's providers, which reads as a starter (a sealed crate of WoW Forever, which
+    -- is brought to the one who takes it and does nothing when used; a Good Luck
+    -- Half-Charm). Of the items the test addon saw in bag slots, the client named the quest
+    -- of every one that starts one. Whether the quest is one to act on is judged as a
+    -- starter's is all the same; only the icon differs (the starter's carried).
     if started then
         for questID in pairs(started) do
             Add(questID, "starts quest", true)
+            byQuest[questID].carried = clientNamesNone or nil
         end
     end
     -- The client's word for the copy in its bag slot, beside what the quest data names.
@@ -2010,7 +2228,8 @@ function CaerdonQuestItems:GetItemQuestInfo(itemID, itemName, startsQuestID, wha
     end
 
     -- Every quest that is not behind the toon is one the player's own options keep out: beyond
-    -- the range of levels chosen, or trivial where those are not wanted. A quest's item has no
+    -- the range of levels chosen, trivial where those are not wanted, or done for the
+    -- reputation of a faction this toon has set to inactive. A quest's item has no
     -- quest icon by its class then, in the bags as anywhere. One kept out for another reason
     -- (it can be done again, an event's, a profession not learned) is not the player's choice,
     -- and its item keeps the icon.
@@ -2023,6 +2242,33 @@ function CaerdonQuestItems:GetItemQuestInfo(itemID, itemName, startsQuestID, wha
             end
         end
         info.keptOutByOptions = not wanted
+        -- And each of them by a faction the toon has set to inactive: the player has said of
+        -- the toon that it is done with what the item is for, which a range of levels or the
+        -- gray quests left out do not say (those come within reach, or are a taste in what
+        -- is shown).
+        if not wanted then
+            local givenUp = true
+            for _, entry in ipairs(info.quests) do
+                if not entry.over and not entry.inactiveFactions then
+                    givenUp = false
+                    break
+                end
+            end
+            info.givenUp = givenUp
+            -- Another of the player's toons may still be working on them.
+            if givenUp then
+                info.otherToons = OtherToonsFor(info)
+                -- Those of the level for it first.
+                for _, later in ipairs({ false, true }) do
+                    for _, toon in ipairs(info.otherToons) do
+                        if toon.takes and (toon.later == true) == later then
+                            info.wantedBy = info.wantedBy or {}
+                            info.wantedBy[#info.wantedBy + 1] = toon
+                        end
+                    end
+                end
+            end
+        end
     end
 
     -- An item a quest handed over to be carried for that quest, the quest behind the toon: it
@@ -2143,7 +2389,8 @@ function CaerdonQuestItems:GetItemQuestInfo(itemID, itemName, startsQuestID, wha
                 entry.canStart = true
                 local below = type(entry.requiredLevel) == "number" and entry.requiredLevel > level
                 if starter == nil or (starter.belowLevel and not below) then
-                    starter = { questID = entry.questID, requiredLevel = entry.requiredLevel, belowLevel = below }
+                    starter = { questID = entry.questID, requiredLevel = entry.requiredLevel, belowLevel = below,
+                        carried = entry.carried }
                 end
             end
         end
@@ -2230,12 +2477,14 @@ local function IconWords(info)
         parts[#parts + 1] = format("its quests take %d", info.needed)
     end
     if info.starts then
-        parts[#parts + 1] = format("it starts quest %d%s", info.starts.questID,
+        parts[#parts + 1] = format(info.starts.carried and "it is carried to where quest %d is offered%s" or "it starts quest %d%s", info.starts.questID,
             info.starts.belowLevel and ", which asks for a level the toon has not" or "")
     end
     if info.isOver then
         parts[#parts + 1] = info.repeatableLeft and "only a quest that can be done again is left for it" or
             "every quest of it is behind the toon"
+    elseif info.givenUp then
+        parts[#parts + 1] = "every quest left for it is for a faction the toon has set to inactive"
     elseif info.keptOutByOptions then
         parts[#parts + 1] = "the player's options keep out every quest left for it"
     elseif #parts == 0 then

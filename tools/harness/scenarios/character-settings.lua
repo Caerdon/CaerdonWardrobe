@@ -377,6 +377,32 @@ return function(H, S)
     -- of the icon its line explains, and each writes to the tooltip's own settings. The upgrade
     -- lines' switch is its own: it can be changed while the arrow is off.
     do
+        -- The mail icon on a quest's item of a faction the toon is not working on: a switch
+        -- of its own in the mail icon's block, on as the settings start, and given to
+        -- settings saved before it was there.
+        local sendQuestItems = env.CaerdonWardrobeshowQuestItemsForOtherToons
+        Check(sendQuestItems ~= nil and sendQuestItems:GetChecked() == true and sendQuestItems:IsEnabled() == true,
+            "quest items for other toons: the switch is on the Icons page, on and usable")
+        Equal(env.CaerdonWardrobeConfig.Icon.ShowQuestItemsForOtherToons, true,
+            "quest items for other toons: on in the settings as they start")
+    end
+    do
+        -- The plain price rows: off as the settings start, and not to be changed while
+        -- another addon's own price lines are on, asked each time the page opens.
+        local prices = env.CaerdonWardrobeshowPricesInTooltip
+        Check(prices ~= nil and prices:GetChecked() == false and prices:IsEnabled() == true,
+            "price rows: the switch is on the Icons page, off and usable")
+        Equal(env.CaerdonWardrobeConfig.Tooltip.ShowPrices, false, "price rows: off in the settings as they start")
+        rawset(env, "DaylightUI", { API = { major = 1 }, AuctionPrices = {
+            Item = function() return nil end,
+            Shown = function() return nil, nil, true end,
+        } })
+        world.page.OnRefresh()
+        Equal(prices:IsEnabled(), false, "price rows: with Daylight UI's own price lines on the switch cannot be changed")
+        rawset(env, "DaylightUI", nil)
+        world.page.OnRefresh()
+        Equal(prices:IsEnabled(), true, "price rows: and can again once they are off")
+
         local lines, learners = env.CaerdonWardrobeshowLoadoutUpgrades, env.CaerdonWardrobeshowRecipeLearners
         Check(lines ~= nil and learners ~= nil, "tooltip lines: both switches are on the Icons page")
         Equal(lines and lines:GetChecked(), true, "tooltip lines: the upgrade lines are on as the settings start")

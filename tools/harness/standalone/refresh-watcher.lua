@@ -68,8 +68,11 @@ end
 -- has one only where a section asks for it (withFactions), so that the sections about another
 -- watch count that watch's refreshes alone. A start is a session: what the addon saved is gone
 -- with it unless the section keeps it (keepSaved), as a reload or a login does.
-local function Start(flavor, withFactions, keepSaved)
+-- withInactive: the client's functions for a faction moved to Inactive, and what the click's
+-- hook needs. The other sections run without them, as a client that has none of it.
+local function Start(flavor, withFactions, keepSaved, withInactive)
     if not keepSaved then CaerdonRefreshData = nil end
+    hooksecurefunc, GetTime = nil, nil
     clock, timers, errors, refreshes, unknownEvents = 100, {}, {}, {}, { NO_SUCH_EVENT = true }
     frame = { events = {}, unitEvents = {} }
     function frame:RegisterEvent(event)
@@ -107,6 +110,8 @@ local function Start(flavor, withFactions, keepSaved)
     }
     UNKNOWNOBJECT = "Unknown"
     GetRealmName = function() return state.realm end
+    UnitLevel = function() return state.level or 33 end
+    UnitFactionGroup = function() return "Alliance" end
     UnitName = function(unit)
         assert(unit == "player")
         return state.toon
@@ -204,6 +209,47 @@ local function Start(flavor, withFactions, keepSaved)
                 return level and { factionID = factionID, renownLevel = level } or nil
             end,
         }
+    end
+
+    if withFactions and withInactive then
+        -- The Inactive group of the window: closed, a faction moved into it leaves the list.
+        state.hidden, state.inactiveClosed, state.lateMove, state.pendingMove = {}, false, false, nil
+        C_Reputation.IsFactionActive = function(index)
+            local faction = state.factions[index]
+            return faction ~= nil and faction.inactive ~= true
+        end
+        function state.Move(index, active)
+            local faction = state.factions[index]
+            faction.inactive = not active
+            if not active and state.inactiveClosed then
+                table.remove(state.factions, index)
+                state.hidden[#state.hidden + 1] = faction
+            end
+        end
+        C_Reputation.SetFactionActive = function(index, active)
+            -- A client that still has the list from before the click when its event comes.
+            if state.lateMove then
+                state.pendingMove = { index, active }
+            else
+                state.Move(index, active)
+            end
+        end
+        C_Reputation.GetFactionDataByID = function(factionID)
+            for _, list in ipairs({ state.factions, state.hidden }) do
+                for _, faction in ipairs(list) do
+                    if faction.factionID == factionID then return { factionID = factionID, name = faction.name } end
+                end
+            end
+            return nil
+        end
+        hooksecurefunc = function(owner, name, after)
+            local original = owner[name]
+            owner[name] = function(...)
+                original(...)
+                after(...)
+            end
+        end
+        GetTime = function() return clock end
     end
 
     local namespace = {}
@@ -708,6 +754,18 @@ for _, flavor in ipairs({ "forever", "retail" }) do
     Equal(#Named("reputation"), 1, flavor .. ": another toon has nothing remembered, and its list is a change")
     Equal(CaerdonRefreshData.Farrealm.Otherone.standings[576], 3, flavor .. ": its standings are remembered under its name")
     Equal(CaerdonRefreshData.Farrealm.Zzyxa.standings[576], 4, flavor .. ": and the first toon's are as they were")
+    -- Kept with them for the player's other toons to go by: where the toon stands in points,
+    -- its level and its side. The toon that is played is not among the others.
+    local kept = CaerdonRefreshData.Farrealm.Otherone
+    Check(kept.values[72] == 3200 and kept.values[21] == 500 and kept.values[1118] == nil and kept.level == 33 and
+        kept.side == "Alliance", flavor .. ": its points, its level and its side are kept with them")
+    local others = watcher:GetOtherToons()
+    Check(#others == 1 and others[1].name == "Zzyxa" and others[1].level == 33 and others[1].side == "Alliance" and
+        others[1].values[72] == CaerdonRefreshData.Farrealm.Zzyxa.values[72] and type(others[1].inactive) == "table" and
+        type(others[1].kinds) == "table", flavor .. ": the other toons of the realm are the ones with points kept, the played one left out")
+    CaerdonRefreshData.Farrealm.Oldone = { standings = { [72] = 5 } }
+    Equal(#watcher:GetOtherToons(), 1, flavor .. ": a toon kept by an earlier version, with no points, is not among them")
+    CaerdonRefreshData.Farrealm.Oldone = nil
     -- And so has a toon of the same name on another realm.
     state.realm, state.toon = "Nearrealm", "Zzyxa"
     Fire("UPDATE_FACTION")
@@ -815,6 +873,87 @@ do
     Fire("MAJOR_FACTION_RENOWN_LEVEL_CHANGED", 2507, 13, 12)
     Equal(Named("reputation")[1] and Named("reputation")[1].detail, "faction 2507 (Dragonscale Expedition): renown 12 -> renown 13", "a level reached in it is compared with the one remembered")
     Advance(1)
+end
+
+-- A faction moved to Inactive in the reputation window, and back.
+do
+    local watcher = Start("forever", true, false, true)
+    Fire("UPDATE_FACTION")
+    Advance(1)
+    Equal(#Named("reputation"), 1, "inactive: the first list is a change by its standings")
+    Check(not Named("reputation")[1].detail:find("inactive", 1, true), "inactive: and names no faction as inactive, none being so")
+    Equal(watcher:IsFactionInactive(576), false, "inactive: a faction of the list is active")
+    Equal(#watcher:GetInactiveFactions(), 0, "inactive: and none is listed as inactive")
+
+    -- The Inactive group open: the faction stays in the list, which says it.
+    local _, row = Faction(576)
+    C_Reputation.SetFactionActive(row, false)
+    Equal(#Named("reputation"), 2, "inactive: the click refreshes at once")
+    Equal(Named("reputation")[2].detail, "faction 576 (Timbermaw Hold) inactive: false -> true", "inactive: and names the faction")
+    Equal(watcher:IsFactionInactive(576), true, "inactive: the faction is inactive from then on")
+    Equal(CaerdonRefreshData.Farrealm.Zzyxa.inactive[576], true, "inactive: remembered for the toon")
+    Advance(1)
+    Fire("UPDATE_FACTION")
+    Advance(5)
+    Equal(#Named("reputation"), 2, "inactive: and not again, with the click long past")
+    C_Reputation.SetFactionActive(row, true)
+    Equal(Named("reputation")[3] and Named("reputation")[3].detail, "faction 576 (Timbermaw Hold) inactive: true -> false", "inactive: moved back, it is active again")
+    Equal(CaerdonRefreshData.Farrealm.Zzyxa.inactive[576], nil, "inactive: and no longer remembered as inactive")
+    Advance(5)
+
+    -- The Inactive group closed: the faction leaves the list, and the click is all that says it.
+    state.inactiveClosed = true
+    _, row = Faction(21)
+    C_Reputation.SetFactionActive(row, false)
+    Equal(Faction(21), nil, "inactive: under a closed group the faction is in no list")
+    Equal(Named("reputation")[4] and Named("reputation")[4].detail, "faction 21 (Booty Bay) inactive: false -> true", "inactive: the click says it, by the row of the list as last read")
+    Advance(5)
+    Fire("UPDATE_FACTION")
+    Advance(5)
+    Equal(#Named("reputation"), 4, "inactive: later events, with the faction in no list, change nothing")
+    Equal(watcher:IsFactionInactive(21), true, "inactive: and it stays inactive")
+    Equal(CaerdonRefreshData.Farrealm.Zzyxa.standings[21], 4, "inactive: with its standing as it was last read")
+
+    -- A client that still has the old list when the click's event comes.
+    state.lateMove = true
+    _, row = Faction(72)
+    C_Reputation.SetFactionActive(row, false)
+    Equal(#Named("reputation"), 4, "late: the list still has the faction as active, and its word stands")
+    state.Move(state.pendingMove[1], state.pendingMove[2])
+    Advance(1)
+    Equal(Named("reputation")[5] and Named("reputation")[5].detail, "faction 72 (Stormwind) inactive: false -> true", "late: the check after the burst has the click still")
+    state.lateMove = false
+    Equal(#errors, 0, "inactive: nothing raised")
+
+    -- The next session: the closed group's factions are in no list, and stay as remembered.
+    watcher = Start("forever", true, true, true)
+    for _, factionID in ipairs({ 21, 72 }) do
+        local faction, index = Faction(factionID)
+        table.remove(state.factions, index)
+        faction.inactive = true
+        state.hidden[#state.hidden + 1] = faction
+    end
+    Fire("UPDATE_FACTION")
+    Advance(1)
+    Fire("PLAYER_ENTERING_WORLD", true, false)
+    Advance(1)
+    Equal(#Named("reputation"), 0, "next session: nothing differs from what is remembered")
+    Check(watcher:IsFactionInactive(21) and watcher:IsFactionInactive(72) and not watcher:IsFactionInactive(576),
+        "next session: the two are inactive, read from no list")
+    Equal(table.concat(watcher:GetInactiveFactions(), ","), "21,72", "next session: and listed for the export")
+    -- The group opened: the list has them, as inactive, which is no change.
+    for index = #state.hidden, 1, -1 do
+        table.insert(state.factions, table.remove(state.hidden, index))
+    end
+    Fire("UPDATE_FACTION")
+    Advance(1)
+    Equal(#Named("reputation"), 0, "next session: the group opened shows them as remembered")
+    -- Made active by something the hook did not hear: the list says so.
+    Faction(21).inactive = false
+    Fire("UPDATE_FACTION")
+    Equal(Named("reputation")[1] and Named("reputation")[1].detail, "faction 21 (Booty Bay) inactive: true -> false", "next session: the list's word stands for a faction that is in it")
+    Advance(1)
+    Equal(#errors, 0, "next session: nothing raised")
 end
 
 -- A client with the list and neither of the other two namespaces reads standings alone.

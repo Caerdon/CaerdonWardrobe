@@ -101,6 +101,48 @@ local function GetDaylightPrices()
     return nil
 end
 
+-- The addons whose own price lines are on item tooltips now, by name (SOURCES' names), an
+-- empty list where none are. The rows the addon would add of the same prices are left out
+-- then (features/Tooltip.lua: AddPrices, and the prices in a Waylaid Crate's rows for Daylight
+-- UI, which prices a crate's bundles under its tooltip), and the settings page says so.
+--   Daylight UI   AuctionPrices.Shown's third value (its API.md, 1.18): whether the player has
+--                 its price lines switched on, answered for an item never seen too
+--   Auctionator   its own settings for the auction and the vendor line. Not part of the API
+--                 it promises (Auctionator.API.v1), so read behind checks and a pcall: where
+--                 the names are gone it counts as off.
+local PRICE_LINES_PROBE_ITEM = 6948
+function CaerdonAuctionValue:GetOtherPriceLines()
+    local list = {}
+    local auctionator = _G.Auctionator
+    local config = type(auctionator) == "table" and auctionator.Config or nil
+    if type(config) == "table" and type(config.Get) == "function" and type(config.Options) == "table" then
+        local ok, on = pcall(function()
+            return config.Get(config.Options.AUCTION_TOOLTIPS) == true or config.Get(config.Options.VENDOR_TOOLTIPS) == true
+        end)
+        if ok and on then
+            list[#list + 1] = AUCTIONATOR
+        end
+    end
+    local prices = GetDaylightPrices()
+    if prices and type(prices.Shown) == "function" then
+        local ok, _, _, on = pcall(prices.Shown, PRICE_LINES_PROBE_ITEM)
+        if ok and on == true then
+            list[#list + 1] = DAYLIGHT
+        end
+    end
+    return list
+end
+
+-- Whether one of them is on: "Auctionator" or "Daylight UI".
+function CaerdonAuctionValue:HasOtherPriceLines(source)
+    for _, name in ipairs(self:GetOtherPriceLines()) do
+        if name == source then
+            return true
+        end
+    end
+    return false
+end
+
 function CaerdonAuctionValue:IsAvailable()
     return GetAuctionatorAPI() ~= nil or GetDaylightPrices() ~= nil
 end
@@ -533,6 +575,25 @@ function CaerdonAuctionValue:GetItemAuctionInfo(itemLink, vendorPrice, blockedRe
         }
     end
     return info
+end
+
+-- What one of an item goes for at auction: the price a verdict would judge it by, of the source
+-- it would take. For a module that weighs items against each other (CaerdonCrates). nil where
+-- no source has a price recent enough, or the client has no link for the item yet; second
+-- value: the source, or why there is none.
+function CaerdonAuctionValue:GetUnitPrice(itemID)
+    local _, itemLink = C_Item.GetItemInfo(itemID)
+    if not itemLink then
+        return nil, "the item's data is not loaded"
+    end
+    local reading = ChooseReading(ReadAuctionator(itemLink), ReadDaylight(itemLink))
+    if not reading then
+        return nil, "no price source"
+    end
+    if not reading.price then
+        return nil, reading.reason
+    end
+    return reading.price, reading.source
 end
 
 -- How many of an item the toon owns, bank included: what one trip to the auction house lists.

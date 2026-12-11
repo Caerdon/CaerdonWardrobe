@@ -396,7 +396,7 @@ function CaerdonWardrobeConfigIcons:Register()
     ---------------------------------------------------------------------------------------------
     self:AddIconHeader({
         title = "For another toon to use",
-        description = "Something another of your toons on this realm has a use for and this one does not: mail it. Hover over it for the toon's name. Shown in the windows chosen above for \"Learning for another toon\". For a recipe or an ingredient the other toon has to have opened its profession window once, so that its recipes are recorded. For a spell book or a rune it has to have been played once since any of your toons first came across the item.",
+        description = "Something another of your toons on this realm has a use for and this one does not: mail it. Hover over it for the toon's name. Shown in the windows chosen above for \"Learning for another toon\". For a recipe or an ingredient the other toon has to have opened its profession window once, so that its recipes are recorded. For a spell book or a rune it has to have been played once since any of your toons first came across the item. For a quest item of a faction this toon has set to Inactive it has to have been played once since its reputation is recorded (from this version on).",
         atlas = "ui-hud-minimap-mail-up",
         texture = "Interface\\MailFrame\\Mail-Icon"
     })
@@ -406,9 +406,10 @@ function CaerdonWardrobeConfigIcons:Register()
         { title = "Skill up with",           value = "skill", tooltip = "Only when a recipe of that toon's still gives skill for it, a recipe it has not learned yet included." },
         { title = "Use in a recipe it knows", value = "any",   tooltip = "Also when that toon knows a recipe that takes it, even one that no longer gives skill." }
     }, { indent = 1, dependsOn = sendIngredients })
+    self:AddCheckbox({ key = "showQuestItemsForOtherToons", text = "Quest items of a faction this toon is not working on", tooltip = "Marks a quest item whose only quests left are turn-ins for the reputation of factions this toon has moved to Inactive, when another of your toons on this realm is still working on one of those factions: it has met the faction and has not set it to Inactive, and it stands where the quest is still offered. A toon below the level the quest asks for counts too, as one it is for later. Never on something soulbound. With this off such an item shows as sellable.", configSection = "Icon", configValue = "ShowQuestItemsForOtherToons" })
     self:AddLabel("Which of your toons count, and which of a toon's professions, is on the Toons page: a profession a toon is not working on can be set aside there, and a toon you deleted removed.")
     -- The tooltip lines that name the toon the mail icon is for.
-    local showLearners = self:AddCheckbox({ key = "showRecipeLearners", text = "Name the toons something is for in its tooltip", tooltip = "Adds a row for each of your other toons on this realm to the tooltip of a recipe that toon has the profession for and has not learned, of a spell book or a rune it can learn, now or at a later level, and of an ingredient this toon has no use for and its recipes take. Also says when this toon already has a copy of something it could learn, which is why a second copy has no icon.", configSection = "Tooltip", configValue = "ShowRecipeLearners" })
+    local showLearners = self:AddCheckbox({ key = "showRecipeLearners", text = "Name the toons something is for in its tooltip", tooltip = "Adds a row for each of your other toons on this realm to the tooltip of a recipe that toon has the profession for and has not learned, of a spell book or a rune it can learn, now or at a later level, of an ingredient this toon has no use for and its recipes take, and of a quest item it would still hand in for a faction this toon is not working on. Also says when this toon already has a copy of something it could learn, which is why a second copy has no icon.", configSection = "Tooltip", configValue = "ShowRecipeLearners" })
     self:AddCheckbox({ key = "showToonsWithCopy", text = "Also the toons that already have a copy", tooltip = "Adds a row for each toon that could learn the recipe, book or rune and already has one, in its bags, bank or mailbox or on its way there. Those toons are why an item has no mail icon, or is not for them, so the rows are only of use to see what the icon went by.", configSection = "Tooltip", configValue = "ShowToonsWithCopy" }, { indent = 1, dependsOn = showLearners })
 
     ---------------------------------------------------------------------------------------------
@@ -498,9 +499,19 @@ function CaerdonWardrobeConfigIcons:Register()
         { indent = 1, dependsOn = showQuest })
     self:AddCheckbox({ key = "showQuestTotal", text = "Show in the item's tooltip how many you have collected for quests", tooltip = "Adds a row to the tooltip of an item your quests take: how many you have in your bags and bank of how many the quests take in all, green once you have enough. Only where every one of those quests says how many it takes.\n\nWith the list of quests on and a single quest, that quest's row has the count and no row is added.", configSection = "Tooltip", configValue = "ShowQuestTotal" },
         { indent = 1, dependsOn = showQuest })
+    -- Only on a client that has the crates (WoW Forever): elsewhere there is no choice.
+    if CaerdonCrates:IsAvailable() then
+        self:AddCheckbox({ key = "showCrates", text = "Waylaid Crates, and the goods that fill them", tooltip = "A Waylaid Crate has this icon, and once you own a whole bundle of the goods that fill it the \"Learnable by this toon\" star with this icon small on it: fill it and hand it in.\n\nOf the bundles on its list one is kept for it: a bundle you have whole, the cheapest at auction where you have several, or else the one that costs least to finish. The piles that make that bundle up have this icon; the rest of your cloth, ore and herbs is judged as before. Several crates each keep a bundle of their own. Bags and bank are counted, the mailbox is not.\n\nThe tooltip of a crate lists its bundles with what you have of each, and the tooltip of the goods says which crate they are kept for (with the list of quests in the tooltip on).", configSection = "Icon", configValue = "ShowCrates" },
+            { indent = 1, dependsOn = showQuest })
+    end
     self:AddCheckbox({ key = "showQuestItemsInAuction", text = "Show in the auction house", tooltip = "Also show the icon on auction house listings: an item one of your quests takes is one to buy.", configSection = "Icon", configValue = "ShowQuestItemsInAuction" },
         { indent = 1, dependsOn = showQuest })
     self:AddLabel("An item that starts a quest you have not taken yet is one to use: it shows the \"Learnable by this toon\" star with this icon small on it, or the \"Learnable later\" gear while the quest is above your level. It has the quest icon once its quest is in your log.", { indent = 1 })
+    -- No switch: the choice is made in the game's own window, per character and per faction.
+    -- Said here, since an icon that is missing for it has no other explanation on screen.
+    self:AddLabel("A faction you have moved to Inactive in the game's reputation window counts as one this character is not working on. A quest that is only a way to gain that faction's reputation (one offered up to a standing, or one you can do again for it) then gives its items no quest icon" ..
+        (CaerdonCrates:IsAvailable() and ", and Waylaid Crates and their goods have none while the faction you hand the crates in for is inactive" or "") ..
+        ". A quest item that no other quest is left for is then marked to sell, or to mail where another of your toons is still working on that faction. Quests you do once and quests in your log are not affected. Make the faction active again to have the icons back.", { indent = 1 })
 
     ---------------------------------------------------------------------------------------------
     self:AddIconHeader({
@@ -529,6 +540,36 @@ function CaerdonWardrobeConfigIcons:Register()
         { indent = 1, dependsOn = showAuction })
     self:AddCheckbox({ key = "showAuctionValueInTooltip", text = "Say in its tooltip what it would bring", tooltip = "Adds a row to the tooltip of an item that has this icon: the price for one that the icon goes by, how many of them it counts, and how much more than a vendor that pays after the auction house's cut and a deposit allowance.", configSection = "Tooltip", configValue = "ShowAuctionValue" },
         { indent = 1, dependsOn = showAuction })
+    -- Not under the icon's switch: these rows are on every item, icon or none. Off unless the
+    -- player asks for them, since the auction addons have price lines of their own; and not
+    -- to be switched on while one of those has its lines on, which the notice below says.
+    local function OtherPriceLines()
+        return CaerdonAuctionValue and CaerdonAuctionValue.GetOtherPriceLines and CaerdonAuctionValue:GetOtherPriceLines() or {}
+    end
+    local PRICE_LINE_SWITCH = {
+        ["Daylight UI"] = "\"Auction prices on item tooltips\" in Daylight UI's Auction House settings",
+        ["Auctionator"] = "the auction and vendor tooltips in Auctionator's settings",
+    }
+    local function PriceLinesNotice(others)
+        if #others == 0 then
+            return nil
+        end
+        local switches = {}
+        for _, name in ipairs(others) do
+            switches[#switches + 1] = PRICE_LINE_SWITCH[name] or name
+        end
+        return table.concat(others, " and ") .. (#others > 1 and " are" or " is") ..
+            " adding price lines to item tooltips already, so the rows of the option above are left out" ..
+            (CaerdonCrates:IsAvailable() and ", and with Daylight UI's on so are the prices in a Waylaid Crate's rows" or "") ..
+            ". To have the ones here instead, switch off " .. table.concat(switches, " and ") .. "."
+    end
+    self:AddCheckbox({ key = "showPricesInTooltip", text = "Show the auction and vendor price in every item's tooltip", tooltip = "Adds two rows at the bottom of every item's tooltip, each with its icon: what the pile goes for at auction, by the same prices this icon goes by, and what a vendor pays for it. A bound item has the vendor's alone. An item with this icon has the icon's own row for the auction price.\n\nOff unless you switch it on: Auctionator and Daylight UI add price lines of their own. While theirs are on these rows are left out, and this option cannot be changed.", configSection = "Tooltip", configValue = "ShowPrices" },
+        { usable = function() return #OtherPriceLines() == 0 end })
+    self:AddLabel("Both are for the whole pile; hold Shift for the price of one. The vendor row takes the place of the game's own sell price line.", { indent = 1 })
+    self:AddNotice(function()
+        local text = PriceLinesNotice(OtherPriceLines())
+        return text, text ~= nil
+    end, { indent = 1, longest = PriceLinesNotice({ "Auctionator", "Daylight UI" }) })
 
     ---------------------------------------------------------------------------------------------
     self:AddIconHeader({

@@ -600,6 +600,19 @@ function T.ProbeItems(itemIDs, quiet)
                 probe.link = item:GetItemLink()
                 probe.facts = facts
                 probe.type = tostring(item:GetCaerdonItemType())
+                -- An item's use line is on its tooltip only once the client has the use spell's
+                -- text, which it has to be asked for: a tooltip read before has no such line
+                -- (14 of 30 Waylaid Crates probed in one go, Forever 1.60.1.71346). So the
+                -- spell is asked for and waited for, and its text kept beside the lines.
+                local spellName, spellID = C_Item.GetItemSpell(itemID)
+                if type(spellID) == "number" and spellID > 0 then
+                    if not C_Spell.IsSpellDataCached(spellID) then
+                        C_Spell.RequestLoadSpellData(spellID)
+                        T.WaitUntil(function() return C_Spell.IsSpellDataCached(spellID) end, 5)
+                    end
+                    probe.useSpell = { id = spellID, name = spellName, cached = C_Spell.IsSpellDataCached(spellID) == true,
+                        text = C_Spell.GetSpellDescription(spellID) }
+                end
                 probe.tooltip = T.Facts.TooltipLines(probe.link)
                 local ready, status, bindingStatus, bindingResult = T.GetVerdict(item)
                 if ready then

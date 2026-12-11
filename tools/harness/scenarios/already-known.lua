@@ -280,8 +280,10 @@ return function(H, S)
         Equal(env.Enum.ItemClass.Consumable, CONSUMABLE, flavor .. ": the consumables' class")
         Equal(env.ITEM_SPELL_KNOWN, KNOWN_TEXT, flavor .. ": the client's words for it")
 
-        -- The feature asked once, for requirement lines.
-        Equal(#world.registered, 1, flavor .. ": one callback asks to be called before a line")
+        -- The feature asked twice: for requirement lines, and for the sell price line that
+        -- its price rows stand in for (scenarios/auction-piles.lua).
+        Equal(#world.registered, 2, flavor .. ": two callbacks ask to be called before a line")
+        Equal(world.registered[2], env.Enum.TooltipDataLineType.SellPrice, flavor .. ": the second for the sell price line")
         Equal(world.registered[1], REQUIREMENT, flavor .. ": for requirement lines")
         Check(type(feature.OnRequirementLine) == "function", flavor .. ": the handler has the name the counters wrap it by")
 
@@ -538,9 +540,9 @@ return function(H, S)
             Equal(detail.linesWithOneKeptOff, 2, flavor .. ", " .. ID .. ": two with the first requirement kept off")
             Equal(detail.lineText, LEVEL_TEXT, flavor .. ", " .. ID .. ": the level line")
             Equal(#contractTooltips, 1, flavor .. ", " .. ID .. ": one tooltip of the tests' own")
-            Equal(#world.registered, 2, flavor .. ", " .. ID .. ": and one callback of theirs")
+            Equal(#world.registered, 3, flavor .. ", " .. ID .. ": and one callback of theirs")
             Run(ID)
-            Equal(#world.registered, 2, flavor .. ", " .. ID .. ": which a second run does not register again")
+            Equal(#world.registered, 3, flavor .. ", " .. ID .. ": which a second run does not register again")
 
             -- Outside the contract its callback answers nothing: the tooltips are as before.
             Fill(tooltip, GLOVES)

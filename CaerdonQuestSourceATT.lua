@@ -244,6 +244,11 @@ end
 -- the quest: "objective", "turned in", "quest item", or several of them) and those it starts
 -- (questID -> true). nil for either when there are none, and for both while AllTheThings is
 -- not there or not ready.
+-- Whether its quest data can be read now.
+function Source:IsReady()
+    return (Resolve()) ~= nil
+end
+
 function Source:GetItemQuests(itemID)
     local app = Resolve()
     if not app or type(itemID) ~= "number" then
@@ -845,8 +850,10 @@ end
 --
 -- ask, all of it optional:
 --   quiet       the client is asked for nothing (NS.QuestClient:GetFacts)
---   reputation  function(Block): the quest's marks of reputation, which the quest module
---               compares with the toon's standing for both sources (BlockByReputation)
+--   reputation  function(Block, repeating): the quest's marks of reputation, which the quest
+--               module compares with the toon's standing for both sources (BlockByReputation).
+--               True where it kept the quest out as the player's own choice: a turn-in for
+--               the reputation of factions the toon has moved to Inactive (optedOut)
 --   fill        what the other source of quest data has for the quest, each used last and
 --               only where AllTheThings has no word of its own:
 --                 requiredLevel  the level it asks for, where neither the quest nor a header
@@ -970,8 +977,8 @@ function Source:Blocker(questID, player, ask)
         end
 
         -- Its marks of reputation, compared by the quest module.
-        if ask.reputation then
-            ask.reputation(Block)
+        if ask.reputation and ask.reputation(Block, repeating) == true then
+            optedOut = true
         end
 
         -- Last of what can put a quest behind the toon: the other source's ties to other

@@ -109,7 +109,7 @@ end
 
 -- A tooltip row of the addon's as a scenario reads it: its icons as words. (mail) the mail
 -- icon, (gear) the gray gear, (has) the mark of a toon that has a copy, (unknown) the mark of
--- one nothing is recorded of, ( ) the blank as wide as an icon, (nothing) the blank of one
+-- one nothing is recorded of, (sellable) the sellable icon's bag, ( ) the blank as wide as an icon, (nothing) the blank of one
 -- pixel on the right of a row with no fact.
 function H.PlainRowIcons(text)
     text = tostring(text)
@@ -125,6 +125,7 @@ function H.PlainRowIcons(text)
     Either("UI%-LFG%-PendingMark", "Interface\\RaidFrame\\ReadyCheck%-Waiting", "(unknown)")
     Either("UI%-HUD%-UnitFrame%-Player%-CombatIcon", "Interface\\CharacterFrame\\UI%-StateIcon", "(swords)")
     Either("Auctioneer", "Interface\\MoneyFrame\\UI%-GoldIcon", "(auction)")
+    Either(nil, "Interface\\Store\\category%-icon%-bag", "(sellable)")
     text = text:gsub("|TInterface\\Common\\spacer:1:1|t", "(nothing)")
     return (text:gsub("|TInterface\\Common\\spacer:%d+:%d+|t", "( )"))
 end

@@ -88,6 +88,8 @@ return function(H, S)
         -- Handed in at the fifth step of a chain.
         [SEAL] = QuestItem("Seal for the Fifth Step"),
         [FEATHER] = QuestItem("Feather for the Furbolgs"),
+        -- Taken by a turn-in for the furbolgs and by a quest beyond the range of levels.
+        [994046] = QuestItem("Quill for the Furbolgs"),
         [SIGIL] = QuestItem("Sigil for the Furbolgs"),
         [BADGE] = QuestItem("Badge of the Clan"),
         [GIFT] = QuestItem("Gift for the Farmer"),
@@ -165,6 +167,8 @@ return function(H, S)
         -- last rank, and one up to its third; a quest that asks for a renown level.
         [9141] = Quest(9141, { cost = { { "i", FEATHER, 5 } }, repeatable = 1, maxReputation = { FURBOLGS, 21000 } }),
         [9142] = Quest(9142, { cost = { { "i", SIGIL, 1 } }, repeatable = 1, maxReputation = { FURBOLGS, 42000 } }),
+        [9147] = Quest(9147, { cost = { { "i", 994046, 5 } }, repeatable = 1, maxReputation = { FURBOLGS, 21000 } }),
+        [9148] = Quest(9148, { cost = { { "i", 994046, 1 } }, lvl = 60 }),
         [9143] = Quest(9143, { cost = { { "i", BADGE, 1 } }, lvl = 30, minReputation = { CLAN, 3000 } }),
         [9144] = Quest(9144, { cost = { { "i", GIFT, 1 } }, isDaily = 1, maxReputation = { FARMER, 6 } }),
         [9145] = Quest(9145, { cost = { { "i", CHARM, 1 } }, isDaily = 1, maxReputation = { FARMER, 3 } }),
@@ -423,6 +427,22 @@ return function(H, S)
             namespace.Tooltip:AddQuestNames(tooltip, item)
             return table.concat(lines, " | ")
         end
+        -- The rows that name the toons a quest's item is one to send to, icons left out.
+        function world.SendRows(id)
+            local lines = {}
+            local function Plain(line)
+                line = tostring(line):gsub("|T[^|]*|t ?", "")
+                return (line:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
+            end
+            local tooltip = {}
+            function tooltip:AddLine(line) lines[#lines + 1] = Plain(line) end
+            function tooltip:AddDoubleLine(left, right) lines[#lines + 1] = Plain(left) .. " => " .. Plain(right) end
+            function tooltip:GetName() return "ScenarioTooltip" end
+            local item = world.Loaded(world.env.CaerdonItem:CreateFromItemID(id))
+            client:TickUntil(function() return (item:GetCaerdonStatus()) end, 10)
+            namespace.Tooltip:AddQuestSendToons(tooltip, item)
+            return table.concat(lines, " | ")
+        end
         function world.Row(id, label)
             local feature = world.env.CaerdonWardrobe:GetFeature("DebugFrame")
             local payload = feature:BuildClipboardPayload(world.Loaded(world.env.CaerdonItem:CreateFromItemID(id)))
@@ -615,6 +635,135 @@ return function(H, S)
             Equal(Status(FEATHER), "quest", "reputation: its item keeps the quest icon")
             Equal(Rows(FEATHER), "(!) Quest 9141 => (nothing) | ( ) The Furbolgs => Honored 0/12000, until Revered",
                 "rows: the turn-in and where the toon stands with its faction")
+            -- A faction the toon has moved to Inactive in the reputation window is one it is
+            -- not working on: a turn-in for that faction's reputation is not wanted, by the
+            -- player's own choice, and is not behind the toon.
+            local inactive = {}
+            local readInactive = world.env.CaerdonQuestItems.IsFactionInactive
+            world.env.CaerdonQuestItems.IsFactionInactive = function(_, factionID) return inactive[factionID] == true end
+            inactive[FURBOLGS] = true
+            world.env.CaerdonWardrobe:RefreshItems()
+            local info
+            quest, info = Only(FEATHER)
+            Check(quest.reason == "repeatable" and quest.optedOut == true and quest.over == false and quest.startable == false,
+                "inactive: a turn-in for an inactive faction's reputation is kept out as the player's choice (" .. tostring(quest.reason) .. ")")
+            Check(quest.inactiveFactions and #quest.inactiveFactions == 1 and quest.inactiveFactions[1] == FURBOLGS and
+                quest.factionsFilled == false, "inactive: the faction is named, and is AllTheThings' own")
+            Check(table.concat(quest.reasons or {}, "; "):find("its faction is set to inactive", 1, true) ~= nil,
+                "inactive: and the reason is among the quest's reasons")
+            Equal(info and info.keptOutByOptions, true, "inactive: so the item's quests are all kept out by the player")
+            Check(Status(FEATHER) ~= "quest", "inactive: and its item has no quest icon (" .. tostring(Status(FEATHER)) .. ")")
+            -- That every quest left is for a faction the toon gave up is the player's word
+            -- that the toon is done with the item: it is judged as a quest's item whose
+            -- quests are behind the toon, so it is one to sell where nothing else is to it.
+            Equal(info and info.givenUp, true, "inactive: every quest left for it is for a faction set to inactive")
+            Equal(Status(FEATHER), "sellable", "inactive: so the quest's item is one to sell")
+            Check(info.otherToons ~= nil and #info.otherToons == 0 and info.wantedBy == nil,
+                "other toons: with nothing kept of another toon none is asked")
+            -- Another of the player's toons that is still working on the faction: the item is
+            -- one to send to it. Each toon is judged by what was kept of it when it was
+            -- last played: its side, its level, the factions it has inactive, and where it
+            -- stands with the faction in the mark's own count.
+            local others = {}
+            local readOthers = world.env.CaerdonQuestItems.GetOtherToons
+            world.env.CaerdonQuestItems.GetOtherToons = function() return others end
+            local function Other(fields)
+                local toon = { name = "Altone", level = 40, side = "Alliance", values = { [FURBOLGS] = 5000 },
+                    kinds = {}, inactive = {} }
+                for key, value in pairs(fields or {}) do
+                    toon[key] = value
+                end
+                return toon
+            end
+            local function With(...)
+                others = { ... }
+                world.env.CaerdonWardrobe:RefreshItems()
+                local _, asked = Only(FEATHER)
+                return Status(FEATHER), asked and asked.otherToons and asked.otherToons[1] or {}, asked
+            end
+            local SendRows = world.SendRows
+            local status, row, asked = With(Other())
+            Equal(status, "send", "other toons: one below the mark, of the level and the side, makes the item one to send")
+            Check(row.takes == true and row.questID == 9141 and row.factionID == FURBOLGS and
+                asked.wantedBy and #asked.wantedBy == 1 and asked.wantedBy[1].name == "Altone",
+                "other toons: and is named with the quest and the faction it is working on")
+            Equal(SendRows(FEATHER), "Altone => The Furbolgs", "other toons: the tooltip names it, with the faction")
+            local sendLine = world.Row(FEATHER, "- Altone") or ""
+            Check(sendLine:find("would hand it in for quest 9141, working on faction " .. FURBOLGS, 1, true) ~= nil,
+                "other toons: and the export says so (" .. sendLine .. ")")
+            status, row = With(Other({ values = { [FURBOLGS] = 21000 } }))
+            Check(status == "sellable" and row.takes == false and tostring(row.reason):find("past 21000", 1, true) ~= nil,
+                "other toons: one at the mark the quest is offered below is past it (" .. tostring(row.reason) .. ")")
+            Equal(SendRows(FEATHER), "", "other toons: and no row is added for an item to sell")
+            status, row = With(Other({ inactive = { [FURBOLGS] = true } }))
+            Check(status == "sellable" and row.reason == "has the faction set to inactive too",
+                "other toons: nor one that has the faction inactive itself (" .. tostring(row.reason) .. ")")
+            status, row = With(Other({ values = {} }))
+            Check(status == "sellable" and row.reason == "has not met the faction",
+                "other toons: nor one that never met the faction, of which nothing is known (" .. tostring(row.reason) .. ")")
+            status, row = With(Other({ side = "Horde" }))
+            Check(status == "sellable" and row.reason == "of the other side",
+                "other toons: nor one of the other side (" .. tostring(row.reason) .. ")")
+            status, row = With(Other({ kinds = { [FURBOLGS] = "rank" }, values = { [FURBOLGS] = 3 } }))
+            Check(status == "sellable" and tostring(row.reason):find("nothing kept of where it stands", 1, true) ~= nil,
+                "other toons: nor one whose standing was kept in another count than the mark's (" .. tostring(row.reason) .. ")")
+            -- A toon below the level the quest asks for is one the item is for later: one
+            -- to send all the same, named after those of the level, with the level it had.
+            QUESTS[9141].lvl = 30
+            world.env.CaerdonWardrobe:RefreshItems()
+            status, row, asked = With(Other({ level = 20 }), Other({ name = "Alttwo" }))
+            Check(status == "send" and row.takes == true and row.later == true and row.requiredLevel == 30 and
+                asked.wantedBy and #asked.wantedBy == 2 and asked.wantedBy[1].name == "Alttwo" and asked.wantedBy[2].name == "Altone",
+                "other toons: one below the quest's level takes it later, and is named after the one of the level (" ..
+                tostring(row.later) .. ", " .. tostring(row.requiredLevel) .. ")")
+            Equal(SendRows(FEATHER), "Alttwo => The Furbolgs | Altone => level 20", "other toons: its row has the level it had")
+            sendLine = world.Row(FEATHER, "- Altone") or ""
+            Check(sendLine:find("once it is level 30", 1, true) ~= nil, "other toons: and the export says from which level (" .. sendLine .. ")")
+            Equal((With(Other({ level = 20 }))), "send", "other toons: with no other toon it alone makes the item one to send")
+            QUESTS[9141].lvl = nil
+            status, row, asked = With(Other({ values = { [FURBOLGS] = 21000 } }), Other({ name = "Alttwo", values = { [FURBOLGS] = -100 } }))
+            Check(status == "send" and asked.wantedBy and #asked.wantedBy == 1 and asked.wantedBy[1].name == "Alttwo",
+                "other toons: of two, the one that still takes it is the one named")
+            -- The mail icon for them has a switch of its own, and the rows the one of the
+            -- other rows that name a toon.
+            world.env.CaerdonWardrobeConfig.Icon.ShowQuestItemsForOtherToons = false
+            Equal((With(Other())), "sellable", "other toons: with the option off the item is one to sell")
+            world.env.CaerdonWardrobeConfig.Icon.ShowQuestItemsForOtherToons = true
+            Equal((With(Other())), "send", "other toons: and one to send again with it on")
+            world.env.CaerdonWardrobeConfig.Tooltip.ShowRecipeLearners = false
+            Equal(SendRows(FEATHER), "", "other toons: the rows that name a toon switched off, none is added")
+            world.env.CaerdonWardrobeConfig.Tooltip.ShowRecipeLearners = true
+            world.env.CaerdonQuestItems.GetOtherToons = readOthers
+            others = {}
+            world.env.CaerdonWardrobe:RefreshItems()
+            Equal(Status(FEATHER), "sellable", "other toons: with none asked it is one to sell as before")
+            -- Not where the range of levels keeps out another quest left for it: that one
+            -- comes within reach.
+            local QUILL = 994046
+            local mixed = Info(QUILL)
+            Check(mixed and #mixed.quests == 2 and mixed.keptOutByOptions == true and mixed.givenUp == false,
+                "inactive: with a quest beyond the range left as well, the item is not given up (" ..
+                tostring(mixed and #mixed.quests) .. ", " .. tostring(mixed and mixed.keptOutByOptions) .. ", " ..
+                tostring(mixed and mixed.givenUp) .. ")")
+            Equal(Status(QUILL), "", "inactive: and is kept, with no icon")
+            Equal(Rows(FEATHER), "", "inactive: with no quest named in its tooltip")
+            local inactiveRow = world.Row(FEATHER, "9141 Quest 9141") or ""
+            Check(inactiveRow:find("done for the reputation of faction 576, set to inactive in the reputation window", 1, true) ~= nil,
+                "inactive: the export says why (" .. inactiveRow .. ")")
+            -- A quest that asks for a standing with the faction is no turn-in for it.
+            inactive[CLAN] = true
+            world.env.CaerdonWardrobe:RefreshItems()
+            Check(Only(BADGE).reason == "needs reputation" and Only(BADGE).optedOut ~= true and Only(BADGE).inactiveFactions == nil,
+                "inactive: a quest that asks for a standing with an inactive faction is judged as before")
+            -- A mark that is no bound names the faction all the same.
+            Check(Only(SIGIL).optedOut == true and Status(SIGIL) ~= "quest",
+                "inactive: a turn-in up to Exalted is one for that faction's reputation too")
+            inactive[FURBOLGS], inactive[CLAN] = nil, nil
+            world.env.CaerdonWardrobe:RefreshItems()
+            Check(Only(FEATHER).optedOut ~= true and Status(FEATHER) == "quest", "inactive: active again, the turn-in is wanted as before")
+            world.env.CaerdonQuestItems.IsFactionInactive = readInactive
+            Check(readInactive(world.env.CaerdonQuestItems, FURBOLGS) == false, "inactive: with nothing read of the reputation window no faction is")
+
             world.points[FURBOLGS] = 20999
             world.After("UPDATE_FACTION")
             Equal(Status(FEATHER), "quest", "reputation: a point below the mark the icon stays")
