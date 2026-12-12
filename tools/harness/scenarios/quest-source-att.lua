@@ -720,6 +720,19 @@ return function(H, S)
             sendLine = world.Row(FEATHER, "- Altone") or ""
             Check(sendLine:find("once it is level 30", 1, true) ~= nil, "other toons: and the export says from which level (" .. sendLine .. ")")
             Equal((With(Other({ level = 20 }))), "send", "other toons: with no other toon it alone makes the item one to send")
+            -- Of the toons of the level the highest comes first: it is the one a mail goes
+            -- to (the mail list), and the tooltip's rows are in that order. By name where
+            -- they are of one level.
+            status, row, asked = With(Other({ level = 35 }), Other({ name = "Alttwo", level = 50 }), Other({ name = "Altsix", level = 20 }),
+                Other({ name = "Altabc", level = 50 }))
+            local order = {}
+            for index, toon in ipairs(asked.wantedBy or {}) do
+                order[index] = toon.name
+            end
+            Equal(table.concat(order, ","), "Altabc,Alttwo,Altone,Altsix",
+                "other toons: those of the level by their level, the highest first, then the one below it")
+            Equal(SendRows(FEATHER), "Altabc => The Furbolgs | Alttwo => The Furbolgs | Altone => The Furbolgs | Altsix => level 20",
+                "other toons: and the tooltip's rows are in that order")
             QUESTS[9141].lvl = nil
             status, row, asked = With(Other({ values = { [FURBOLGS] = 21000 } }), Other({ name = "Alttwo", values = { [FURBOLGS] = -100 } }))
             Check(status == "send" and asked.wantedBy and #asked.wantedBy == 1 and asked.wantedBy[1].name == "Alttwo",

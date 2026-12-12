@@ -2258,13 +2258,27 @@ function CaerdonQuestItems:GetItemQuestInfo(itemID, itemName, startsQuestID, wha
             -- Another of the player's toons may still be working on them.
             if givenUp then
                 info.otherToons = OtherToonsFor(info)
-                -- Those of the level for it first.
+                -- The one it would be sent to first (author decision): those of the level
+                -- for it, the highest level first; then those still below it, the same
+                -- way. Ties by name, which is the order they come in. The tooltip's rows
+                -- and the mail list both read the list in this order.
                 for _, later in ipairs({ false, true }) do
+                    local toons = {}
                     for _, toon in ipairs(info.otherToons) do
                         if toon.takes and (toon.later == true) == later then
-                            info.wantedBy = info.wantedBy or {}
-                            info.wantedBy[#info.wantedBy + 1] = toon
+                            toons[#toons + 1] = toon
                         end
+                    end
+                    table.sort(toons, function(a, b)
+                        local aLevel, bLevel = tonumber(a.level) or 0, tonumber(b.level) or 0
+                        if aLevel ~= bLevel then
+                            return aLevel > bLevel
+                        end
+                        return a.name < b.name
+                    end)
+                    for _, toon in ipairs(toons) do
+                        info.wantedBy = info.wantedBy or {}
+                        info.wantedBy[#info.wantedBy + 1] = toon
                     end
                 end
             end

@@ -442,6 +442,13 @@ end
 -- classic-era content. It reports WOW_PROJECT_ID 18 and interface 16001.
 local WOW_PROJECT_FOREVER_ID = WOW_PROJECT_CAMELOT or 18
 
+-- Whether a sale to a vendor teaches a piece's look, whatever the toon's class. A rule of
+-- the game server's that no API tells: seen on WoW Forever (notes: Transmog on Forever), and
+-- taken for true nowhere else.
+function CaerdonAPIMixin:IsLookLearnedBySale()
+    return self:IsForeverClient()
+end
+
 function CaerdonAPIMixin:IsForeverClient()
     if WOW_PROJECT_ID == WOW_PROJECT_FOREVER_ID then
         return true

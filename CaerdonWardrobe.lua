@@ -9,6 +9,7 @@ BINDING_HEADER_CAERDON = L["Caerdon Addons"]
 BINDING_NAME_COPYMOUSEOVERLINK = L["Copy Mouseover Link"]
 BINDING_NAME_PRINTMOUSEOVERLINKDETAILS = L["Print Mouseover Link Details"]
 BINDING_NAME_CAERDONDEBUGHOVER = L["Open Debug for Hovered Item"]
+BINDING_NAME_CAERDONITEMRULE = L["Choose Item Rule"]
 
 -- Counters for the Debug Frame export and the test addon (CaerdonCounters.lua).
 local Counters = CaerdonCounters
@@ -102,6 +103,53 @@ end
 function CaerdonWardrobeMixin:GetCaerdonButton(originalButton)
     local state = GetButtonState(originalButton)
     return state and state.caerdonButton
+end
+
+-- The buttons on screen that show one item, lit: for a list elsewhere to point at the item's
+-- copies (the item rules' list, the row under the pointer). One item at a time; nil puts the
+-- lights out. It goes by what each button was last asked to show, so it reaches every window
+-- and bag addon the addon draws on. A light is no part of a status: nothing is asked of the
+-- item and nothing is drawn again for it. Returns how many buttons are lit.
+local litButtons = setmetatable({}, { __mode = "k" })
+
+function CaerdonWardrobeMixin:LightItem(itemID)
+    for caerdonButton in pairs(litButtons) do
+        caerdonButton.caerdonLightPulse:Stop()
+        caerdonButton.caerdonLight:Hide()
+        litButtons[caerdonButton] = nil
+    end
+    local count = 0
+    if type(itemID) ~= "number" then
+        return count
+    end
+    for _, ofFeature in pairs(askedByFeature) do
+        for button, asked in pairs(ofFeature) do
+            if asked.item and asked.item:GetItemID() == itemID and button:IsVisible() then
+                local caerdonButton = self:EnsureCaerdonButton(button)
+                local light = caerdonButton.caerdonLight
+                if not light then
+                    -- The glow the game's bags give a new item, in gold, fading and coming back.
+                    light = caerdonButton:CreateTexture(nil, "OVERLAY", nil, 7)
+                    light:SetAllPoints(caerdonButton)
+                    light:SetAtlas("bags-glow-white")
+                    light:SetBlendMode("ADD")
+                    light:SetVertexColor(1, 0.82, 0)
+                    local pulse = light:CreateAnimationGroup()
+                    pulse:SetLooping("BOUNCE")
+                    local fade = pulse:CreateAnimation("Alpha")
+                    fade:SetFromAlpha(1)
+                    fade:SetToAlpha(0.35)
+                    fade:SetDuration(0.45)
+                    caerdonButton.caerdonLight, caerdonButton.caerdonLightPulse = light, pulse
+                end
+                light:Show()
+                caerdonButton.caerdonLightPulse:Play()
+                litButtons[caerdonButton] = true
+                count = count + 1
+            end
+        end
+    end
+    return count
 end
 
 function CaerdonWardrobeMixin:EnsureCaerdonButton(originalButton)
@@ -3699,6 +3747,9 @@ function CaerdonWardrobeMixin:RefreshItems(reason, detail, changed)
     CaerdonEquipment:InvalidateCaches(changed)
     CaerdonQuestItems:InvalidateCaches(changed)
     CaerdonQuestPiles:InvalidateCaches()
+    CaerdonItemRules:InvalidateCaches()
+    CaerdonSellList:InvalidateCaches()
+    CaerdonMailList:InvalidateCaches()
     CaerdonCrates:InvalidateCaches()
     CaerdonFoodDrink:InvalidateCaches()
     CaerdonProfessionTools:InvalidateCaches()

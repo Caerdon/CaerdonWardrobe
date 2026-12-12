@@ -2684,6 +2684,11 @@ function DebugFrameMixin:BuildClipboardPayload(item)
     if smallMark then
         addKV(1, "Small Mark On The Icon", smallMark)
     end
+    -- Which rule made it one to sell or to send (CaerdonItem.lua, SPARE_RULES).
+    if bindingResult and bindingResult.spareRule then
+        addKV(1, "One To Sell Or Send By The Rule", string.format("%s (%s)", tostring(bindingResult.spareRule),
+            tostring((CaerdonItem:GetSpareRuleText(bindingResult.spareRule)))))
+    end
     addKV(1, "Binding Status", bindingStatus)
     if bindingResult then
         -- unusableItem / skillTooLow come from the red-text tooltip scan and drive canEquipForPlayer
@@ -4202,6 +4207,237 @@ function DebugFrameMixin:BuildClipboardPayload(item)
                     tostring(other.professionName), tostring(other.toonRank), tostring(other.name), other.recipeID,
                     other.quantity or 0, tostring(other.reading)))
             end
+        end
+    end
+
+    -- The player's item rules: the item's rule, what it makes of this copy (kept, to sell,
+    -- to mail, or neither where it cannot go that way), and for an amount the piles in the
+    -- bags that make it up.
+    if CaerdonItemRules and item.GetItemRuleInfo then
+        local keepInfo = item:GetItemRuleInfo()
+        local keepState = CaerdonItemRules:GetDebugState(item:GetItemID())
+        local keepLocation = item:GetItemLocation()
+        local keepInSlot = keepLocation ~= nil and keepLocation:IsBagAndSlot()
+        local keepBag, keepSlot
+        if keepInSlot then
+            keepBag, keepSlot = keepLocation:GetBagAndSlot()
+        end
+        addLine(0, "")
+        addLine(0, "[Item Rules]")
+        addKV(1, "Items On The List", keepState.listed)
+        addKV(1, "This Item", keepInfo and keepInfo.reason or "not on the list")
+        if keepInfo then
+            addKV(1, "The Rule On This Toon", keepInfo.standing)
+            addKV(1, "Kept", keepInfo.amount and (keepInfo.held and string.format("%d (the bags hold %d, the kept piles %d)",
+                keepInfo.amount, keepInfo.held, keepInfo.keptCount) or string.format("%d (not counted on this toon)",
+                keepInfo.amount)) or (keepInfo.rule == "keep" and "all of it" or "none of it"))
+            addKV(1, "This Copy Is Kept", keepInfo.isKept)
+            addKV(1, "This Copy Goes The Rule's Way", keepInfo.forced or (keepInfo.blocked and
+                string.format("no: %s", keepInfo.blocked == "bound" and "it is bound, and no mail takes it" or
+                    "no vendor buys it and the auction house does not pay for it") or "no"))
+            local heldBack = bindingResult and bindingResult.keptFrom
+            addKV(1, "The Rule Held Back For It", heldBack and string.format("%s (%s)", tostring(heldBack),
+                tostring((CaerdonItem:GetSpareRuleText(heldBack)))) or
+                (keepInfo.isKept and "none: no rule would have made it one to sell or to send" or "none: this copy is not kept"))
+            addKV(1, "Status Cache Key Part", tostring(keepInSlot and
+                CaerdonItemRules:KeyPart(item:GetItemID(), keepBag, keepSlot) or nil))
+            for _, pile in ipairs(keepState.piles or {}) do
+                addLine(2, string.format("- bag %d slot %d: x%d, %s%s", pile.bag, pile.slot, pile.count,
+                    pile.kept and "kept" or "not one of them",
+                    (pile.bag == keepBag and pile.slot == keepSlot) and " (this copy)" or ""))
+            end
+        end
+        addKV(1, "Refreshes For Kept Piles That Moved", string.format("%d%s", keepState.refreshes,
+            keepState.lastItem and string.format(" (the last for item %d)", keepState.lastItem) or ""))
+    end
+
+    -- The sell list: whether the list at a vendor would take this copy and why not, and what
+    -- the module has done this session.
+    if CaerdonSellList and item.GetSellInfo then
+        local sellState = CaerdonSellList:GetDebugState()
+        local sellInfo = item:GetSellInfo()
+        -- Money in copper: a number to compare, with no coin art in a text file.
+        local function Copper(amount)
+            return string.format("%dc", amount or 0)
+        end
+        addLine(0, "")
+        addLine(0, "[Sell List]")
+        addKV(1, "Opens By Itself At A Vendor", string.format("%s%s", tostring(sellState.enabled),
+            sellState.dismissed and " (closed by the player during this visit)" or ""))
+        addKV(1, "A Vendor's Window Is Open", string.format("%s (by its events; the game's own word: %s)",
+            tostring(sellState.open), sellState.interacting == nil and "none to ask" or tostring(sellState.interacting)))
+        addKV(1, "Piles On The List", string.format("%d, worth %s (a batch: %d of at most %d, worth %s; %d without a verdict yet)",
+            sellState.rows, Copper(sellState.total), sellState.batch, sellState.batchSize,
+            Copper(sellState.worth), sellState.waiting))
+        if not sellInfo then
+            addKV(1, "This Copy", "not one for the list: it lies in no bag the toon carries")
+        else
+            local why = CaerdonSellList:GetReasonText(sellInfo.why)
+            if sellInfo.why == "status" then
+                why = string.format("%s (its status is \"%s\")", why, tostring(sellInfo.status))
+            elseif sellInfo.why == "waiting" then
+                why = string.format("%s (it waits for %s)", why, tostring(sellInfo.waitsFor))
+            end
+            addKV(1, "This Copy", sellInfo.listed and "one the list sells" or string.format("not on the list: %s", tostring(why)))
+            if sellInfo.rule then
+                addKV(1, "One To Sell By The Rule", string.format("%s (%s)", tostring(sellInfo.rule),
+                    tostring((CaerdonItem:GetSpareRuleText(sellInfo.rule)))))
+            end
+            if sellInfo.count then
+                addKV(1, "A Vendor Pays", string.format("%s for the pile of %d (%s each)", Copper(sellInfo.worth),
+                    sellInfo.count, Copper(sellInfo.price)))
+            end
+        end
+        addKV(1, "Sold This Session", string.format("%d piles in %d batches, for %s; the list was made %d times",
+            sellState.sold, sellState.batches, Copper(sellState.earned), sellState.builds))
+        addKV(1, "Sells Automatically", string.format("%s%s; %d batches this session were",
+            tostring(sellState.automatic),
+            sellState.automaticDone and ", and this visit's automatic sale is behind it" or "", sellState.automaticBatches))
+        local back = {}
+        for itemID in pairs(sellState.boughtBack) do
+            back[#back + 1] = itemID
+        end
+        table.sort(back)
+        addKV(1, "Sold Piles Followed In The Buyback", string.format("%d now; %d were bought back, %d pushed out by later sales (the hook on BuybackItem: %s)",
+            sellState.records, sellState.back, sellState.pushedOut, sellState.backHooked and "set" or "not set yet"))
+        addKV(1, "Bought Back, So Not Sold Automatically Again", #back > 0 and ("items " .. table.concat(back, ", ")) or "none")
+        if sellState.last then
+            addKV(1, "The Last Batch Of This Visit", string.format("%s: %d of %d sold for %s, %d left out as they had changed%s",
+                tostring(sellState.last.reason), sellState.last.sold, sellState.last.asked,
+                Copper(sellState.last.earned), sellState.last.skipped,
+                sellState.last.itemID and string.format(" (item %d)", sellState.last.itemID) or ""))
+        end
+    end
+
+    -- The mail list: whether the list at a mailbox would take this copy, for which toon and
+    -- why not, and what the module has done this session.
+    if CaerdonMailList and item.GetMailInfo then
+        local mailState = CaerdonMailList:GetDebugState()
+        local mailInfo = item:GetMailInfo()
+        addLine(0, "")
+        addLine(0, "[Mail List]")
+        addKV(1, "Opens By Itself At A Mailbox", string.format("%s%s", tostring(mailState.enabled),
+            mailState.dismissed and " (closed by the player during this visit)" or ""))
+        addKV(1, "A Mailbox Is Open", string.format("%s by the events, %s by the game's own word; %d opened this session",
+            tostring(mailState.open), mailState.interacting == nil and "none to ask" or tostring(mailState.interacting),
+            mailState.visit))
+        addKV(1, "The List Is Kept Up", string.format("%s (somebody wants it: %s; a window shows it: %s)",
+            tostring(mailState.looking), tostring(mailState.wanted), tostring(mailState.watched)))
+        -- A frame's place in words: nothing of it is secret out of combat, and what is, is left out.
+        local function Whole(value)
+            if value == nil or issecretvalue(value) or type(value) ~= "number" then
+                return "?"
+            end
+            return string.format("%.0f", value)
+        end
+        local function Where(facts)
+            if not facts then
+                return "not there"
+            end
+            return string.format("%s; strata %s, level %s; left %s, top %s, %s x %s; alpha %s, scale %s",
+                facts.visible and "on screen" or (facts.shown and "shown and not on screen: something above it is hidden" or "hidden"),
+                tostring(facts.strata), tostring(facts.level), Whole(facts.left), Whole(facts.top), Whole(facts.width),
+                Whole(facts.height), type(facts.alpha) == "number" and string.format("%.2f", facts.alpha) or "?",
+                type(facts.scale) == "number" and string.format("%.2f", facts.scale) or "?")
+        end
+        local windowState = NS.MailWindow and NS.MailWindow.GetDebugState and NS.MailWindow:GetDebugState() or nil
+        if windowState then
+            local place = windowState.saved
+            addKV(1, "The Window", windowState.window and Where(windowState.window) or "not made yet")
+            addKV(1, "The Window's Place", place and string.format("the player's, kept with the settings: %s to the screen's %s, %.0f / %.0f%s",
+                tostring(place[1]), tostring(place[2]), place[3], place[4], windowState.moved and " (dragged this session)" or "") or
+                (windowState.moved and "dragged this session, and not kept" or "where the addon puts it"))
+            addKV(1, "The Game's Mail Window", Where(windowState.mailFrame))
+            addKV(1, "A Letter That Is Read", Where(windowState.letter))
+        end
+        addKV(1, "Heard Of The Mailbox", #mailState.heard > 0 and string.format("%d, the oldest first", #mailState.heard) or "nothing yet")
+        for _, entry in ipairs(mailState.heard) do
+            addKV(2, string.format("%.1f s ago", entry.ago), entry.what)
+        end
+        addKV(1, "Piles On The List", string.format("%d for %d toons (%d would be sent, to %d toons; %d without a verdict yet; %d left off as spare)",
+            mailState.rows, mailState.groups, mailState.sendable, mailState.toons, mailState.waiting, mailState.left))
+        addKV(1, "Toons No Mail Goes To", string.format("%d with no name the game takes, %d stopped after a mail that failed",
+            mailState.blocked, mailState.stopped))
+        addKV(1, "Mails Automatically", string.format("%s%s; %d mailings this session were",
+            tostring(mailState.automatic),
+            mailState.automaticDone and ", and this visit's automatic mailing is behind it" or "", mailState.automaticRuns))
+        addKV(1, "This Visit's Automatic Mailing Held Back For Its Postage", mailState.held and
+            string.format("yes: %dc for %d piles is more than %.0f%% of the toon's %dc", mailState.held.postage, mailState.held.piles,
+                mailState.held.share * 100, mailState.held.money) or
+            string.format("no (%d this session were; the postage may come to %.0f%% of the toon's money)", mailState.heldBack,
+                mailState.automaticShare * 100))
+        local autoFailed = {}
+        for toon, reason in pairs(mailState.automaticFailed) do
+            autoFailed[#autoFailed + 1] = string.format("%s (%s)", tostring(toon), tostring(reason))
+        end
+        table.sort(autoFailed)
+        addKV(1, "An Automatic Mail Failed, So None Again This Session", #autoFailed > 0 and table.concat(autoFailed, ", ") or "none")
+        local went = {}
+        for toon, record in pairs(mailState.sentToons) do
+            went[#went + 1] = string.format("%s %d", tostring(toon), #record.rows)
+        end
+        table.sort(went)
+        addKV(1, "Piles That Went During This Visit", #went > 0 and table.concat(went, ", ") or "none")
+        if not mailInfo then
+            addKV(1, "This Copy", "not one for the list: it lies in no bag the toon carries")
+        else
+            local why = CaerdonMailList:GetReasonText(mailInfo.why)
+            if mailInfo.why == "status" then
+                why = string.format("%s (its status is \"%s\")", why, tostring(mailInfo.status))
+            elseif mailInfo.why == "waiting" then
+                why = string.format("%s (it waits for %s)", why, tostring(mailInfo.waitsFor))
+            end
+            addKV(1, "This Copy", mailInfo.listed and "one the list sends" or string.format("not on the list: %s", tostring(why)))
+            if mailInfo.rule then
+                addKV(1, "One To Send By The Rule", string.format("%s (%s)", tostring(mailInfo.rule),
+                    tostring((CaerdonItem:GetSpareRuleText(mailInfo.rule)))))
+            end
+            if mailInfo.candidates then
+                local names = {}
+                for _, candidate in ipairs(mailInfo.candidates) do
+                    names[#names + 1] = candidate.fact and string.format("%s (%s)", candidate.toon, candidate.fact) or candidate.toon
+                end
+                addKV(1, "The Toons Its Rule Names, The First First", #names > 0 and table.concat(names, ", ") or "none")
+            end
+            -- What the list as it stands does with the pile: made at a mailbox alone.
+            local copyState = mailInfo.listed and mailState.open and CaerdonMailList:GetCopyState(mailInfo.bag, mailInfo.slot) or nil
+            if copyState and copyState.left then
+                addKV(1, "On The List As It Stands", string.format("left off: %s",
+                    tostring(CaerdonMailList:GetReasonText(copyState.left))))
+            elseif copyState then
+                local name
+                if copyState.recipient then
+                    name = string.format("mailed as \"%s\" (%s)", tostring(copyState.recipient),
+                        copyState.how == "client" and "as the game lists the toon among the account's characters" or
+                        string.format("the name its records have: the game lists none of that name, and it was played within %d days",
+                            mailState.seenDays))
+                else
+                    name = string.format("not sent: %s", tostring(CaerdonMailList:GetBlockedText(copyState.blocked)))
+                end
+                addKV(1, "On The List As It Stands", string.format("for %s%s; %s%s", tostring(copyState.toon),
+                    copyState.chosen and " (the player's choice)" or "", name,
+                    copyState.stopped and string.format("; stopped for this visit: %s%s", tostring(copyState.stopped.reason),
+                        copyState.stopped.text and string.format(" (the game said: %s)", copyState.stopped.text) or "") or ""))
+            end
+        end
+        addKV(1, "Sent This Session", string.format("%d piles in %d mails, postage %dc; %d mails failed, %d piles were left out; the list was made %d times",
+            mailState.piles, mailState.mails, mailState.postage, mailState.failed, mailState.skipped, mailState.builds))
+        if mailState.sending then
+            addKV(1, "Mails Are Being Sent", string.format("at the step \"%s\"", tostring(mailState.state)))
+        end
+        if mailState.last then
+            local failed = {}
+            for _, entry in ipairs(mailState.last.failed or {}) do
+                failed[#failed + 1] = string.format("%s: %s%s", tostring(entry.toon), tostring(entry.reason),
+                    entry.text and string.format(" (the game said: %s)", entry.text) or "")
+            end
+            addKV(1, "The Last Mailing Of This Visit", string.format("%s: %d of %d sent in %d mails, postage %dc, %d left out%s%s%s%s",
+                tostring(mailState.last.reason), mailState.last.sent, mailState.last.asked, mailState.last.mails,
+                mailState.last.postage, mailState.last.skipped,
+                mailState.last.skippedText and string.format(" (the game said: %s)", mailState.last.skippedText) or "",
+                #failed > 0 and ("; not sent to " .. table.concat(failed, "; ")) or "",
+                mailState.last.leftAttached and "; piles were left in the unsent mail" or "",
+                mailState.last.automatic and "; begun by itself as the mailbox opened" or ""))
         end
     end
 

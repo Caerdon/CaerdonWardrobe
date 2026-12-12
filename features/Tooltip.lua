@@ -190,6 +190,9 @@ local function ShowItemTooltip(tooltip)
         -- a spare pile has a verdict of its own.
         local iconRow = false
         xpcall(function() iconRow = Tooltip:AddAuctionValue(tooltip, copyItem) == true end, geterrorhandler())
+        -- The item rule's line is of the copy where the rule keeps an amount of the item, and
+        -- is the auction line where the rule gave the copy that icon.
+        xpcall(function() Tooltip:AddItemRule(tooltip, copyItem, shownItem, iconRow) end, geterrorhandler())
         -- The plain prices, where the player asked for them on every item: added last
         -- (OnPricesDue), of this item.
         local build = Tooltip:GetPriceBuild(tooltip)
@@ -339,6 +342,9 @@ local ROW_ICONS = {
     later = { texture = "Interface\\WorldMap\\Gear_64Grey", file = 64, from = 6, to = 58 },
     has = { atlas = "UI-LFG-ReadyMark", texture = "Interface\\RaidFrame\\ReadyCheck-Ready" },
     unknown = { atlas = "UI-LFG-PendingMark", texture = "Interface\\RaidFrame\\ReadyCheck-Waiting" },
+    -- The player's own rule for an item (AddItemRule): the pin the client writes before a map
+    -- pin's link in chat (MAP_PIN_HYPERLINK), which is drawn for a line of text.
+    rule = { atlas = "Waypoint-MapPin-ChatIcon", texture = "Interface\\Buttons\\UI-CheckBox-Check" },
 }
 
 -- One of the row icons as text, with the space after it.
@@ -468,6 +474,12 @@ function TooltipMixin:AddIngredientUsers(tooltip, item)
 
     local status, info = item:GetIngredientStatus()
     if status ~= "send" or not info then
+        return
+    end
+    -- Nor for a copy the player's item rules keep: it has no mail icon to name toons for. Nor
+    -- for one they say to sell or to mail: its icon is the rule's, which has a row of its own.
+    local keepInfo = item.GetItemRuleInfo and item:GetItemRuleInfo() or nil
+    if keepInfo and (keepInfo.isKept or keepInfo.forced) then
         return
     end
 
@@ -708,6 +720,101 @@ function TooltipMixin:AddWeaponToTrain(tooltip, copyItem)
         format("%d/%d", info.rank, info.maxRank), 1, 1, 1, 1, 1, 1)
 end
 
+-- An item the player has a rule for (the Items page, CaerdonItemRules): one row that shows
+-- what the rule does with this copy, in the form every other row has (author decision: the
+-- icon the button shows, a word, and on the right the one fact; no sentence). The rule's own
+-- mark is a pin (ROW_ICONS.rule), which says "by your rule" wherever it stands:
+--   a copy the rule     the icon the rule gave it, as on the button, and at the right end the
+--   gives an icon       pin: the mail icon with the toon's name, green as a toon to send to;
+--                       the sellable icon's bag with "Sell". Before the pin what the rule
+--                       keeps back, where it keeps an amount: "All but 2 stacks (40)". A copy
+--                       with the auction icon has that icon's own row (AddAuctionValue), which
+--                       then ends in the pin, and no row here (hasAuctionRow).
+--   a copy the rule     no icon on the button, so the pin is the row's icon: pin, "Keep", and
+--   keeps               on the right, in gray, the amount it is part of ("2 stacks (40)").
+--   a copy the rule     the row the rule would have given it, all in gray, with why before
+--   does not reach      the pin: "bound" for a mail, "no buyer" for a sale. It is judged as
+--                       any item, and has its own icon and rows.
+--   a pile beyond the   the same row in gray, with ", not this pile" after the amount: it is
+--   amount under keep   judged as any item, and has its own icon and rows.
+--   a mail for a toon   the mark of a toon nothing is recorded of, with its name, in gray, and
+--   that is not known   the pin: the copy is kept.
+--   a mail's rule of    no row: it does nothing here
+--   another realm
+-- A tooltip of a link (a vendor's, an auction's, chat) has no row under keep with an amount,
+-- which is said of what the toon carries; under the others such a copy goes.
+-- Tooltip.ShowItemRule turns it off, and the pin on the auction icon's row with it.
+function TooltipMixin:ShowsItemRule()
+    local tooltipConfig = CaerdonWardrobeConfig and CaerdonWardrobeConfig.Tooltip
+    return not (tooltipConfig and tooltipConfig.ShowItemRule == false)
+end
+
+-- The pin as text, for the right end of a row: with no space after it.
+function TooltipMixin:GetRuleMark(size)
+    return (self:GetRowIcon("rule", size):gsub(" $", ""))
+end
+
+function TooltipMixin:AddItemRule(tooltip, copyItem, shownItem, hasAuctionRow)
+    if not self:ShowsItemRule() then
+        return
+    end
+    local item = copyItem or shownItem
+    if not item or item:IsItemEmpty() or not item.GetItemRuleInfo then
+        return
+    end
+    local info = item:GetItemRuleInfo()
+    if not info or info.standing == "elsewhere" then
+        return
+    end
+    -- What is kept of an amount is said of what the toon carries: a link's tooltip has no
+    -- row under "keep", which changes nothing for it. Under the others it is one that goes.
+    if info.amount and info.standing == "keep" and not copyItem then
+        return
+    end
+    local size = self:GetQuestRowIconSize(tooltip)
+    local gray = TOON_GRAY
+    local stackSize = info.amount and select(8, C_Item.GetItemInfo(item:GetItemID())) or nil
+
+    -- A copy that stays: the pin, "Keep", and the one fact in gray.
+    local function Kept(fact, dim)
+        tooltip:AddDoubleLine(self:GetRowIcon("rule", size) .. L["Keep"], fact or ROW_BLANK,
+            dim and gray[1] or 1, dim and gray[2] or 1, dim and gray[3] or 1, gray[1], gray[2], gray[3])
+    end
+    -- A copy the rule gave an icon: that icon, a word, and at the right end the pin, after
+    -- what the rule keeps back.
+    local function Goes(icon, word, colour)
+        local right = self:GetRuleMark(size)
+        if info.amount then
+            right = CaerdonItemRules:GetAmountText(info.amount, stackSize, info.rule) .. " " .. right
+        end
+        tooltip:AddDoubleLine(self:GetRowIcon(icon, size) .. word, right, colour[1], colour[2], colour[3],
+            gray[1], gray[2], gray[3])
+    end
+
+    if info.standing == "noToon" then
+        Goes("unknown", tostring(info.toon), gray)
+    elseif info.blocked then
+        local why = (info.blocked == "bound" and L["bound"] or L["no buyer"]) .. " " .. self:GetRuleMark(size)
+        local left = info.rule == "mail" and (self:GetRowIcon("send", size) .. tostring(info.toon)) or
+            (self:GetRowIcon("sellable", size) .. L["Sell"])
+        tooltip:AddDoubleLine(left, why, gray[1], gray[2], gray[3], gray[1], gray[2], gray[3])
+    elseif info.forced == "mail" then
+        Goes("send", tostring(info.toon), TOON_GREEN)
+    elseif info.forced == "sell" then
+        if hasAuctionRow then
+            return
+        end
+        local _, status = item:GetCaerdonStatus()
+        Goes((status == "auction" or status == "auctionGoods") and "auction" or "sellable", L["Sell"], { 1, 1, 1 })
+    elseif info.isKept then
+        -- Kept whole, or one of the piles that make up the amount that stays.
+        Kept(info.amount and CaerdonItemRules:GetAmountText(info.amount, stackSize, "keep") or nil)
+    else
+        -- A pile beyond the amount that is kept.
+        Kept(format(L["%s, not this pile"], CaerdonItemRules:GetAmountText(info.amount, stackSize, "keep")), true)
+    end
+end
+
 -- An item with the auction icon: what the icon goes by. The icon says the auction house pays
 -- enough more than a vendor, and not at what price, for how many, or how much more; all of
 -- that was in the export alone. One row, with the auction icon as on the button:
@@ -755,6 +862,12 @@ function TooltipMixin:AddAuctionValue(tooltip, copyItem)
     local gain = "+" .. MoneyText(info.profit)
     local right = info.vendorValue > 0 and format(L["%s over vendor"], gain) or format(L["%s profit"], gain)
     local size = self:GetQuestRowIconSize(tooltip)
+    -- A copy that has the icon by the player's own rule: this is the rule's row too, with
+    -- its pin at the right end (AddItemRule).
+    local rule = self:ShowsItemRule() and copyItem.GetItemRuleInfo and copyItem:GetItemRuleInfo() or nil
+    if rule and rule.forced == "sell" then
+        right = right .. " " .. self:GetRuleMark(size)
+    end
     tooltip:AddDoubleLine(self:GetRowIcon("auction", size) .. left, right, 1, 1, 1, 0.1, 1, 0.1)
     return true
 end

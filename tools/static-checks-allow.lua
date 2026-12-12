@@ -14,6 +14,7 @@ return {
         -- Key binding labels; the names are fixed by Bindings.xml.
         "BINDING_HEADER_CAERDON",
         "BINDING_NAME_CAERDONDEBUGHOVER",
+        "BINDING_NAME_CAERDONITEMRULE",
         "BINDING_NAME_COPYMOUSEOVERLINK",
         "BINDING_NAME_PRINTMOUSEOVERLINKDETAILS",
         -- Blizzard's /dump limit, raised around one dump and put back (CaerdonAPI).

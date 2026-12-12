@@ -127,6 +127,7 @@ function H.PlainRowIcons(text)
     Either("UI%-HUD%-UnitFrame%-Player%-CombatIcon", "Interface\\CharacterFrame\\UI%-StateIcon", "(swords)")
     Either("Auctioneer", "Interface\\MoneyFrame\\UI%-GoldIcon", "(auction)")
     Either(nil, "Interface\\Store\\category%-icon%-bag", "(sellable)")
+    Either("Waypoint%-MapPin%-ChatIcon", "Interface\\Buttons\\UI%-CheckBox%-Check", "(pin)")
     -- An icon the client names by a file's number: a profession's (profession 134400).
     text = text:gsub("|T(%d+):%d+:%d+[:%d]*|t", "(profession %1)")
     text = text:gsub("|TInterface\\Common\\spacer:1:1|t", "(nothing)")
@@ -159,5 +160,61 @@ function H.LoadAddon(client, addonName, folder, skip)
             end
         end
     end
+    if addonName == "CaerdonWardrobe" then
+        H.WatchVerdicts(client)
+    end
     return namespace, loaded
+end
+
+-- Every verdict the addon makes in a mocked client, in any scenario or fixture, is held
+-- against what it says of itself: one that is to sell or to send names the rule that made it
+-- so (the binding result's spareRule, one of CaerdonItem.lua's SPARE_RULES, whose status is
+-- the verdict's), and no other verdict names one. A verdict that does not is an error of the
+-- client's, which a scenario and a replay both report. So a new rule that makes an item one
+-- to sell is found by whichever scenario has such an item, without a check of its own.
+--
+-- The statuses a copy has for where it lies (GetCopyStatus) stand in front of the verdict
+-- that was made, which may have been one to sell: nothing is said of those.
+local COPY_STATUSES = { openable = true, locked = true, readable = true, refundable = true, canCombine = true,
+    readyToCombine = true, own = true }
+function H.WatchVerdicts(client)
+    local mixin = rawget(client.env, "CaerdonItemMixin")
+    local items = rawget(client.env, "CaerdonItem")
+    if type(mixin) ~= "table" or type(mixin.GetCaerdonStatus) ~= "function" or type(items) ~= "table" or
+        type(items.GetSpareRuleText) ~= "function" then
+        return
+    end
+    local said = {}
+    local function Hold(item, isReady, status, bindingStatus, bindingResult, transmogInfo, smallMark, ...)
+        if isReady and type(bindingResult) == "table" then
+            local rule = bindingResult.spareRule
+            local _, gives = items:GetSpareRuleText(rule)
+            local wants = nil
+            if status == "sellable" or status == "auction" or
+                (status == "quest" and (smallMark == "sellable" or smallMark == "auction")) then
+                wants = "sellable"
+            elseif status == "send" then
+                wants = "send"
+            end
+            local problem
+            if wants and gives ~= wants then
+                problem = ("a verdict to %s names %s as its rule"):format(wants,
+                    rule == nil and "nothing" or ("\"" .. tostring(rule) .. "\""))
+            elseif not wants and rule ~= nil and not COPY_STATUSES[status] then
+                problem = ("a verdict of \"%s\" names the rule \"%s\""):format(tostring(status), tostring(rule))
+            end
+            if problem then
+                problem = ("harness: item %s: %s"):format(tostring(item.GetItemID and item:GetItemID()), problem)
+                if not said[problem] then
+                    said[problem] = true
+                    client.errors[#client.errors + 1] = problem
+                end
+            end
+        end
+        return isReady, status, bindingStatus, bindingResult, transmogInfo, smallMark, ...
+    end
+    local original = mixin.GetCaerdonStatus
+    mixin.GetCaerdonStatus = function(item, ...)
+        return Hold(item, original(item, ...))
+    end
 end

@@ -239,6 +239,13 @@ end)
 
 T.RegisterEvent("MAIL_SHOW", function() mailOpen = true end)
 T.RegisterEvent("MAIL_CLOSED", function() mailOpen = false end)
+-- On WoW Forever a mailbox closes with no MAIL_CLOSED (seen there): the interaction manager's
+-- word of it, which the game's own mail window goes by in both clients, closes it as well.
+T.RegisterEvent("PLAYER_INTERACTION_MANAGER_FRAME_HIDE", function(_, kind)
+    if Enum.PlayerInteractionType and kind == Enum.PlayerInteractionType.MailInfo then
+        mailOpen = false
+    end
+end)
 
 ------------------------------------------------------------------------------------------
 -- The piles in the bags

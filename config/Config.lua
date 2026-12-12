@@ -168,7 +168,23 @@ function NS:OpenSettings()
 end
 
 SLASH_CAERDON1 = "/caerdon"
-SlashCmdList["CAERDON"] = function()
+SlashCmdList["CAERDON"] = function(message)
+    -- "/caerdon keep" or "items": the window with the item rules to drop items on, with the bags.
+    if type(message) == "string" and (message:lower():match("^%s*keep%s*$") or message:lower():match("^%s*items%s*$")) and
+        NS.ItemPicker then
+        NS.ItemPicker:Open()
+        return
+    end
+    -- "/caerdon sell": the list of what to sell, at a vendor (CaerdonSellWindow.lua).
+    if type(message) == "string" and message:lower():match("^%s*sell%s*$") and NS.SellWindow then
+        NS.SellWindow:Open()
+        return
+    end
+    -- "/caerdon mail": the list of what to mail, at a mailbox (CaerdonMailWindow.lua).
+    if type(message) == "string" and message:lower():match("^%s*mail%s*$") and NS.MailWindow then
+        NS.MailWindow:Open()
+        return
+    end
     NS:OpenSettings()
 end
 
@@ -243,6 +259,21 @@ function CaerdonWardrobeConfigMixin:OnEvent(event, ...)
         end
         if not CaerdonWardrobeConfig.Merchant.Filter then
             CaerdonWardrobeConfig.Merchant.Filter = CopyTable(NS:GetDefaultConfig().Merchant.Filter)
+        end
+        if CaerdonWardrobeConfig.Merchant.ShowSellList == nil then
+            CaerdonWardrobeConfig.Merchant.ShowSellList = NS:GetDefaultConfig().Merchant.ShowSellList
+        end
+        if CaerdonWardrobeConfig.Merchant.AutoSell == nil then
+            CaerdonWardrobeConfig.Merchant.AutoSell = NS:GetDefaultConfig().Merchant.AutoSell
+        end
+        if type(CaerdonWardrobeConfig.Mail) ~= "table" then
+            CaerdonWardrobeConfig.Mail = CopyTable(NS:GetDefaultConfig().Mail)
+        end
+        if CaerdonWardrobeConfig.Mail.ShowMailList == nil then
+            CaerdonWardrobeConfig.Mail.ShowMailList = NS:GetDefaultConfig().Mail.ShowMailList
+        end
+        if CaerdonWardrobeConfig.Mail.AutoSend == nil then
+            CaerdonWardrobeConfig.Mail.AutoSend = NS:GetDefaultConfig().Mail.AutoSend
         end
         if CaerdonWardrobeConfig.Icon.ShowUpgradeLevelDelta == nil then
             CaerdonWardrobeConfig.Icon.ShowUpgradeLevelDelta = NS:GetDefaultConfig().Icon.ShowUpgradeLevelDelta
@@ -338,6 +369,9 @@ function CaerdonWardrobeConfigMixin:OnEvent(event, ...)
         end
         if CaerdonWardrobeConfig.Tooltip.ShowToonsWithCopy == nil then
             CaerdonWardrobeConfig.Tooltip.ShowToonsWithCopy = NS:GetDefaultConfig().Tooltip.ShowToonsWithCopy
+        end
+        if CaerdonWardrobeConfig.Tooltip.ShowItemRule == nil then
+            CaerdonWardrobeConfig.Tooltip.ShowItemRule = NS:GetDefaultConfig().Tooltip.ShowItemRule
         end
         if CaerdonWardrobeConfig.Tooltip.ShowIngredientKeptFor == nil then
             CaerdonWardrobeConfig.Tooltip.ShowIngredientKeptFor = NS:GetDefaultConfig().Tooltip.ShowIngredientKeptFor
@@ -685,7 +719,20 @@ function NS:GetDefaultConfig()
             Filter = {
                 HideCollected = false,
                 SuppressLegionRemixHelperWarning = false
-            }
+            },
+            -- The list of what has the sell icon in the bags, with its button, opened with a
+            -- vendor's window (CaerdonSellList.lua).
+            ShowSellList = true,
+            -- A batch of that list sold as a vendor's window opens, with no click.
+            AutoSell = false
+        },
+
+        Mail = {
+            -- The list of what has the mail icon in the bags, by the toon each pile goes to,
+            -- with its buttons, opened with a mailbox (CaerdonMailList.lua).
+            ShowMailList = true,
+            -- That list mailed as a mailbox opens, with no click.
+            AutoSend = false
         },
 
         -- The addon's own columns in the auction house's lists (features/Auction.lua). The
@@ -726,6 +773,9 @@ function NS:GetDefaultConfig()
             -- The rows under an ingredient this toon keeps for a recipe of its own: for each
             -- profession the recipe.
             ShowIngredientKeptFor = true,
+            -- The row under an item the player has a rule for, which says the rule
+            -- (CaerdonItemRules.lua).
+            ShowItemRule = true,
             -- The rows that name the quests an item with the quest icon is for.
             ShowQuestNames = true,
             -- The row that says how many of it the toon has of what those quests take.

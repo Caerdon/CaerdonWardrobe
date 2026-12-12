@@ -499,6 +499,9 @@ local function EmptyTheAddonsCaches()
     CaerdonEquipment:InvalidateCaches()
     CaerdonQuestItems:InvalidateCaches()
     CaerdonQuestPiles:InvalidateCaches()
+    CaerdonItemRules:InvalidateCaches()
+    CaerdonSellList:InvalidateCaches()
+    CaerdonMailList:InvalidateCaches()
     CaerdonCrates:InvalidateCaches()
     CaerdonFoodDrink:InvalidateCaches()
     CaerdonProfessionTools:InvalidateCaches()
@@ -673,6 +676,11 @@ function Recorder.Record(request)
     -- a choice was made. With the recording and not the environment: a setting changes it.
     if type(CaerdonToonData) == "table" then
         recording.toonData = Copy(CaerdonToonData, MAX_DEPTH, recording.notes)
+    end
+    -- The player's item rules: an item that has one is judged another way. Not there until an item
+    -- was put on it.
+    if type(CaerdonItemRulesData) == "table" then
+        recording.itemRules = Copy(CaerdonItemRulesData, MAX_DEPTH, recording.notes)
     end
     recording.complete = complete and true or false
     if not complete and not recording.error then

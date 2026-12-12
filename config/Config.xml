@@ -41,4 +41,5 @@
 	<Include file="LayoutEditor.lua" />
 	<Include file="Display.lua" />
 	<Include file="Toons.lua" />
+	<Include file="Items.lua" />
 </Ui>

@@ -316,6 +316,10 @@ function H.StartRecordedClient(environment, recording, options)
     if recording.toonData ~= nil then
         rawset(client.env, "CaerdonToonData", DeepCopy(recording.toonData))
     end
+    -- The player's item rules: as they were recorded, and an empty one for a recording made
+    -- before there was a list or with nothing on it. The client has no such table until
+    -- something is kept, and the addon asks for it at every verdict.
+    rawset(client.env, "CaerdonItemRulesData", recording.itemRules ~= nil and DeepCopy(recording.itemRules) or {})
 
     H.LoadBlizzardBase(client)
     H.LoadAddon(client, "CaerdonWardrobe", options.addonDir or H.addonDir, options.skip)

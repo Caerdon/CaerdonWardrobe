@@ -287,6 +287,9 @@ local function StartSession(options)
         { GetCurrencyInfo = function() end }, { GetConduitInfo = function() end }
     -- The quest module's check after a run of quest events is one of the profile's functions.
     CaerdonQuestPiles = { InvalidateCaches = function() end, OnPilesChanged = function() end }
+    CaerdonItemRules = { InvalidateCaches = function() end, OnPilesChanged = function() end }
+    CaerdonSellList = { InvalidateCaches = function() end, BuildSellList = function() end }
+    CaerdonMailList = { InvalidateCaches = function() end, BuildMailList = function() end }
     CaerdonCrates = { InvalidateCaches = function() end, OnStockChanged = function() end }
     CaerdonQuestItems = { InvalidateCaches = function() end, CompareWithAnswers = function() end,
         CompareWithClient = function() end, CompareWithReputation = function() end,

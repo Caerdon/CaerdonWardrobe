@@ -146,6 +146,8 @@ return function(H, S)
         end)
         game:Set("GetMoney", function() return world.money end)
         game:Set("C_CurrencyInfo.GetCoinTextureString", function(amount) return amount .. "c" end)
+        -- The addon's own sell list opens with the merchant's window and writes what its rows bring.
+        game:Set("GetMoneyString", function(amount) return amount .. "c" end)
 
         -- The merchant: twelve buyback rows, the oldest first; a pile sold too many takes the
         -- oldest out.
@@ -628,6 +630,19 @@ return function(H, S)
             world.client:TickUntil(function() return not T.IsBusy() end, 10)
             Equal(world.sendCalls, calls, label .. "closed: nothing is sent once the mailbox is gone")
             Equal(#T.db.transfers.mails, 7, label .. "closed: and nothing recorded")
+            -- A mailbox that closes as WoW Forever's does, with the interaction manager's
+            -- word and no MAIL_CLOSED, is closed all the same.
+            world.Mailbox(true)
+            world.mailShown = false
+            world.client:Fire("PLAYER_INTERACTION_MANAGER_FRAME_HIDE", world.client.env.Enum.PlayerInteractionType.Merchant)
+            local before = world.Printed("open a mailbox first")
+            world.client:Fire("PLAYER_INTERACTION_MANAGER_FRAME_HIDE", world.client.env.Enum.PlayerInteractionType.MailInfo)
+            world.keyPress = true
+            T.MailCommand("Zzalt " .. SCRAP)
+            world.keyPress = false
+            world.client:TickUntil(function() return not T.IsBusy() end, 10)
+            Equal(world.Printed("open a mailbox first"), before + 1, label .. "closed: a mailbox closed by the game's own word alone is closed")
+            Equal(world.sendCalls, calls, label .. "closed: and nothing is sent after it")
             world.NoErrors(label .. "mail")
         end
     end

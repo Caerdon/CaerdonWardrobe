@@ -95,6 +95,48 @@ local QUEST_REPLACES = {
     own = true, ownPlus = true, other = true, otherPlus = true, otherNoLoot = true,
     lowSkill = true, lowSkillPlus = true, transform = true, train = true, ingredient = true,
 }
+
+-- The rules that make an item one to sell or to send, by the name a verdict carries
+-- (bindingResult.spareRule; GetCaerdonStatus, Spare): the status each gives, and why in a few
+-- words, as a row that lists such an item says it. A new rule of that kind gets a name here.
+local SPARE_RULES = {
+    gear = { status = "sellable", text = L["Gear that is no upgrade for you"] },
+    toy = { status = "sellable", text = L["A toy you already have"] },
+    junk = { status = "sellable", text = L["Fills a slot and does nothing there"] },
+    questDone = { status = "sellable", text = L["Its quests are done"] },
+    bag = { status = "sellable", text = L["A bag no bigger than the ones in use"] },
+    otherClass = { status = "sellable", text = L["For another class"] },
+    recipeKnown = { status = "sellable", text = L["A recipe you already know"] },
+    recipeSetAside = { status = "sellable", text = L["A recipe of a profession you set aside"] },
+    recipeOutOfReach = { status = "sellable", text = L["A recipe of a profession you do not have"] },
+    food = { status = "sellable", text = L["Food or drink you have outgrown"] },
+    potion = { status = "sellable", text = L["A potion you have outgrown"] },
+    bandage = { status = "sellable", text = L["A bandage you have outgrown"] },
+    ingredientOutgrown = { status = "sellable", text = L["An ingredient your recipes have outgrown"] },
+    questForToon = { status = "send", text = L["Another toon still hands it in"] },
+    taughtForToon = { status = "send", text = L["Another toon can learn it"] },
+    recipeForToon = { status = "send", text = L["Another toon can learn it"] },
+    ingredientForToon = { status = "send", text = L["Another toon's recipes take it"] },
+    -- The player's own word for the item (CaerdonItemRules), which comes before every rule.
+    itemRuleSell = { status = "sellable", text = L["Your item rule: sell or auction"] },
+    itemRuleMail = { status = "send", text = L["Your item rule: mail it to a toon"] },
+    -- No rule that changes a status: a bound piece with a look to learn that would be one to
+    -- sell with the look known keeps its star, and the list at a vendor takes it for this
+    -- (bindingResult.lookBySale; where a sale teaches the look).
+    lookBySale = { text = L["Selling it teaches its look"] },
+}
+-- The statuses of a look to learn.
+local LOOK_STATUSES = { own = true, ownPlus = true, other = true, otherPlus = true }
+
+-- A rule's name in words, nil for a name that is none. Second value: the status it gives.
+function CaerdonItem:GetSpareRuleText(rule)
+    local entry = rule and SPARE_RULES[rule]
+    if entry then
+        return entry.text, entry.status
+    end
+    return nil
+end
+
 local copySpellCache = {} -- item link -> combine facts of its use spell, see GetCopySpellFacts
 local copySpellLoads = {} -- spell ID -> "asked" or "answered": its data was asked for this session
 -- spell ID -> true: a kept verdict rests on whether the toon knows this spell (a class book, a
@@ -1508,6 +1550,137 @@ function CaerdonItemMixin:GetSlotQuestInfo()
     return CaerdonQuestItems:GetSlotQuestInfo(itemLocation:GetBagAndSlot())
 end
 
+-- What the player's item rules say of this item, and of this copy where it lies in a bag
+-- slot: nil for an item that has no rule. See CaerdonItemRules:GetItemInfo for the fields;
+-- isKept is whether this copy is one that is neither sold nor sent. Added here, where the
+-- copy is known:
+--   forced   "sell" or "mail": the copy goes the rule's way, whatever it would have been
+--   blocked  why it cannot: "bound" for a mail of a copy that is bound or binds when picked
+--            up, "noBuyer" for a sale of one that no vendor buys and the auction house does
+--            not pay enough for. The rule does not reach such a copy (author decision): it
+--            is neither forced nor kept, and is judged as though the item had no rule.
+function CaerdonItemMixin:GetItemRuleInfo()
+    local itemID = self:GetItemID()
+    if not itemID or not CaerdonItemRules:IsListed(itemID) then
+        return nil
+    end
+    local bag, slot
+    local itemLocation = self:GetItemLocation()
+    if itemLocation and itemLocation:IsBagAndSlot() then
+        bag, slot = itemLocation:GetBagAndSlot()
+    end
+    local info = CaerdonItemRules:GetItemInfo(itemID, bag, slot)
+    if not (info and info.wants) then
+        return info
+    end
+    if info.wants == "mail" then
+        if self:IsSoulbound() or self:GetBinding() == CaerdonItemBind.BindOnPickup then
+            info.blocked = "bound"
+        end
+    else
+        local sellPrice = select(11, C_Item.GetItemInfo(self:GetItemLink()))
+        if not (type(sellPrice) == "number" and sellPrice > 0) then
+            -- No vendor buys it: one to auction where the auction house pays, as the verdict
+            -- asks it for any item to sell.
+            local auctionInfo = CaerdonWardrobeConfig.Icon.ShowAuctionValue and not self:IsConsumableKeptFromAuction() and
+                self:GetAuctionValueInfo() or nil
+            if not (auctionInfo and auctionInfo.shouldAuction) then
+                info.blocked = "noBuyer"
+            end
+        end
+    end
+    if not info.blocked then
+        info.forced = info.wants
+    end
+    return info
+end
+
+-- What the sell list makes of this copy (CaerdonSellList.lua): whether it is one the list
+-- sells at a vendor, and why not. nil for a copy that lies in no bag the toon carries: the
+-- list sells from those alone. feature and locationInfo are GetCaerdonStatus'. See
+-- CaerdonSellList:JudgeCopy for the fields.
+function CaerdonItemMixin:GetSellInfo(feature, locationInfo)
+    local itemLocation = self:GetItemLocation()
+    if not (itemLocation and itemLocation:IsBagAndSlot()) then
+        return nil
+    end
+    local bag, slot = itemLocation:GetBagAndSlot()
+    if not CaerdonSellList:IsCarried(bag) then
+        return nil
+    end
+    local isReady, status, _, bindingResult, _, smallMark = self:GetCaerdonStatus(feature, locationInfo)
+    return CaerdonSellList:JudgeCopy(self, bag, slot, isReady, status, bindingResult, smallMark)
+end
+
+-- What the mail list makes of this copy (CaerdonMailList.lua): whether it is one the list
+-- sends from a mailbox, to which toons, and why not. nil for a copy that lies in no bag the
+-- toon carries: the list sends from those alone. feature and locationInfo are
+-- GetCaerdonStatus'. See CaerdonMailList:JudgeCopy for the fields.
+function CaerdonItemMixin:GetMailInfo(feature, locationInfo)
+    local itemLocation = self:GetItemLocation()
+    if not (itemLocation and itemLocation:IsBagAndSlot()) then
+        return nil
+    end
+    local bag, slot = itemLocation:GetBagAndSlot()
+    if not CaerdonMailList:IsCarried(bag) then
+        return nil
+    end
+    local isReady, status, _, bindingResult = self:GetCaerdonStatus(feature, locationInfo)
+    return CaerdonMailList:JudgeCopy(self, bag, slot, isReady, status, bindingResult)
+end
+
+-- The toons a copy with the mail icon is for, by the rule that gave it the icon (the
+-- verdict's spareRule), the one it goes to first (author decisions):
+--   an ingredient         the toons a recipe that takes it would give skill, the highest rank
+--                         of the profession first; then those it merely counts for, the same
+--                         way. A toon with two such professions stands by the better one.
+--   a quest's item        the toons that can hand it in now, the highest level first; then
+--                         those still below the level the quest asks for.
+--   a recipe              the toons that lack it and have no copy, those of the rank it asks
+--                         for first.
+--   a book or a rune      the toons that can learn it and have no copy, those that can now first.
+--   the player's own rule the rule's toon.
+-- Ties by name. The order is the one the tooltip's rows have, which read the same lists.
+--   { { toon = the name its records are filed under, fact = what a row says of it } ... }
+function CaerdonItemMixin:GetMailCandidates(rule, bindingResult)
+    local candidates, listed = {}, {}
+    local function Add(toon, fact)
+        if type(toon) == "string" and toon ~= "" and not listed[toon] then
+            listed[toon] = true
+            candidates[#candidates + 1] = { toon = toon, fact = fact }
+        end
+    end
+    if rule == "itemRuleMail" then
+        Add(type(bindingResult) == "table" and bindingResult.sendTo or nil)
+    elseif rule == "ingredientForToon" then
+        local info = self:GetIngredientInfo()
+        for _, toon in ipairs(info and info.wantedBy or {}) do
+            Add(toon.name, string.format("%s %s", tostring(toon.professionName), tostring(toon.rank)))
+        end
+    elseif rule == "questForToon" then
+        for _, toon in ipairs(self:GetQuestSendInfo() or {}) do
+            Add(toon.name, toon.level and string.format(L["level %d"], toon.level) or nil)
+        end
+    elseif rule == "recipeForToon" then
+        local info = self:GetRecipeOtherToonInfo()
+        for _, toons in ipairs(info and { info.missing, info.tooLow } or {}) do
+            for _, toon in ipairs(toons) do
+                if not toon.covered then
+                    Add(toon.name, string.format("%s %s", tostring(info.professionName), tostring(toon.rank)))
+                end
+            end
+        end
+    elseif rule == "taughtForToon" then
+        local info = self:GetLearnerInfo()
+        for _, names in ipairs(info and { info.now, info.later } or {}) do
+            for _, name in ipairs(names) do
+                Add(name)
+            end
+        end
+    end
+    return candidates
+end
+
 -- Food and drink: what kind it is and whether a better one is carried. nil for anything else.
 -- See CaerdonFoodDrink:GetItemInfo for the fields.
 function CaerdonItemMixin:GetFoodDrinkInfo()
@@ -2235,6 +2408,7 @@ end
 -- picking the icon colour but not for saying "sell this". Account-bound recipes are never
 -- called sellable: another toon on the account may learn them, and the saved data only covers
 -- this realm.
+-- Second value: which of those it is, as the verdict's rule (SPARE_RULES).
 function CaerdonItemMixin:GetUnneededRecipeStatus(bindingResult)
     if self:GetCaerdonItemType() ~= CaerdonItemType.Recipe then
         return nil
@@ -2252,7 +2426,7 @@ function CaerdonItemMixin:GetUnneededRecipeStatus(bindingResult)
                 if self:HasEnoughToSend(wanting, bindingResult) then
                     return nil
                 end
-                return "send"
+                return "send", "recipeForToon"
             end
             if noUse and (#otherToons.unknown > 0 or #otherToons.notInList > 0) then
                 -- A toon with the profession whose recipes were never recorded, or whose
@@ -2276,7 +2450,10 @@ function CaerdonItemMixin:GetUnneededRecipeStatus(bindingResult)
     if not sellPrice or sellPrice <= 0 then
         return nil
     end
-    return self:IsSellable() and "sellable" or nil
+    if not self:IsSellable() then
+        return nil
+    end
+    return "sellable", (alreadyKnown and "recipeKnown") or (noUse and "recipeSetAside") or "recipeOutOfReach"
 end
 
 -- Whether listing this item on the auction house beats vendoring it. Always returns the full
@@ -2324,13 +2501,36 @@ end
 --   an outgrown pile of potions or bandages beside piles that are kept (CaerdonFoodDrink):
 --     the outgrown piles, which are carried ones
 --   a pile that is both: the piles that are both
+-- And the piles that make up the amount the player's item rules keep of the item
+-- (CaerdonItemRules) are counted out of whichever it is, for every copy of the item: they are
+-- kept, and a copy beside them is judged on what is left.
 -- Returns the quantity; what it is, in words, for the export; and for spare piles a function
 -- that counts them again, for the stacks watched for a change (CaerdonAuctionValue).
 function CaerdonItemMixin:GetAuctionQuantity()
     local itemID = self:GetItemID()
     local itemLocation = self:GetItemLocation()
+    -- How many lie in the piles the item rules keep; among: of those piles, the ones to count.
+    local function KeptCount(among)
+        local count = 0
+        for _, pile in ipairs(itemID and CaerdonItemRules:GetKeptPiles(itemID) or {}) do
+            if not among or among(pile) then
+                count = count + pile.count
+            end
+        end
+        return count
+    end
+    local lessKept = KeptCount() > 0 and ", less what the item rules keep" or ""
+    local function Owned()
+        if lessKept == "" then
+            return CaerdonAuctionValue:GetOwnedQuantity(itemID), "everything owned"
+        end
+        local function Count()
+            return math.max(1, CaerdonAuctionValue:GetOwnedQuantity(itemID) - KeptCount())
+        end
+        return Count(), "everything owned" .. lessKept, Count
+    end
     if not (itemID and itemLocation and itemLocation:IsBagAndSlot()) then
-        return CaerdonAuctionValue:GetOwnedQuantity(itemID), "everything owned"
+        return Owned()
     end
     local bag, slot = itemLocation:GetBagAndSlot()
 
@@ -2350,20 +2550,23 @@ function CaerdonItemMixin:GetAuctionQuantity()
         local function Count()
             local count = 0
             for _, pile in ipairs(CaerdonFoodDrink:GetSparePotionPiles(itemID) or {}) do
-                if not need or CaerdonQuestPiles:IsLeftOver(itemID, need, pile.bag, pile.slot) then
+                if (not need or CaerdonQuestPiles:IsLeftOver(itemID, need, pile.bag, pile.slot)) and
+                    not CaerdonItemRules:KeyPart(itemID, pile.bag, pile.slot) then
                     count = count + pile.count
                 end
             end
             return math.max(1, count)
         end
-        return Count(), need and "the outgrown piles its quests leave over" or "the outgrown piles", Count
+        return Count(), (need and "the outgrown piles its quests leave over" or "the outgrown piles") .. lessKept, Count
     elseif need then
         local function Count()
-            return math.max(1, CaerdonQuestPiles:GetLeftOverCount(itemID, need) or 1)
+            return math.max(1, (CaerdonQuestPiles:GetLeftOverCount(itemID, need) or 1) - KeptCount(function(pile)
+                return CaerdonQuestPiles:IsLeftOver(itemID, need, pile.bag, pile.slot)
+            end))
         end
-        return Count(), "the piles its quests leave over", Count
+        return Count(), "the piles its quests leave over" .. lessKept, Count
     end
-    return CaerdonAuctionValue:GetOwnedQuantity(itemID), "everything owned"
+    return Owned()
 end
 
 function CaerdonItemMixin:IsCollectible()
@@ -2852,6 +3055,15 @@ local function StatusCacheKey(item, itemLink)
             key = key .. weaponPart
         end
     end
+    -- A pile in a slot that makes up the amount the player's item rules keep of its item is
+    -- never one to sell or to send, and another pile of the item is judged as before
+    -- (CaerdonItemRules.lua).
+    if itemLocation and itemLocation:IsBagAndSlot() then
+        local keepPart = CaerdonItemRules:KeyPart(item:GetItemID(), itemLocation:GetBagAndSlot())
+        if keepPart then
+            key = key .. keepPart
+        end
+    end
     -- A Waylaid Crate, and what the toon's crates take, where a copy that lies in no slot of
     -- the toon's is judged another way than one that does (CaerdonCrates.lua).
     local cratePart = CaerdonCrates:KeyPart(item:GetItemID(), itemLocation ~= nil and itemLocation:IsBagAndSlot())
@@ -2961,6 +3173,27 @@ function CaerdonItemMixin:GetCaerdonStatus(feature, locationInfo)
     local bindingStatus = bindingResult.bindingStatus
     local playerCanEquipItem = not bindingResult.unusableItem
     local playerCanEquipItem = not bindingResult.unusableItem
+
+    -- The player's item rules (CaerdonItemRules.lua): an item that is kept, or of one with an
+    -- amount the piles in the bags that make the amount up, is never one to sell or to send. Each rule
+    -- that would say so goes through Spare, which leaves the status as it was for a kept one:
+    -- the item shows what it would without that rule.
+    -- The rule that did say so is kept with the verdict (bindingResult.spareRule, one of
+    -- SPARE_RULES), for whatever lists the items to sell or to send and says why of each; for
+    -- a kept one the first rule that was held back (bindingResult.keptFrom).
+    local keepInfo = self:GetItemRuleInfo()
+    local isKept = keepInfo ~= nil and keepInfo.isKept == true
+    -- A copy the player's rule says to sell or to mail ("sell", "mail"): it is judged like
+    -- any other up to the quests, and then is what the rule says.
+    local forcedRule = keepInfo ~= nil and keepInfo.forced or nil
+    local function Spare(status, rule, before)
+        if isKept then
+            bindingResult.keptFrom = bindingResult.keptFrom or rule
+            return before
+        end
+        bindingResult.spareRule = rule
+        return status
+    end
 
     local itemName, itemLinkInfo, itemRarity, itemLevel, itemMinLevel, itemType, itemSubType, itemStackCount,
     itemEquipLoc, iconFileDataID, itemSellPrice, itemClassID, itemSubClassID, bindType, expacID, itemSetID,
@@ -3432,7 +3665,18 @@ function CaerdonItemMixin:GetCaerdonStatus(feature, locationInfo)
                 -- No exception for a piece that only has a level gain to show (the arrow for a
                 -- higher item level switched off): the player said item level alone is no
                 -- upgrade, so the piece is judged like any other that is none.
-                if mogStatus == "collected" and
+                -- A bound piece with a look to learn, where a sale teaches the look: it can go
+                -- nowhere but to a vendor, and going there is what teaches it. One that is no
+                -- upgrade and would be one to sell with its look known keeps its star and is
+                -- one for the list at a vendor (CaerdonSellList; author decision). Not a piece
+                -- bound to the account, which another toon can still have.
+                local lookBySale = LOOK_STATUSES[mogStatus] == true and bindingResult.upgradeStatus == nil and
+                    CaerdonAPI:IsLookLearnedBySale() and self:IsSoulbound()
+                if lookBySale then
+                    local binding = self:GetBinding()
+                    lookBySale = binding ~= CaerdonItemBind.BindOnAccount and binding ~= CaerdonItemBind.WarboundUntilEquip
+                end
+                if (mogStatus == "collected" or lookBySale) and
                     self:IsSellable() and
                     not isArtifactItem and
                     not isFishingPole and
@@ -3456,7 +3700,13 @@ function CaerdonItemMixin:GetCaerdonStatus(feature, locationInfo)
                     -- and its item level, which is all "better" goes by, says nothing of it.
                     -- Asked last, so only of a piece that would be marked.
                     not self:GetUnshownSpellID(linkTooltip) then
-                    mogStatus = "sellable"
+                    if not lookBySale then
+                        mogStatus = Spare("sellable", "gear", mogStatus)
+                    elseif isKept then
+                        bindingResult.keptFrom = bindingResult.keptFrom or "lookBySale"
+                    else
+                        bindingResult.lookBySale = true
+                    end
                 end
                 -- A weapon whose skill the toon has still to train, where none of that skill
                 -- is worn and this is the best of it in the bags and the bank, is the one to
@@ -3472,6 +3722,13 @@ function CaerdonItemMixin:GetCaerdonStatus(feature, locationInfo)
                     local weaponSkillInfo = self:GetWeaponSkillInfo()
                     if weaponSkillInfo and weaponSkillInfo.isKept then
                         mogStatus = weaponToTrain == "keep" and "collected" or "train"
+                    end
+                elseif bindingResult.lookBySale and weaponToTrain ~= "sell" and
+                    itemClassID == Enum.ItemClass.Weapon and not isProfessionTool then
+                    -- The weapon to train with is kept, star or not.
+                    local weaponSkillInfo = self:GetWeaponSkillInfo()
+                    if weaponSkillInfo and weaponSkillInfo.isKept then
+                        bindingResult.lookBySale = nil
                     end
                 end
             end
@@ -3560,7 +3817,7 @@ function CaerdonItemMixin:GetCaerdonStatus(feature, locationInfo)
         if toyInfo.needsItem then
             mogStatus = "own"
         else
-            mogStatus = "sellable"
+            mogStatus = Spare("sellable", "toy", mogStatus)
         end
     elseif tooltipData and tooltipData.canLearn then
         if bindingResult.skillTooLow then
@@ -3571,13 +3828,13 @@ function CaerdonItemMixin:GetCaerdonStatus(feature, locationInfo)
     end
 
     if (mogStatus == nil or mogStatus == "") and self:IsEquippableJunk(bindingResult) then
-        mogStatus = "sellable"
+        mogStatus = Spare("sellable", "junk", mogStatus)
     end
 
     -- A quest's item whose quests are all behind the toon, and that does nothing else.
     if questsOver and (mogStatus == nil or mogStatus == "" or mogStatus == "oldexpansion") and
         self:IsSpentQuestItem(bindingResult) then
-        mogStatus = questSendTo and "send" or "sellable"
+        mogStatus = Spare(questSendTo and "send" or "sellable", questSendTo and "questForToon" or "questDone", mogStatus)
     end
 
     -- Bags (ordinary, reagent and profession bags, quivers) against the toon's own bag slots: one that
@@ -3600,7 +3857,7 @@ function CaerdonItemMixin:GetCaerdonStatus(feature, locationInfo)
                 end
             elseif bagInfo.isSpare and CaerdonWardrobeConfig.Icon.ShowSpareBags ~= false and
                 itemSellPrice and itemSellPrice > 0 and self:IsSellable() then
-                mogStatus = "sellable"
+                mogStatus = Spare("sellable", "bag", mogStatus)
             end
         end
     end
@@ -3629,7 +3886,10 @@ function CaerdonItemMixin:GetCaerdonStatus(feature, locationInfo)
     if teachingAnswer then
         CaerdonLearners:NoteOwnAnswer(itemID, teachingAnswer, teachingSpell)
         if mogStatus == "collected" then
-            mogStatus = self:GetLearnerStatus(teachingAnswer, bindingResult) or mogStatus
+            local learnerStatus = self:GetLearnerStatus(teachingAnswer, bindingResult)
+            if learnerStatus then
+                mogStatus = Spare(learnerStatus, "taughtForToon", mogStatus)
+            end
         end
     end
 
@@ -3638,13 +3898,16 @@ function CaerdonItemMixin:GetCaerdonStatus(feature, locationInfo)
     -- below decides between the vendor and the auction house.
     if (mogStatus == nil or mogStatus == "" or mogStatus == "collected") and
         self:IsOtherClassConsumable(bindingResult) then
-        mogStatus = "sellable"
+        mogStatus = Spare("sellable", "otherClass", mogStatus)
     end
 
     -- Recipes this toon has no use for: one another toon can still learn gets the "send"
     -- icon, a known one nobody wants is sold or listed.
     if mogStatus == "collected" then
-        mogStatus = self:GetUnneededRecipeStatus(bindingResult) or mogStatus
+        local recipeStatus, recipeRule = self:GetUnneededRecipeStatus(bindingResult)
+        if recipeStatus then
+            mogStatus = Spare(recipeStatus, recipeRule, mogStatus)
+        end
     end
 
     -- Food and drink the toon has outgrown: a better one of the same kind is in the bags.
@@ -3652,7 +3915,7 @@ function CaerdonItemMixin:GetCaerdonStatus(feature, locationInfo)
         (mogStatus == nil or mogStatus == "" or mogStatus == "collected") then
         local foodDrinkInfo = self:GetFoodDrinkInfo()
         if foodDrinkInfo and foodDrinkInfo.isOutdated then
-            mogStatus = "sellable"
+            mogStatus = Spare("sellable", "food", mogStatus)
         end
     end
 
@@ -3664,7 +3927,7 @@ function CaerdonItemMixin:GetCaerdonStatus(feature, locationInfo)
         (mogStatus == nil or mogStatus == "" or mogStatus == "collected") then
         local potionInfo = self:GetPotionInfo()
         if potionInfo and potionInfo.isOutdated and potionInfo.ruleOn then
-            mogStatus = "sellable"
+            mogStatus = Spare("sellable", potionInfo.kind == "bandage" and "bandage" or "potion", mogStatus)
         end
     end
 
@@ -3675,7 +3938,13 @@ function CaerdonItemMixin:GetCaerdonStatus(feature, locationInfo)
     -- for the drawing (bindingResult.keptIcon).
     if mogStatus == nil or mogStatus == "" then
         local ingredientStatus, ingredientInfo = self:GetIngredientStatus()
-        mogStatus = ingredientStatus or mogStatus
+        if ingredientStatus == "send" then
+            mogStatus = Spare("send", "ingredientForToon", mogStatus)
+        elseif ingredientStatus == "sellable" then
+            mogStatus = Spare("sellable", "ingredientOutgrown", mogStatus)
+        else
+            mogStatus = ingredientStatus or mogStatus
+        end
         if ingredientStatus == "ingredient" and ingredientInfo.keptFor then
             bindingResult.keptIcon = CaerdonIngredients:GetProfessionIcon(ingredientInfo.keptFor[1].professionName)
         end
@@ -3720,6 +3989,21 @@ function CaerdonItemMixin:GetCaerdonStatus(feature, locationInfo)
         mogStatus = "quest"
     end
 
+    -- The player's own rule for the item (CaerdonItemRules): one to sell or to mail is that,
+    -- whatever it came out as, a quest's item, an upgrade and a look to learn included. It is
+    -- the player's word about this one item, and the rules above are the addon's guess about
+    -- every item. A sold one still goes to the auction house below where that pays more.
+    if forcedRule == "sell" then
+        mogStatus = "sellable"
+        starterMark = nil
+        bindingResult.spareRule = "itemRuleSell"
+    elseif forcedRule == "mail" then
+        mogStatus = "send"
+        starterMark = nil
+        bindingResult.spareRule = "itemRuleMail"
+        bindingResult.sendTo = keepInfo.toon
+    end
+
     -- Auction value replaces "sellable" (the item is still one to get rid of, the icon just says
     -- the auction house pays enough more than a vendor to list it) and marks trade goods that
     -- have no status of their own. Anything with another status keeps it.
@@ -3728,7 +4012,9 @@ function CaerdonItemMixin:GetCaerdonStatus(feature, locationInfo)
         -- A tool the toon's own recipes name (an enchanting rod) is not stock to list.
         -- Nor is an ingredient the toon keeps for its own recipes; where the player has the
         -- auction icon on those as well, the mark of a kept ingredient gives way to it.
-        local isPlainTradeGood = (mogStatus == nil or mogStatus == "" or mogStatus == "ingredient") and
+        -- Nor is what the player's item rules keep: kept is not for sale, at a vendor or here.
+        local isPlainTradeGood = not isKept and
+            (mogStatus == nil or mogStatus == "" or mogStatus == "ingredient") and
             (itemClassID == Enum.ItemClass.Tradegoods or isCraftingReagent) and
             self:GetProfessionToolInfo() == nil and not self:IsIngredientKeptFromAuction()
         -- A consumable is left as it came where the player wants no auction icon on those.
@@ -3746,7 +4032,7 @@ function CaerdonItemMixin:GetCaerdonStatus(feature, locationInfo)
     -- item came out as ("sellable", "auction") beside it for the small mark. One with a use or
     -- an equip effect came out as nothing and has the quest icon alone.
     local questMark = nil
-    if questRepeats then
+    if questRepeats and not forcedRule then
         if mogStatus == "sellable" or mogStatus == "auction" then
             questMark = mogStatus
             mogStatus = "quest"
@@ -3759,6 +4045,20 @@ function CaerdonItemMixin:GetCaerdonStatus(feature, locationInfo)
         -- Not ready, and nothing kept: the queue asks again, and the data is here by then.
         if CaerdonCounters.on then CaerdonCounters:Mark("look data not ready") end
         return false, "the Catalyst's answer", type(lookPending) == "string" and lookPending or nil
+    end
+
+    -- The rule that made it one to sell or to send stays with the verdict only where the
+    -- verdict is still that: a quest that takes the item, or the weapon to train with, came
+    -- after it.
+    if bindingResult.spareRule and not (mogStatus == "sellable" or mogStatus == "send" or mogStatus == "auction" or
+        questMark ~= nil) then
+        bindingResult.spareRule = nil
+    end
+
+    -- Nor is a piece one to sell for its look where the star is no longer the look's: a quest
+    -- takes the piece or it starts one, or the player's own rule spoke.
+    if bindingResult.lookBySale and (starterMark ~= nil or not LOOK_STATUSES[mogStatus]) then
+        bindingResult.lookBySale = nil
     end
 
     -- Everything up to here follows from the link and the toon, and is kept per link. What

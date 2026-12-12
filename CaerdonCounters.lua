@@ -652,6 +652,11 @@ function Counters:Attach()
     Probe("CaerdonAuctionValue", CaerdonAuctionValue, "OnBagsChanged")
     -- And the quest piles' look at the items with a plan, on every change in the bags or the bank.
     Probe("CaerdonQuestPiles", CaerdonQuestPiles, "OnPilesChanged")
+    Probe("CaerdonItemRules", CaerdonItemRules, "OnPilesChanged")
+    -- And the sell list made again, at a vendor, on every change in the bags and after every refresh.
+    Probe("CaerdonSellList", CaerdonSellList, "BuildSellList")
+    -- And the mail list, at a mailbox, the same way.
+    Probe("CaerdonMailList", CaerdonMailList, "BuildMailList")
     -- And the crates' plan, made again on every change in the bags or the bank once it was asked for.
     Probe("CaerdonCrates", CaerdonCrates, "OnStockChanged")
     -- What a run of quest events costs where it refreshes nothing: the answered quests judged again.

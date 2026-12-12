@@ -490,8 +490,18 @@ function CaerdonIngredients:GetRecordedUses(itemID)
     return uses
 end
 
+-- The toons an ingredient is for, the one it would be sent to first (author decision): those
+-- a recipe that takes it would give skill, the highest rank of the profession first; then
+-- those it merely counts for, the same way. Ties by name. The tooltip's rows and the mail
+-- list both read the list in this order.
 local function SortToons(a, b)
-    if a.name ~= b.name then
+    if a.givesSkill ~= b.givesSkill then
+        return a.givesSkill
+    end
+    local aRank, bRank = tonumber(a.rank) or 0, tonumber(b.rank) or 0
+    if aRank ~= bRank then
+        return aRank > bRank
+    elseif a.name ~= b.name then
         return a.name < b.name
     end
     return a.professionName < b.professionName

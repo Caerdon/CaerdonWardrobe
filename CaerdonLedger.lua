@@ -36,6 +36,7 @@ CaerdonLedger = {}
 --   bags = { [itemID] = count }, bank = { [itemID] = count }, mail = { [itemID] = count },
 --   asked = { [itemID] = true } the items the client is asked to count for this toon,
 --   mailSeen = time() of the mailbox's last reading, mailPartial = it showed only a part,
+--   seenAt = time() of the bags' last reading: when the toon was last played,
 --   sent = { [itemID] = { { count, at = time(), from = toon } ... } },
 -- }
 
@@ -147,6 +148,17 @@ function CaerdonLedger:GetHeld(toon, itemID)
     }
     held.covered = held.bags > 0 or held.bank > 0 or held.mail > 0 or held.sent > 0
     return held
+end
+
+-- When a toon of the realm was last played with the addon on, as time() had it then: nil for
+-- a toon the ledger has no record of, and for one not played since that was written down. The
+-- mail list sends nothing to a toon that was not seen lately (CaerdonMailList.lua): a toon
+-- that was deleted or renamed stays in the saved data, and its name may be a stranger's.
+function CaerdonLedger:GetSeenAt(toon)
+    local records = RealmRecords()
+    local record = records and records[toon]
+    local seenAt = type(record) == "table" and record.seenAt or nil
+    return type(seenAt) == "number" and seenAt or nil
 end
 
 -- A toon of the realm is one to send this item to, says the toon that is played: the item is
@@ -341,6 +353,8 @@ local function ReadBags()
         return
     end
     stats.bagReads = stats.bagReads + 1
+    -- The toon was played: when, for the others to go by (GetSeenAt).
+    record.seenAt = time()
     -- What lies in the bags and is counted is asked about from here on, so that it is
     -- followed into the bank.
     local seen = {}

@@ -395,16 +395,24 @@ function CaerdonWardrobeConfigIcons:Register()
     local otherToonLabelY = self:AddLabel("Show in:")
     self:AddAllNoneButtons(otherToonLabelY, self:AddCheckboxGrid(otherToonWindows))
     ---------------------------------------------------------------------------------------------
+    -- The mail list's window opens the page here.
+    self:AddAnchor("send")
     self:AddIconHeader({
         title = "For another toon to use",
         description = "Something another of your toons on this realm has a use for and this one does not: mail it. Hover over it for the toon's name. Shown in the windows chosen above for \"Learning for another toon\". For a recipe or an ingredient the other toon has to have opened its profession window once, so that its recipes are recorded. For a spell book or a rune it has to have been played once since any of your toons first came across the item. For a quest item of a faction this toon has set to Inactive it has to have been played once since its reputation is recorded (from this version on).",
         atlas = "ui-hud-minimap-mail-up",
         texture = "Interface\\MailFrame\\Mail-Icon"
     })
+    -- What is done with them, before which of them are marked: neither depends on the other.
+    self:AddLabel("Actions:")
+    self:AddCheckbox({ key = "showMailList", text = "List them at a mailbox, with buttons that mail them", tooltip = "Opens a list of the items in your bags that this icon is for whenever you open a mailbox, whether or not the icon is shown on them, each under the toon it goes to.\n\nA click mails them, up to 12 to a mail, each mail for the game's postage. Only to a toon the game lists among your characters, or one that was played with the addon in the last 30 days; a toon whose mail fails gets nothing more until you open the mailbox again.\n\nWhere several toons have a use for something, it goes to the one named first in its tooltip, and its row has a menu to pick another. \"Keep\" on a row puts the item on your Items page, and it is never marked to mail again.\n\nWith this off, /caerdon mail opens the list at a mailbox.", configSection = "Mail", configValue = "ShowMailList" })
+    self:AddCheckbox({ key = "autoSend", text = "Mail them at a mailbox automatically", tooltip = "Mails the items in your bags that this icon is for as you open a mailbox, with no click: everything the list's \"Send all\" would send then, once on each visit. What reaches your bags later in the visit waits for a click or the next mailbox.\n\nOnly to a toon the game lists among your characters. A toon whose automatic mail fails gets none again until you log out or reload; the list's button for it still works. Not where the postage of all of it would come to more than 5% of the toon's money: a toon with little money keeps it, and its list waits for a click.\n\nWith the list above on, it shows what went to whom. With it off, a chat line says what was mailed. A mail cannot be taken back: \"Keep\" an item on the list, or give it a rule on the Items page, before you switch this on.", configSection = "Mail", configValue = "AutoSend" })
+    self:AddLabel("Marked:")
     self:AddCheckbox({ key = "showRecipesForOtherToons", text = "Recipes, spell books and runes they have not learned", tooltip = "Marks a recipe this toon already knows or cannot learn when another of your toons on this realm has the profession and has not learned it. Marks a spell book or a rune this toon cannot learn or has learned when another of your toons can learn it, now or at a later level, and has no copy in its bags or its mailbox and none on its way. With this off, other toons are ignored: a recipe this toon knows and a rune of another class show as sellable.", configSection = "Icon", configValue = "ShowRecipesForOtherToons" })
     self:AddCheckbox({ key = "showIngredientsForOtherToons", text = "Ingredients this toon has no use for", tooltip = "Marks an ingredient that a recipe of another of your toons takes, when this toon keeps it for no recipe of its own. Which recipes a toon keeps materials for is chosen per profession on the Toons page. Never on something soulbound, something a quest of this toon's takes, or food kept for a hunter's pet.", configSection = "Icon", configValue = "ShowIngredientsForOtherToons" })
     self:AddCheckbox({ key = "showQuestItemsForOtherToons", text = "Quest items of a faction this toon is not working on", tooltip = "Marks a quest item whose only quests left are turn-ins for the reputation of factions this toon has moved to Inactive, when another of your toons on this realm is still working on one of those factions: it has met the faction and has not set it to Inactive, and it stands where the quest is still offered. A toon below the level the quest asks for counts too, as one it is for later. Never on something soulbound. With this off such an item shows as sellable.", configSection = "Icon", configValue = "ShowQuestItemsForOtherToons" })
     self:AddLabel("Which of your toons count, and which of a toon's professions, is on the Toons page: a profession a toon is not working on can be set aside there, and a toon you deleted removed.")
+    self:AddLabel("Your own rule for an item (Items page) comes before all of this.")
     -- The tooltip lines that name the toon the mail icon is for.
     local showLearners = self:AddCheckbox({ key = "showRecipeLearners", text = "Name the toons something is for in its tooltip", tooltip = "Adds a row for each of your other toons on this realm to the tooltip of a recipe that toon has the profession for and has not learned, of a spell book or a rune it can learn, now or at a later level, of an ingredient this toon has no use for and its recipes take, and of a quest item it would still hand in for a faction this toon is not working on. Also says when this toon already has a copy of something it could learn, which is why a second copy has no icon.", configSection = "Tooltip", configValue = "ShowRecipeLearners" })
     self:AddCheckbox({ key = "showToonsWithCopy", text = "Also the toons that already have a copy", tooltip = "Adds a row for each toon that could learn the recipe, book or rune and already has one, in its bags, bank or mailbox or on its way there. Those toons are why an item has no mail icon, or is not for them, so the rows are only of use to see what the icon went by.", configSection = "Tooltip", configValue = "ShowToonsWithCopy" }, { indent = 1, dependsOn = showLearners })
@@ -569,12 +577,18 @@ function CaerdonWardrobeConfigIcons:Register()
     end, { indent = 1, longest = PriceLinesNotice({ "Auctionator", "Daylight UI" }) })
 
     ---------------------------------------------------------------------------------------------
+    -- The sell list's window opens the page here.
+    self:AddAnchor("sellable")
     self:AddIconHeader({
         title = "Sellable",
         description = "Something this toon has no further use for and can sell to a vendor.",
         texture = "Interface\\Store\\category-icon-bag",
         coords = STORE_ICON_COORDS
     })
+    -- What is done with them, before where they are shown: neither depends on the other.
+    self:AddLabel("Actions:")
+    self:AddCheckbox({ key = "showSellList", text = "List them at a vendor, with a button that sells them", tooltip = "Opens a list of the items in your bags that this icon is for whenever you open a vendor's window, whether or not the icon is shown on them. Only this icon: nothing that is worth auctioning, and no quest item.\n\nA click sells up to 12 of them, as many as the vendor's buyback holds, so a sale can be taken back there. \"Keep\" on a row puts the item on your Items page, and it is never marked to sell again.\n\nWith this off, /caerdon sell opens the list at a vendor.", configSection = "Merchant", configValue = "ShowSellList" })
+    self:AddCheckbox({ key = "autoSell", text = "Sell them at a vendor automatically", tooltip = "Sells the items in your bags that this icon is for as you open a vendor's window, with no click: 12 at the most on each visit, as many as the vendor's buyback holds, so each can be bought back.\n\nWith the list above on, it shows what was sold, each with a button that buys it back. With it off, a chat line says what was sold, and the items are on the vendor's buyback tab.\n\nAn item you buy back is not sold automatically again until you log out or reload, and you are asked once whether to keep it from now on.", configSection = "Merchant", configValue = "AutoSell" })
     self:AddLabel("Show in:")
     self:AddCheckboxGrid({
         { key = "sellableInBankAndBags", text = "Bags and bank", tooltip = "Show the icon on items in your bags and bank.", configSection = "Icon", configSubsection = "ShowSellable", configValue = "BankAndBags" },
@@ -586,6 +600,7 @@ function CaerdonWardrobeConfigIcons:Register()
     self:AddCheckbox({ key = "showOutgrownIngredients", text = "Ingredients my recipes have outgrown", tooltip = "Shows the sellable icon on an ingredient that recipes of this toon's take when it keeps it for none of them. Which recipes it keeps materials for is chosen per profession on the Toons page; left alone, that is every recipe that would still give skill, and at the profession's highest rank the recipes it knows that are not gray. Each profession has to have been opened once so its recipes are recorded. Never on an ingredient no recipe of yours takes, one that another toon gets the mail icon for, or food kept for a hunter's pet.", configSection = "Icon", configValue = "ShowOutgrownIngredients" })
     self:AddCheckbox({ key = "showUnlearnableRecipes", text = "Soulbound recipes of a profession I do not have", tooltip = "Shows the sellable icon on a recipe that is bound to this toon and belongs to a profession it has not learned, once both of its primary profession slots are taken. Never while a slot is free, and never for cooking, first aid or fishing, which can always be learned. Switch this off if you keep such recipes for a change of profession.", configSection = "Icon", configValue = "ShowUnlearnableRecipes" })
     self:AddCheckbox({ key = "showSpareBags", text = "Bags no bigger than the ones I have equipped", tooltip = "Shows the sellable icon on a bag when every bag slot it fits is filled and it would improve none of them. Never while such a slot is empty, and never when the comparison is unclear, such as a herb bag against a reagent bag. A quiver is only marked when you have one of its kind equipped that is at least as big. Where the bank has bag slots of its own, an ordinary bag is never marked while there is a place for it there: a slot you bought that is empty or holds a smaller bag, or a slot you have not bought yet when the bag is as big as the smallest bag you wear.", configSection = "Icon", configValue = "ShowSpareBags" })
+    self:AddLabel("Your own rule for an item (Items page) comes before all of this.")
 
     ---------------------------------------------------------------------------------------------
     self:AddIconHeader({
@@ -626,6 +641,8 @@ function CaerdonWardrobeConfigIcons:Register()
     })
 
     self:FinishLayout()
+    -- For the sell list's window, whose Settings button opens this page.
+    NS.IconsPage = self
 end
 
 SettingsRegistrar:AddRegistrant(function() CaerdonWardrobeConfigIcons:Register() end)

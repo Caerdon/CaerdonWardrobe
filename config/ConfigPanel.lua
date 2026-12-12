@@ -225,6 +225,31 @@ function CaerdonWardrobeConfigPanelMixin:Init()
     -- The main page's category, registered by CaerdonWardrobeConfigMixin:OnLoad before any page.
     local category = NS.SettingsCategory
     local subcategory, layout = Settings.RegisterCanvasLayoutSubcategory(category, frame, self:GetTitle());
+    -- Kept for a page that is opened from outside the settings (the Items page's window).
+    self.category = subcategory
+end
+
+-- A place on the page that can be scrolled to from outside (ScrollTo): where the layout is
+-- now. A marker and not a number: parts above it may change their height while the game runs.
+function CaerdonWardrobeConfigPanelMixin:AddAnchor(name)
+    local marker = self.flow:CreateTexture(nil, "BACKGROUND")
+    marker:SetSize(1, 1)
+    marker:SetPoint("TOPLEFT", self.flow, "TOPLEFT", 0, self.nextPoint)
+    self.anchors = self.anchors or {}
+    self.anchors[name] = marker
+end
+
+-- Scrolls the page so that the place is at its top, as far as the page scrolls. False while
+-- the page has no place on screen yet.
+function CaerdonWardrobeConfigPanelMixin:ScrollTo(name)
+    local marker = self.anchors and self.anchors[name]
+    local top, at = self.scrollChild:GetTop(), marker and marker:GetTop()
+    if not (top and at) then
+        return false
+    end
+    local range = self.scrollFrame:GetVerticalScrollRange() or 0
+    self.scrollFrame:SetVerticalScroll(math.max(0, math.min(top - at, range)))
+    return true
 end
 
 -- Call after the last control: loads the values and gives the scroll child its real height.
