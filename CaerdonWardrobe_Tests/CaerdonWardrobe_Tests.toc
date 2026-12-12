@@ -32,6 +32,7 @@ Search.lua
 Teaches.lua
 Timing.lua
 ItemCache.lua
+Transfers.lua
 Plan.lua
 Plan.local.lua
 Commands.lua

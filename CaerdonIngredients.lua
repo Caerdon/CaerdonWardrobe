@@ -386,7 +386,7 @@ end
 
 local function BuildOthersIndex()
     local byItem = {}
-    local playerName = UnitName("player")
+    local playerName = CaerdonAPI:GetToonKey()
     local realm = CaerdonRecipe and CaerdonRecipe.GetRealmRecordedRecipes and CaerdonRecipe:GetRealmRecordedRecipes() or {}
     for toonName, professions in pairs(realm) do
         if toonName ~= playerName then

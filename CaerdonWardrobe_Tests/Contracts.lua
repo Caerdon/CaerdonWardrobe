@@ -1396,8 +1396,8 @@ T.Contract({
         end
 
         -- The entry a recorded list of the profession has for a recipe ID, with the toon whose
-        -- list it is: this toon's first.
-        local player = UnitName("player")
+        -- list it is: this toon's first (by what its records are filed under).
+        local player = CaerdonAPI:GetToonKey()
         local function Recorded(profession, recipeID)
             local found, of
             for toon, lists in pairs(recorded) do

@@ -2450,6 +2450,15 @@ function DebugFrameMixin:BuildClipboardPayload(item)
                     taken.fromEmpty and "taken" or "none"))
             end
         end
+        -- The toon's own key below it: both names where it has two.
+        local toonKey, toonFrom = CaerdonAPI:GetToonKey()
+        addKV(1, "Filed As", string.format("%s (%s)", toonKey and ("\"" .. tostring(toonKey) .. "\"") or "nothing yet", tostring(toonFrom)))
+        local named = CaerdonAPI:GetToonTakeOver()
+        if named then
+            addKV(1, "Records Under The First Name", named.problem and ("failed: " .. tostring(named.problem)) or
+                named.tables > 0 and string.format("%d saved tables' records of \"%s\" taken over", named.tables, tostring(named.from)) or
+                "none to take over")
+        end
     end
 
     addLine(0, "")
@@ -3196,7 +3205,7 @@ function DebugFrameMixin:BuildClipboardPayload(item)
         addLine(0, "[Ledger]")
         addKV(1, "Counts This Item", CaerdonLedger:IsTracked(countedID) and "yes" or
             "no (no recipe, and no toon of the realm has answered for it)")
-        local own = CaerdonLedger:GetHeld(UnitName("player"), countedID)
+        local own = CaerdonLedger:GetHeld(CaerdonAPI:GetToonKey(), countedID)
         addKV(1, "Of It With This Toon", own and string.format("%d in its bags, %d in its bank, %d in its mailbox, %d on its way (sent to it or bought)",
             own.bags, own.bank, own.mail, own.sent) or "no record")
         -- What a second copy's star goes by: asked of the client now, and of the record.

@@ -87,27 +87,21 @@ function CaerdonToons:GetDefaultMode()
     return FIRST_MODE
 end
 
--- Every saved table that is filed by realm and toon. Forgetting a toon walks these; a new
--- table of that kind belongs in the list.
-local REALM_TABLES = {
-    "CaerdonProfessionData",
-    "CaerdonRecipeData",
-    "CaerdonRefreshData",
-    "CaerdonLearnerData",
-    "CaerdonLedgerData",
-    "CaerdonToonData",
-}
+-- Every saved table that is filed by realm and toon (the list is CaerdonAPI's, which loads
+-- after this file: a new table of that kind belongs there). Forgetting a toon walks these.
+local NO_TABLES = {}
+local function RealmTables()
+    return CaerdonAPI and CaerdonAPI.GetToonTables and CaerdonAPI:GetToonTables() or NO_TABLES
+end
 
 local function RealmKey()
     return CaerdonAPI and CaerdonAPI.GetRealmKey and CaerdonAPI:GetRealmKey() or nil
 end
 
+-- What the played toon's records are filed under (CaerdonAPI:GetToonKey: its name, both of
+-- them where it has two), nil while the client has no name for it.
 local function PlayerName()
-    local name = UnitName("player")
-    if type(name) ~= "string" or name == "" or name == UNKNOWNOBJECT then
-        return nil
-    end
-    return name
+    return CaerdonAPI and CaerdonAPI.GetToonKey and CaerdonAPI:GetToonKey() or nil
 end
 
 -- A saved table's toons of this realm, or nil. Not created by a read.
@@ -335,7 +329,8 @@ local function SavedProfessions(toonProfessions)
 end
 
 -- Every toon of the realm that some saved table has a record of, the played one first, the
--- others by name:
+-- others by name (name: what its records are filed under and what it is called, both names
+-- where it has two):
 --   { { name, isPlayer,
 --       professions = { { name, rank (nil where it has none of its own), mode, counts,
 --                         choice = the mode chosen for it, nil where it goes by the default,
@@ -355,7 +350,7 @@ function CaerdonToons:GetToons()
         end
         return toon
     end
-    for _, tableName in ipairs(REALM_TABLES) do
+    for _, tableName in ipairs(RealmTables()) do
         for toonName, record in pairs(RealmRecords(tableName) or {}) do
             if type(toonName) == "string" and type(record) == "table" then
                 local toon = Toon(toonName)
@@ -414,7 +409,7 @@ function CaerdonToons:Forget(toonName)
         return 0
     end
     local removed = 0
-    for _, tableName in ipairs(REALM_TABLES) do
+    for _, tableName in ipairs(RealmTables()) do
         local records = RealmRecords(tableName)
         if records and records[toonName] ~= nil then
             records[toonName] = nil

@@ -1716,8 +1716,8 @@ end
 -- Second, and kept beside it (chosenGearSetFor): what the toon played as the set was put on
 -- (PlayedKey), nil for a set noted before that was kept. playedKey: that, with a set to keep.
 local function ChosenGearSet(set, playedKey)
-    local realm, toon = CaerdonAPI:GetRealmKey(), UnitName("player")
-    if not realm or not toon or toon == UNKNOWNOBJECT then
+    local realm, toon = CaerdonAPI:GetRealmKey(), (CaerdonAPI:GetToonKey())
+    if not realm or not toon then
         return nil
     end
     if set == nil then

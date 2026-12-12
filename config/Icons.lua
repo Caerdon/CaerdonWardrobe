@@ -203,8 +203,8 @@ function CaerdonWardrobeConfigIcons:AddLoadoutList(dependsOn)
             return rows
         end,
         header = function(count, rows)
-            local name = UnitName("player")
-            local known = name ~= nil and name ~= UNKNOWNOBJECT
+            local name = CaerdonAPI:GetToonKey()
+            local known = name ~= nil
             if count == 0 then
                 return (known and name or "This character") ..
                     " has no gear sets. One you save in the character window can be scored on a Pawn scale of its own here."

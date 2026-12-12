@@ -223,7 +223,9 @@ local function WholeWord(name)
 end
 
 -- The client names a realm in more than one way (GetRealmName's is not the one UnitName
--- returns beside the name), so every form a recording holds is collected.
+-- returns beside the name), so every form a recording holds is collected. On WoW Forever
+-- UnitName's second value is the toon's second name and no realm; it is replaced the same
+-- way, so a fixture of that client has a toon "Toon1" with the second name "Realm".
 local REALM_ANSWERS = { GetRealmName = 1, GetNormalizedRealmName = 1, UnitName = 2, UnitFullName = 2 }
 local TOON_ANSWERS = { UnitName = 1, UnitFullName = 1 }
 

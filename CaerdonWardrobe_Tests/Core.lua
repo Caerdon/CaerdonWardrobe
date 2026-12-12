@@ -222,6 +222,7 @@ local function NewDB()
         switches = {},  -- what the tests changed for a while and have to put back
         recordings = { list = {}, environments = {} }, -- the client's answers behind a verdict, for the offline harness
         itemCache = {}, -- how long item data stayed in the client's cache, as measured by /cwtest cache
+        transfers = {}, -- sales and mails made from code, and the buyback rows at each merchant (/cwtest sell, /cwtest mail)
     }
 end
 

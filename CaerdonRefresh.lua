@@ -416,13 +416,15 @@ local function RealmAndToon()
     -- By the realm's key (CaerdonAPI:GetRealmKey: the realm's name, or the server's number
     -- where the client gives no name). This file is also run by itself (the harness), with
     -- no CaerdonAPI: the realm's name then, as it was.
-    local realm
+    -- The toon the same way: by its key there (both names where it has two), by its name here.
+    local realm, toon
     if CaerdonAPI and CaerdonAPI.GetRealmKey then
         realm = CaerdonAPI:GetRealmKey()
+        toon = CaerdonAPI:GetToonKey()
     else
         realm = GetRealmName()
+        toon = UnitName("player")
     end
-    local toon = UnitName("player")
     if not realm or not toon or toon == UNKNOWNOBJECT then
         return nil, nil
     end

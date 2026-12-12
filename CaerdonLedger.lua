@@ -82,12 +82,10 @@ local function RealmKey()
     return CaerdonAPI and CaerdonAPI.GetRealmKey and CaerdonAPI:GetRealmKey() or nil
 end
 
+-- What the played toon's records are filed under (CaerdonAPI:GetToonKey: its name, both of
+-- them where it has two), nil while the client has no name for it.
 local function ToonName()
-    local name = UnitName("player")
-    if type(name) ~= "string" or name == "" or name == UNKNOWNOBJECT then
-        return nil
-    end
-    return name
+    return CaerdonAPI and CaerdonAPI.GetToonKey and CaerdonAPI:GetToonKey() or nil
 end
 
 local function RealmRecords()
@@ -464,19 +462,35 @@ end
 
 -- The realm's toon a typed recipient stands for ("qwyrm", "Qwyrm-Farrealm"), or nil. Only a
 -- toon with a record: one that has been played since the ledger was there.
+-- Where toons have two names (WoW Forever) a record is filed under both, and one from before
+-- that under the first alone until its toon is played. So: the toon of both names typed;
+-- else the one toon of that first name, where what was typed after it is no other toon's
+-- second name (a realm on retail, the second name of a record filed under the first, or
+-- nothing).
 local function FindToon(recipient)
     if type(recipient) ~= "string" then
         return nil
     end
-    local name = recipient:match("^%s*([^%-%s]+)") or ""
-    local lower = name:lower()
+    local first, rest = recipient:match("^%s*([^%-%s]+)[%-%s]*(.-)%s*$")
+    if not first then
+        return nil
+    end
+    local lowerFirst, lowerRest = first:lower(), rest:lower()
     local own = ToonName()
+    local found, count = nil, 0
     for toon in pairs(RealmRecords() or {}) do
-        if toon ~= own and (toon == name or toon:lower() == lower) then
-            return toon
+        if type(toon) == "string" and toon ~= own then
+            local toonFirst, toonSecond = toon:match("^(%S+)%s+(.+)$")
+            if (toonFirst or toon):lower() == lowerFirst then
+                if toonSecond and toonSecond:lower() == lowerRest then
+                    return toon
+                elseif not toonSecond or lowerRest == "" then
+                    found, count = toon, count + 1
+                end
+            end
         end
     end
-    return nil
+    return count == 1 and found or nil
 end
 
 -- What the mail being sent holds, read when it is handed to the client; noted for the

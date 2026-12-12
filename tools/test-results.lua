@@ -7,7 +7,7 @@
 -- install folders. --file reads one saved variables file instead.
 --
 -- Sections (all of them when none is named): sessions, contracts, verdicts, snapshot,
--- timing, counters, journal, probes, questsources, questoffers, sources, search, teaches, traces, sightings, cache, integrations, rotation, errors. "detail" adds
+-- timing, counters, journal, probes, questsources, questoffers, sources, search, teaches, traces, sightings, cache, integrations, rotation, transfers, errors. "detail" adds
 -- every contract's stored detail, and
 -- "contract:<id>" prints one contract in full.
 --
@@ -1571,6 +1571,129 @@ local function printRotation(db)
     end
 end
 
+-- Sales and mails made from code (/cwtest sell, /cwtest mail), and the buyback rows at each
+-- merchant beside what the last one left.
+local function printTransfers(db, withDetail)
+    local store = db.transfers or {}
+    local sells, mails, buyback = store.sells or {}, store.mails or {}, store.buyback or {}
+    if #sells == 0 and #mails == 0 and #buyback == 0 and not next(store.names or {}) then
+        return
+    end
+    local function events(record, indent)
+        for _, entry in ipairs(record.events or {}) do
+            print(("%s%6d ms  %s%s"):format(indent, entry.ms or 0, tostring(entry.event),
+                entry.args and ("  " .. plainText(inline(entry.args))) or ""))
+        end
+    end
+    local function named(names, row)
+        local itemID, count = tostring(row):match("^(%d+):(%d+)$")
+        return ("%s x%s"):format(tostring(names and names[itemID] or ("item " .. tostring(itemID))), tostring(count))
+    end
+    print("  Sales and mails made from code:")
+    for _, run in ipairs(sells) do
+        print(("    %s  %s  %s  at %s: sold %d of %d, %s%s"):format(when(run.at), tostring(run.build), tostring(run.toon),
+            tostring(run.merchant), run.sold or 0, run.asked or 0,
+            run.how == "direct" and "the first call with the command's key press behind it" or "no click behind any call",
+            run.stopped and ("; stopped: " .. run.stopped) or ""))
+        for _, sale in ipairs(run.sales or {}) do
+            local parts = { ("      %2d. %s: %s"):format(sale.index or 0, named(run.names, (sale.itemID or 0) .. ":" .. (sale.count or 0)),
+                tostring(sale.result)) }
+            if sale.result == "sold" then
+                parts[#parts + 1] = ("%s ms, %s copper, rows %s -> %s"):format(figure(sale.ms), figure(sale.gained),
+                    figure(sale.countBefore), figure(sale.countAfter))
+            end
+            for _, entry in ipairs(sale.come or {}) do
+                parts[#parts + 1] = "new at row " .. tostring(entry.at)
+            end
+            -- Alike is told from the rows before where the record does not say it (a record
+            -- from before the probe did): the rows after, with the one that went put back.
+            local likeIt = {}
+            for _, row in pairs(sale.rows or {}) do
+                likeIt[row] = (likeIt[row] or 0) + 1
+            end
+            for _, entry in ipairs(sale.gone or {}) do
+                local alike = entry.alike or ((likeIt[entry.row] or 0) + 1)
+                if alike > 1 then
+                    parts[#parts + 1] = ("GONE: %s, one of %d rows alike (which of them is not told)"):format(
+                        named(run.names, entry.row), alike)
+                else
+                    parts[#parts + 1] = ("GONE from row %s: %s"):format(tostring(entry.at), named(run.names, entry.row))
+                end
+            end
+            if sale.forbiddenCall then parts[#parts + 1] = "refused: " .. tostring(sale.forbiddenCall) end
+            if sale.errorText then parts[#parts + 1] = "the game said: " .. plainText(sale.errorText) end
+            if sale.callErrors then parts[#parts + 1] = "error: " .. plainText(inline(sale.callErrors)) end
+            print(table.concat(parts, ", "))
+            if withDetail or sale.result ~= "sold" then
+                events(sale, "          ")
+                for index, line in ipairs(sale.slotLines or {}) do
+                    print(("          line %d (type %s): %s"):format(index, tostring(line.type), plainText(line.text)))
+                end
+            end
+            if withDetail and sale.rows then
+                local rows = {}
+                for _, index in ipairs(sortedKeys(sale.rows)) do
+                    rows[#rows + 1] = ("%s=%s"):format(tostring(index), named(run.names, sale.rows[index]))
+                end
+                print("          rows: " .. table.concat(rows, "; "))
+            end
+        end
+    end
+    for _, record in ipairs(mails) do
+        local steps = record.steps or {}
+        print(("    %s  %s  %s -> %s: %s x%s: %s%s"):format(when(record.at), tostring(record.build), tostring(record.toon),
+            tostring(record.target), tostring(record.name or record.itemID), tostring(record.count), tostring(record.result),
+            record.confirmed and " AFTER THE GAME'S CONFIRMATION" or ""))
+        print(("      %s; picked up %s, attached %s, send called %s; postage %s; the Send tab %s"):format(
+            record.how == "direct" and "the calls with the command's key press behind them" or "no click behind any call",
+            tostring(steps.pickup), tostring(steps.attach), tostring(steps.send), figure(record.postage),
+            record.sendTabShown and "was shown" or "was not shown"))
+        if record.nameBy then
+            print(("      the name: %s"):format(record.nameBy == "client" and "as the client lists it among the account's characters"
+                or record.nameBy == "typed" and "the second name as typed, the client listing none of the account for the toon"
+                or "the addon's record of the toon"))
+        end
+        print(("      the toon: %d of the addon's saved tables have it; a friend: %s; this toon in a guild: %s; mails sent to it before: %s (%s this session)"):format(
+            record.targetRecords or 0, tostring(record.friend), tostring(record.inGuild), figure(record.sentBefore),
+            figure(record.sentBeforeThisSession)))
+        local marks = {}
+        for _, mark in ipairs({ "confirm", "sent", "failed", "forbidden", "cancelled" }) do
+            if record[mark] then marks[#marks + 1] = ("%s at %s ms"):format(mark, figure(record[mark])) end
+        end
+        if record.answeredMs then marks[#marks + 1] = ("the wait for the answer ended at %s ms"):format(figure(record.answeredMs)) end
+        if record.forbiddenCall then marks[#marks + 1] = "refused: " .. tostring(record.forbiddenCall) end
+        if record.errorText then marks[#marks + 1] = "the game said: " .. plainText(record.errorText) end
+        if record.callErrors then marks[#marks + 1] = "error: " .. plainText(inline(record.callErrors)) end
+        if record.detached then marks[#marks + 1] = "the pile was taken back from the unsent mail" end
+        if record.leftAttached then marks[#marks + 1] = "the pile was left on the unsent mail" end
+        if #marks > 0 then print("      " .. table.concat(marks, "; ")) end
+        if withDetail or record.result ~= "sent" or record.confirmed then
+            events(record, "          ")
+        end
+    end
+    for _, toon in ipairs(sortedKeys(store.names)) do
+        local names = store.names[toon]
+        print(("    Names, %s  %s  %s:"):format(when(names.at), tostring(names.build), tostring(toon)))
+        print(("      UnitName: %s; UnitNameUnmodified: %s; UnitFullName: %s; GetRealmName: \"%s\"; regional unique names: %s"):format(
+            inline(names.unitName or {}), inline(names.unmodified or {}), inline(names.fullName or {}),
+            tostring(names.realmName), tostring(names.regionalUnique)))
+        for _, first in ipairs(sortedKeys(names.account)) do
+            local listed = names.account[first]
+            print(("      %s: %s"):format(tostring(first), #listed > 0 and ("the client lists " .. table.concat(listed, ", "))
+                or "the client lists none of the account"))
+        end
+    end
+    if #buyback > 0 then
+        print("    The buyback rows as a merchant's window opened, beside what the last one left:")
+        for _, seen in ipairs(buyback) do
+            print(("      %s  %s  %s: %s rows, %s left %s s before at %s: %s%s"):format(when(seen.at), tostring(seen.build),
+                tostring(seen.merchant), figure(seen.count), figure(seen.lastCount), figure(seen.seconds),
+                tostring(seen.lastMerchant), seen.same and "the same rows" or "NOT the same rows",
+                seen.sameSession and "" or " (a reload or a login between)"))
+        end
+    end
+end
+
 local function printErrors(db)
     if #(db.errors or {}) == 0 then
         return
@@ -1617,6 +1740,7 @@ for _, file in ipairs(files) do
             if wants("cache") then printItemCache(db) end
             if wants("integrations") then printIntegrations(db) end
             if wants("rotation") then printRotation(db) end
+            if wants("transfers") then printTransfers(db, sections.detail) end
             if wants("errors") then printErrors(db) end
         end
     end

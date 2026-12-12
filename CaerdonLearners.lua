@@ -52,12 +52,10 @@ local function RealmKey()
     return CaerdonAPI and CaerdonAPI.GetRealmKey and CaerdonAPI:GetRealmKey() or nil
 end
 
+-- What the played toon's records are filed under (CaerdonAPI:GetToonKey: its name, both of
+-- them where it has two), nil while the client has no name for it.
 local function ToonName()
-    local name = UnitName("player")
-    if type(name) ~= "string" or name == "" or name == UNKNOWNOBJECT then
-        return nil
-    end
-    return name
+    return CaerdonAPI and CaerdonAPI.GetToonKey and CaerdonAPI:GetToonKey() or nil
 end
 
 -- The realm's toons with a record, or nil. Not created by a read.

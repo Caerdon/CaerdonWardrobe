@@ -9,8 +9,9 @@ local function EnsureVariables()
     -- CaerdonRecipeData = {}
     -- CaerdonProfessionData = {}
 
-    -- Initialize per-character table for known recipes
-    local playerName = UnitName("player")
+    -- Initialize per-character table for known recipes, filed under the toon's key (both
+    -- names where it has two; its name while the client can say no more).
+    local playerName = CaerdonAPI:GetToonKey() or UnitName("player")
     -- The realm's key, and "" while the client can name none yet: what is filed there is
     -- taken over when it can (CaerdonAPI:GetRealmKey).
     local realmName = CaerdonAPI:GetRealmKey() or ""
@@ -953,7 +954,7 @@ function CaerdonRecipe:GetOtherToonRecipeInfo(item)
     -- By the realm's key, as everything saved by realm and toon is filed (the realm's name
     -- is an empty text on WoW Forever).
     local realmName = CaerdonAPI:GetRealmKey() or ""
-    local playerName = UnitName("player")
+    local playerName = CaerdonAPI:GetToonKey()
     local realmProfessions = CaerdonProfessionData and CaerdonProfessionData[realmName]
     if type(realmProfessions) ~= "table" then
         return nil

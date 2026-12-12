@@ -516,7 +516,9 @@ end
 -- Not safe against one case: a toon made since, with the name of an older toon on another
 -- realm that is the only one of that name in the saved data. That realm's records are then
 -- taken for this server's.
-local function TakeOverRealmData(key, toon)
+-- toon: the name the old records are under, which is the first; full: what the toon is filed
+-- under now where that is more (both names), for what was filed under "" since.
+local function TakeOverRealmData(key, toon, full)
     local report = { toons = 0, fromEmpty = false, candidates = 0 }
     local oldKeys = {}
     for _, name in ipairs(REALM_TABLES) do
@@ -539,6 +541,14 @@ local function TakeOverRealmData(key, toon)
                 Adopt(saved, key, toon, unnamed[toon])
                 unnamed[toon] = nil
                 if next(unnamed) == nil then
+                    saved[""] = nil
+                end
+                report.fromEmpty = true
+            end
+            if full and full ~= toon and type(saved[""]) == "table" and type(saved[""][full]) == "table" then
+                Adopt(saved, key, full, saved[""][full])
+                saved[""][full] = nil
+                if next(saved[""]) == nil then
                     saved[""] = nil
                 end
                 report.fromEmpty = true
@@ -581,11 +591,12 @@ function CaerdonAPIMixin:GetRealmKey()
     end
     local key = "server " .. server
     local from = "the server number in the toon's GUID (the client gives no realm name)"
-    local toon = UnitName("player")
+    local toon, second = UnitName("player")
     if toon and toon ~= UNKNOWNOBJECT then
         -- Kept from here on, and what was saved before is taken over, once.
         realmKey, realmKeyFrom = key, from
-        local ok, report = pcall(TakeOverRealmData, key, toon)
+        local full = type(second) == "string" and second ~= "" and (toon .. " " .. second) or nil
+        local ok, report = pcall(TakeOverRealmData, key, toon, full)
         realmTakeOver = ok and report or { problem = tostring(report) }
     end
     return key, from
@@ -594,6 +605,96 @@ end
 -- For the export: what the realm key's first use took over this session, or nil.
 function CaerdonAPIMixin:GetRealmTakeOver()
     return realmTakeOver
+end
+
+-- The name a toon's saved data is filed under, below the realm's key.
+--
+-- On WoW Forever a toon has two names, and UnitName returns both (on retail the second value
+-- is a realm, and nil for the toon that is played). The first alone names no toon there: two
+-- toons of an account may share it, and the game refuses it as a mail's recipient. So where
+-- the client gives the played toon a second name the key is both, with a space between; with
+-- one name it is that name, as it always was. The space is written here and not read from
+-- the client's separator: a key must not change with a constant.
+--
+-- Everything was filed under the first name alone before. What a toon finds under its first
+-- name the first time it is filed under both is taken over (TakeOverToonName): of two toons
+-- of one first name, the first to be played keeps what both had written there.
+local TOON_TABLES = {
+    "CaerdonProfessionData",
+    "CaerdonRecipeData",
+    "CaerdonRefreshData",
+    "CaerdonLearnerData",
+    "CaerdonLedgerData",
+    "CaerdonToonData",
+}
+local TOON_KEY_SEPARATOR = " " -- GetRealmKey above writes the same
+local toonTakeOver, toonTakeOverFor
+
+-- Every saved table that is filed by realm and toon. A new table of that kind belongs in the
+-- list: forgetting a toon walks it, and so does the take-over of a toon's name.
+function CaerdonAPIMixin:GetToonTables()
+    return TOON_TABLES
+end
+
+-- A toon's key in its two parts: the first name, and the second or nil.
+function CaerdonAPIMixin:SplitToonKey(key)
+    if type(key) ~= "string" then
+        return nil, nil
+    end
+    local first, second = key:match("^(%S+)%s+(.+)$")
+    if first then
+        return first, second
+    end
+    return key, nil
+end
+
+local function TakeOverToonName(realm, first, key)
+    local report = { from = first, tables = 0 }
+    for _, name in ipairs(TOON_TABLES) do
+        local saved = _G[name]
+        local records = type(saved) == "table" and saved[realm] or nil
+        if type(records) == "table" and type(records[first]) == "table" then
+            Adopt(saved, realm, key, records[first])
+            records[first] = nil
+            report.tables = report.tables + 1
+        end
+    end
+    return report
+end
+
+-- Returns the key and where it is from; nil while the client has no name for the toon.
+function CaerdonAPIMixin:GetToonKey()
+    local first, second = UnitName("player")
+    if type(first) ~= "string" or first == "" or first == UNKNOWNOBJECT then
+        return nil, "the client has no name for the toon yet"
+    end
+    if type(second) ~= "string" or second == "" then
+        return first, "the toon's name"
+    end
+    local key = first .. TOON_KEY_SEPARATOR .. second
+    if toonTakeOverFor ~= key then
+        -- Under the realm's key, which has by then taken in what was filed elsewhere under
+        -- the first name. Once a session from the login on; before it on every call, since
+        -- the saved tables may not be in yet (it is cheap, and moves nothing twice).
+        local realm = self:GetRealmKey()
+        if realm then
+            local ok, report = pcall(TakeOverToonName, realm, first, key)
+            if not ok then
+                toonTakeOver = { problem = tostring(report) }
+            elseif report.tables > 0 or not toonTakeOver then
+                toonTakeOver = report
+            end
+            if not IsLoggedIn or IsLoggedIn() then
+                toonTakeOverFor = key
+            end
+        end
+    end
+    return key, "the toon's two names"
+end
+
+-- For the export: what the toon key's first use took over this session, or nil.
+function CaerdonAPIMixin:GetToonTakeOver()
+    return toonTakeOver
 end
 
 function CaerdonAPIMixin:GetClientFlavor()
