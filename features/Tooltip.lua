@@ -174,6 +174,9 @@ local function ShowItemTooltip(tooltip)
             copyItem, copyNote = Tooltip:GetCopyItem(tooltip, shownItem)
             Tooltip:AddIngredientUsers(tooltip, copyItem or shownItem)
         end, geterrorhandler())
+        -- The recipes a pile is kept for are of the copy alone: they say what its profession's
+        -- icon is for, or why the pile has no icon.
+        xpcall(function() Tooltip:AddIngredientKeptFor(tooltip, copyItem) end, geterrorhandler())
         xpcall(function() Tooltip:AddTaughtLearners(tooltip, shownItem) end, geterrorhandler())
         xpcall(function() Tooltip:AddQuestSendToons(tooltip, copyItem or shownItem) end, geterrorhandler())
         xpcall(function() Tooltip:AddOwnCopies(tooltip, shownItem) end, geterrorhandler())
@@ -484,6 +487,71 @@ function TooltipMixin:AddIngredientUsers(tooltip, item)
         end
     end
     self:AddRows(tooltip, rows, true)
+end
+
+-- An ingredient this toon keeps for a recipe of its own: which recipe. Such a pile has the
+-- icon of a profession where the player asked for that mark (the status "ingredient"), and
+-- otherwise no icon, neither one to sell nor one to mail; either way nothing on screen said
+-- which recipe: which recipes a toon keeps materials for is chosen on the Toons page, and at
+-- a glance a kept pile with no icon looks like one the addon knows nothing of. A row for
+-- each profession of the toon's with a recipe that counts (author decisions: a row a
+-- profession, where an item is used in more than one; few words, since a tooltip full of
+-- them is not read), from the ingredient info's keptFor
+-- (CaerdonItemMixin:GetIngredientKeptFor), the profession with the most such recipes first,
+-- which is the one whose icon the slot has:
+--   the icon   the profession's own, as the client's professions book has it
+--              (CaerdonIngredients:GetProfessionIcon), which says the profession without a
+--              word; a blank as wide where the client names none
+--   the left   "Kept for Truffle Pie", and "Kept for Truffle Pie and 3 more" where more of
+--              the profession's recipes that count take it. The one named is one the toon can
+--              make before one still to learn: a favorite, then one that gives skill, then any
+--              other, then one that only counts for what it makes. In white, as the row of a
+--              weapon kept to train with.
+--   the right  the one fact that goes with the recipe named, in gray: "for Truffle Pie" where
+--              it counts only because it makes an ingredient of that recipe; "not learned"
+--              where it is one the toon has yet to learn, which is then true of every recipe
+--              of the profession that counts; otherwise a blank of one pixel (ROW_BLANK), so
+--              that the row has two sides all the same (AddRows).
+-- Only for a copy in a slot of the toon's that has that mark or no icon: the verdict is the
+-- copy's (a pile a quest takes has the quest icon and the quest's rows), and "kept" is said
+-- of what the toon holds, so a tooltip of a link (a vendor's, an auction's, chat) has no row.
+-- Tooltip.ShowIngredientKeptFor turns it off.
+function TooltipMixin:AddIngredientKeptFor(tooltip, copyItem)
+    local tooltipConfig = CaerdonWardrobeConfig and CaerdonWardrobeConfig.Tooltip
+    if tooltipConfig and tooltipConfig.ShowIngredientKeptFor == false then
+        return
+    end
+    local iconConfig = CaerdonWardrobeConfig and CaerdonWardrobeConfig.Icon
+    if not iconConfig or not copyItem or copyItem:IsItemEmpty() or not copyItem.GetIngredientKeptFor then
+        return
+    end
+    local keptFor = copyItem:GetIngredientKeptFor()
+    if not keptFor then
+        return
+    end
+    local isReady, status = copyItem:GetCaerdonStatus()
+    if not isReady or (status ~= nil and status ~= "" and status ~= "ingredient") then
+        return
+    end
+
+    local size = self:GetQuestRowIconSize(tooltip)
+    for _, kept in ipairs(keptFor) do
+        local name = tostring(kept.name)
+        local left = kept.more > 0 and format(L["Kept for %s and %d more"], name, kept.more) or
+            format(L["Kept for %s"], name)
+        local right = ROW_BLANK
+        if kept.feeds then
+            right = format(L["for %s"], tostring(kept.feeds))
+        elseif not kept.learned then
+            right = L["not learned"]
+        end
+        local icon = CaerdonIngredients:GetProfessionIcon(kept.professionName)
+        -- Without the border the client draws into its square icons, as an icon in a line
+        -- of text is drawn.
+        local mark = icon and format("|T%s:%d:%d:0:0:64:64:4:60:4:60|t ", tostring(icon), size, size) or
+            self:GetRowIcon(nil, size)
+        tooltip:AddDoubleLine(mark .. left, right, 1, 1, 1, TOON_GRAY[1], TOON_GRAY[2], TOON_GRAY[3])
+    end
 end
 
 -- A quest's item this toon has given up with its factions, which has the mail icon: the

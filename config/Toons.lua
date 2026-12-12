@@ -12,6 +12,10 @@ local L = NS.L
 -- icon on every other, and a toon that is gone is one nothing should be sent to. And not per
 -- character, as the gear sets are: the choice is about one toon and is made for the others to
 -- read, from whichever toon the player notices it on.
+--
+-- What a kept ingredient shows is here as well, at the top of the page (author decisions): its
+-- profession's icon on the slot and the rows of its tooltip follow from what this page
+-- chooses, and are the mark and the words of no icon the Icons page has a block for.
 
 local FORGET_DIALOG = "CAERDON_WARDROBE_FORGET_TOON"
 
@@ -111,6 +115,13 @@ function CaerdonWardrobeConfigToons:Register()
 
     self:AddTitle("Toons",
         "Your toons on this realm that this addon has recorded. The mail icon (\"For another toon to use\" on the Icons page) marks what one of them can use.")
+
+    -- The two switches first, each one question for every toon and profession: what follows
+    -- is a long list, and a switch below it is not found.
+    self:AddSection("What a kept ingredient shows")
+    self:AddLabel("For an ingredient in your bags or bank that the toon you are playing keeps for one of its recipes. Which recipes those are is chosen below.")
+    self:AddCheckbox({ key = "showKeptIngredients", text = "The profession's icon on the item", tooltip = "Marks an ingredient this toon keeps with the icon of the profession it is kept for, where it would otherwise have no icon. Where recipes of more than one profession take it, the icon is of the profession with the most recipes that do. An icon for a quest comes first, and so does the auction icon where you have that on every trade good.", configSection = "Icon", configValue = "ShowKeptIngredients" })
+    self:AddCheckbox({ key = "showIngredientKeptFor", text = "The recipe it is kept for in its tooltip", tooltip = "Adds a row to the ingredient's tooltip for each profession it is kept for: a recipe's name behind the profession's icon, and how many more of that profession's recipes take it. It says \"not learned\" where the recipe is one this toon has yet to learn.", configSection = "Tooltip", configValue = "ShowIngredientKeptFor" })
 
     self:AddSection("The recipes each toon keeps materials for")
     self:AddLabel("Choose per profession. On that toon, an ingredient of a recipe it keeps materials for gets no sell or auction icon. On your other toons, the same ingredient gets the mail icon.")

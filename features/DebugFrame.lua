@@ -4102,6 +4102,29 @@ function DebugFrameMixin:BuildClipboardPayload(item)
         else
             addKV(1, "Has A Use", "false (no recipe that takes it counts)")
         end
+        -- The recipes the tooltip names as what the item is kept for, a line a profession in
+        -- the tooltip's order (the copy's tooltip, where the copy has the mark of a kept
+        -- ingredient or no icon); whether the mark on the item, which is the first
+        -- profession's icon, and those rows are switched on.
+        if item.GetIngredientKeptFor then
+            local keptFor = item:GetIngredientKeptFor()
+            if keptFor then
+                for _, kept in ipairs(keptFor) do
+                    addKV(1, "Kept For", string.format("%s: %s (recipe %d)%s%s%s, and %d more that count; the profession's icon %s",
+                        tostring(kept.professionName), tostring(kept.name), kept.recipeID,
+                        kept.learned and "" or ", not learned", kept.favorite and ", a favorite" or "",
+                        kept.feeds and (", for " .. tostring(kept.feeds)) or "", kept.more,
+                        tostring(CaerdonIngredients:GetProfessionIcon(kept.professionName))))
+                end
+            else
+                addKV(1, "Kept For", "nothing the tooltip would name")
+            end
+            addKV(1, "Kept For: Mark On The Item", CaerdonWardrobeConfig.Icon.ShowKeptIngredients == true and
+                (keptFor and ("switched on: the icon of " .. tostring(keptFor[1].professionName)) or "switched on") or
+                "switched off")
+            addKV(1, "Kept For: Tooltip Rows", (CaerdonWardrobeConfig.Tooltip and
+                CaerdonWardrobeConfig.Tooltip.ShowIngredientKeptFor == false) and "switched off" or "switched on")
+        end
         -- A profession the player chose "nothing" for on the Toons page counts for nothing:
         -- its recipes are named here and are in none of the answers above.
         if #ingredientState.setAside > 0 then

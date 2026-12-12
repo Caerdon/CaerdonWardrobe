@@ -43,6 +43,7 @@ local COUNT_KEYS = { "Count", "count" }
 local windows = {}      -- [windowName] = { shapes = { [signature] = sample }, order = { signature, ... }, dropped = n }
 local windowOrder = {}
 local pending = {}      -- [windowName .. signature] = { window, signature, button, options, ... }
+local pendingRings = {} -- the same key and the status = a button of that shape whose icon stands in the gold ring
 local measureScheduled = false
 local lastError
 
@@ -260,6 +261,98 @@ local function HasTexture(texture)
     return atlas ~= nil and atlas ~= ""
 end
 
+-- The parts of an icon that stands in the gold ring, as the client has them: the ring over the
+-- mark, the mark, the disc under it and the cut of both. What each is set to is not what is
+-- on the screen (a disc that is all it should be here and cannot be seen is the client's
+-- drawing, not the addon's state), so each part says everything that decides whether it is
+-- drawn. Returns the lines, or nil where the button's icon is no longer in the ring.
+local function DescribePart(region, scale)
+    if not region then
+        return "none"
+    end
+    local parts = {}
+    local rect = GetRectOf(region)
+    parts[#parts + 1] = rect and string.format("%.1f x %.1f", rect.width / scale, rect.height / scale) or "no size on screen"
+    parts[#parts + 1] = region:IsShown() and (region:IsVisible() and "on screen" or "shown, something it is in is hidden") or "hidden"
+    parts[#parts + 1] = string.format("alpha %.2f", region:GetAlpha() or 0)
+    if region.GetVertexColor then
+        parts[#parts + 1] = string.format("colour %.2f %.2f %.2f %.2f", region:GetVertexColor())
+    end
+    if region.GetDrawLayer then
+        local layer, subLevel = region:GetDrawLayer()
+        parts[#parts + 1] = string.format("layer %s %s", tostring(layer), tostring(subLevel))
+    end
+    local atlas = region.GetAtlas and region:GetAtlas()
+    if atlas and atlas ~= "" then
+        parts[#parts + 1] = "atlas " .. tostring(atlas)
+    else
+        local path = region.GetTextureFilePath and region:GetTextureFilePath()
+        local fileID = region.GetTextureFileID and region:GetTextureFileID()
+        local plain = region.GetTexture and region:GetTexture()
+        if (path and path ~= "") or fileID or (plain ~= nil and plain ~= "") then
+            parts[#parts + 1] = string.format("texture %s, file %s, path %s", tostring(plain), tostring(fileID), tostring(path))
+        else
+            parts[#parts + 1] = "no texture"
+        end
+    end
+    if region.GetTexCoord then
+        local left, top, _, bottom, right = region:GetTexCoord()
+        if left then
+            parts[#parts + 1] = string.format("cut %.3f %.3f %.3f %.3f", left, right or 0, top or 0, bottom or 0)
+        end
+    end
+    local parent = region.GetParent and region:GetParent()
+    parts[#parts + 1] = "in " .. (parent and ShortName(parent) or "nothing")
+    local masks = DescribeMasks(region)
+    parts[#parts + 1] = masks and ("masked by: " .. masks) or "no mask"
+    return table.concat(parts, ", ")
+end
+
+local function DescribeGoldRing(entry)
+    local button = entry.button
+    local caerdonButton = CaerdonWardrobe:GetCaerdonButton(button)
+    local icon = caerdonButton and caerdonButton.mogStatus
+    local background = icon and icon.mogStatusBackground
+    if not (background and background.caerdonRingOverOn) then
+        return nil
+    end
+    local scale = button:GetEffectiveScale()
+    if not (scale and scale > 0) then
+        return nil
+    end
+    local lines = { string.format("Icon in the gold ring (%s), %.1fs ago:", tostring(entry.status), 0) }
+    lines.time = GetTime()
+    lines[#lines + 1] = "Ring over the mark: " .. DescribePart(background.caerdonRingOver, scale)
+    lines[#lines + 1] = "Mark: " .. DescribePart(icon, scale)
+    lines[#lines + 1] = "Under the mark: " .. DescribePart(background, scale)
+    local mask = icon.caerdonRingMask
+    local maskRect = mask and GetRectOf(mask)
+    local underRect, iconRect = GetRectOf(background), GetRectOf(icon)
+    local function Middle(rect)
+        return (rect.left + rect.right) / 2, (rect.bottom + rect.top) / 2
+    end
+    local cut = "Cut: "
+    if not mask then
+        cut = cut .. "the button has no mask"
+    elseif not maskRect then
+        cut = cut .. "the mask has no size on screen"
+    else
+        cut = cut .. string.format("%.1f x %.1f", maskRect.width / scale, maskRect.height / scale)
+        local x, y = Middle(maskRect)
+        if underRect then
+            local underX, underY = Middle(underRect)
+            cut = cut .. string.format(", its middle %.1f / %.1f from that of what is under the mark", (x - underX) / scale, (y - underY) / scale)
+        end
+        if iconRect then
+            local iconX, iconY = Middle(iconRect)
+            cut = cut .. string.format(" and %.1f / %.1f from the mark's", (x - iconX) / scale, (y - iconY) / scale)
+        end
+    end
+    lines[#lines + 1] = cut .. string.format("; on the mark: %s, around the ring's middle: %s",
+        tostring(icon.caerdonRingMaskOn == true), tostring(icon.caerdonMaskOnRing == true))
+    return lines
+end
+
 -- Measures one remembered button. Returns the sample, or nil and the reason when the button has
 -- no layout right now (hidden, recycled, not placed yet).
 local function Measure(entry)
@@ -467,6 +560,23 @@ local function MeasurePending()
             lastError = tostring(result)
         end
     end
+    -- The newest icon in the gold ring of each shape and status, beside the shape's own
+    -- sample: which button of a shape is measured is not chosen by its icon's kind, and the
+    -- marks in the ring are not drawn alike (a profession's icon has nothing under it).
+    local rings = pendingRings
+    pendingRings = {}
+    for _, entry in pairs(rings) do
+        local ok, described = pcall(DescribeGoldRing, entry)
+        if not ok then
+            described = { "Icon in the gold ring: could not be read: " .. tostring(described) }
+            described.time = GetTime()
+        end
+        if described then
+            local rings = windows[entry.window].goldRings
+            rings[entry.signature] = rings[entry.signature] or {}
+            rings[entry.signature][tostring(entry.status)] = described
+        end
+    end
     if retry and not measureScheduled then
         measureScheduled = true
         C_Timer.After(MEASURE_RETRY_DELAY, MeasurePending)
@@ -495,7 +605,7 @@ function CaerdonButtonGeometry:Note(feature, button, options, mogStatus, binding
 
     local window = windows[windowName]
     if not window then
-        window = { shapes = {}, order = {}, seen = {}, unmeasured = {}, dropped = 0 }
+        window = { shapes = {}, order = {}, seen = {}, unmeasured = {}, goldRings = {}, dropped = 0 }
         windows[windowName] = window
         windowOrder[#windowOrder + 1] = windowName
     end
@@ -525,6 +635,11 @@ function CaerdonButtonGeometry:Note(feature, button, options, mogStatus, binding
             status = mogStatus,
             hasIcon = hasIcon
         }
+    end
+
+    local background = hasIcon and caerdonButton.mogStatus.mogStatusBackground
+    if background and background.caerdonRingOverOn then
+        pendingRings[key .. "\n" .. tostring(mogStatus)] = { window = windowName, signature = signature, button = button, status = mogStatus }
     end
 
     if not measureScheduled then
@@ -679,6 +794,18 @@ function CaerdonButtonGeometry:GetReportLines()
 
                 else
                     add(3, "Icon: none seen yet in this shape")
+                end
+                local statuses = {}
+                for status in pairs(window.goldRings[signature] or {}) do
+                    statuses[#statuses + 1] = status
+                end
+                table.sort(statuses)
+                for _, status in ipairs(statuses) do
+                    local goldRing = window.goldRings[signature][status]
+                    add(3, (goldRing[1]:gsub("%d+%.%ds ago", string.format("%.1fs ago", now - (goldRing.time or now)))))
+                    for line = 2, #goldRing do
+                        add(4, goldRing[line])
+                    end
                 end
                 if sample.text then
                     add(3, string.format("Text \"%s\": font %s, scale %.2f, string width %s, box %s x %s, anchored %s",

@@ -799,7 +799,7 @@ return function(H, S)
         local bagSlots = core:GetFeature("DaylightUIBagSlots")
         Check(bagSlots ~= nil, label .. "bag slots: the file registers its feature")
         local slotNoted = bagSlots and bagSlots.hookPointsNoted or {}
-        for _, point in ipairs({ "DaylightUI.API.For", "DaylightUI.API.For(addon).Paint" }) do
+        for _, point in ipairs({ "DaylightUI.API.For", "DaylightUI.API.For(addon).Paint", "DaylightUI.API.Attach" }) do
             Equal(slotNoted[point] and slotNoted[point].found, 1, label .. "bag slots: the hook point " .. point .. " is noted as found")
         end
         Equal(world.PaintersOf("bagslot"), "CaerdonWardrobe", label .. "bag slots: one painter of the bag slots, under this addon's name")
@@ -1498,6 +1498,16 @@ return function(H, S)
                 end
             end)
             icon:SetPoint("TOPRIGHT", slot25, "TOPRIGHT", -3, -3)
+            -- And in a frame of its own just over the slot, which is under the pieces that
+            -- round the corners of a slot's border. The frame the API has to draw on is over
+            -- those.
+            local overlay25 = core:GetCaerdonButton(slot25)
+            local box = world.client:NewFrame("Frame")
+            icon:SetParent(box)
+            local holder25 = world.client:NewFrame("Frame")
+            world.holders[slot25] = holder25
+            Check(Ask(slot25, 21) == theirs and icon:GetParent() == box,
+                label .. "bags' layout: off, the icon stays in the frame Daylight UI put it in")
 
             choose(true)
             Equal(config.DaylightUI.OwnLayoutInBags, true, label .. "bags' layout: ticking the box is kept in the settings")
@@ -1510,6 +1520,10 @@ return function(H, S)
             Equal(ours.slotScale, 1, label .. "bags' layout: the texts at a bag slot's size")
             Equal(ours.keepInsideWhenClipped, true, label .. "bags' layout: inside where the bag leaves no room")
             Equal(ours.hasCount, false, label .. "bags' layout: one of an item has no count")
+            -- (That the overlay is then a level over that frame is the core's, and checked with
+            -- its drawing: scenarios/draw-path.lua.)
+            Check(ours.relativeFrame == holder25, label .. "bags' layout: the overlay is laid on the frame the API has to draw on")
+            Check(icon:GetParent() == overlay25, label .. "bags' layout: and the icon is in the overlay again, not under the corners' pieces")
             Check(Ask(slot25, 21) == ours, label .. "bags' layout: the same options at the next request")
             Check(theirs.fixedStatusPosition == true and theirs.statusProminentSize == 16 and theirs.slotScale == nil,
                 label .. "bags' layout: nothing is written into Daylight UI's options")
@@ -1519,6 +1533,12 @@ return function(H, S)
             local big = world.client:NewFrame("Button")
             big:SetSize(48, 48)
             Equal(Ask(big, 22).statusProminentSize, core:GetSlotStatusSize(48, 48, true), label .. "bags' layout: a larger slot has a larger icon")
+            -- A slot the API has no such frame for is drawn as before, its icon where it is.
+            local bigIcon = core:GetCaerdonButton(big).mogStatus
+            bigIcon:SetParent(box)
+            local bigOptions = Ask(big, 22)
+            Check(bigOptions.relativeFrame == nil and bigIcon:GetParent() == box,
+                label .. "bags' layout: without that frame the icon is left in Daylight UI's")
             -- The slot's first request comes before it holds anything (Daylight UI makes its
             -- widget with it).
             local fresh = world.client:NewFrame("Button")
@@ -1542,6 +1562,8 @@ return function(H, S)
             local point, relativeTo, relativePoint, x, y = icon:GetPoint(1)
             Check(point == "TOPRIGHT" and relativeTo == slot25 and relativePoint == "TOPRIGHT" and x == -3 and y == -3,
                 label .. "bags' layout: and the icon is back where Daylight UI pinned it")
+            Check(icon:GetParent() == box, label .. "bags' layout: in the frame Daylight UI put it in")
+            world.holders[slot25] = nil
             Equal(#world.client.errors, 0, label .. "bags' layout: no error")
 
             -- An answer that raises an error: the request goes on with the window's options.

@@ -289,7 +289,7 @@ function CaerdonWardrobeConfigMixin:OnEvent(event, ...)
         -- Which of another toon's recipes an ingredient is sent for was a setting here
         -- (IngredientsForOtherToons); each toon's profession says it now, on the Toons page.
         CaerdonWardrobeConfig.Icon.IngredientsForOtherToons = nil
-        for _, key in ipairs({ "ShowIngredientsForOtherToons", "ShowOutgrownIngredients",
+        for _, key in ipairs({ "ShowIngredientsForOtherToons", "ShowOutgrownIngredients", "ShowKeptIngredients",
             "AuctionTradeGoods", "AuctionConsumables", "ShowQuestItemsForOtherToons" }) do
             if CaerdonWardrobeConfig.Icon[key] == nil then
                 CaerdonWardrobeConfig.Icon[key] = NS:GetDefaultConfig().Icon[key]
@@ -338,6 +338,9 @@ function CaerdonWardrobeConfigMixin:OnEvent(event, ...)
         end
         if CaerdonWardrobeConfig.Tooltip.ShowToonsWithCopy == nil then
             CaerdonWardrobeConfig.Tooltip.ShowToonsWithCopy = NS:GetDefaultConfig().Tooltip.ShowToonsWithCopy
+        end
+        if CaerdonWardrobeConfig.Tooltip.ShowIngredientKeptFor == nil then
+            CaerdonWardrobeConfig.Tooltip.ShowIngredientKeptFor = NS:GetDefaultConfig().Tooltip.ShowIngredientKeptFor
         end
         if CaerdonWardrobeConfig.Tooltip.ShowQuestNames == nil then
             CaerdonWardrobeConfig.Tooltip.ShowQuestNames = NS:GetDefaultConfig().Tooltip.ShowQuestNames
@@ -623,6 +626,9 @@ function NS:GetDefaultConfig()
             -- another toon is still working on one of them.
             ShowQuestItemsForOtherToons = true,
             ShowOutgrownIngredients = outgrownIngredients,
+            -- The mark on an ingredient the toon keeps for a recipe of its own: the icon of
+            -- the profession most of those recipes are of. Off: such a one has no icon.
+            ShowKeptIngredients = false,
             AuctionTradeGoods = "skill",
             -- The auction icon on a consumable (outgrown food, drink, potions and bandages,
             -- another class's). Off: such a one keeps the sell icon.
@@ -717,6 +723,9 @@ function NS:GetDefaultConfig()
             -- Among the rows that name toons (ShowRecipeLearners), those of the toons that already
             -- have a copy. Off: they only say why an item has no mail icon.
             ShowToonsWithCopy = false,
+            -- The rows under an ingredient this toon keeps for a recipe of its own: for each
+            -- profession the recipe.
+            ShowIngredientKeptFor = true,
             -- The rows that name the quests an item with the quest icon is for.
             ShowQuestNames = true,
             -- The row that says how many of it the toon has of what those quests take.

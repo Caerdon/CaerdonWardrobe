@@ -188,6 +188,22 @@ return function(H, S)
                 return world.client.env.ItemLocation:CreateFromBagAndSlot(tonumber(bag), tonumber(slot))
             end
         end)
+        -- The toon's own professions, where a case has them: { { name, skill line, rank, cap } }.
+        if options.ownProfessions then
+            game:Set("GetProfessions", function()
+                local indexes = {}
+                for index in ipairs(options.ownProfessions) do
+                    indexes[index] = index
+                end
+                return unpack(indexes)
+            end)
+            game:Set("GetProfessionInfo", function(index)
+                local profession = options.ownProfessions[index]
+                if profession then
+                    return profession[1], 134400, profession[3], profession[4], 0, 0, profession[2]
+                end
+            end)
+        end
         -- features/Tooltip.lua registers with it as it loads.
         game:Set("TooltipDataProcessor.AddTooltipPostCall", function() end)
         game:Set("TooltipDataProcessor.AddLinePreCall", function() end)
@@ -745,6 +761,29 @@ return function(H, S)
             Equal(world.TooltipOf(SILK, 0, 3), silkQuest, label .. "send: a copy that is another item is not asked")
             Check(world.TooltipsSeen():find("another item than the one shown", 1, true) ~= nil, label .. "send: and the export says so")
             world.NoErrors(label .. "send: ")
+        end
+
+        -- A pile left over that a recipe of the toon's own takes is kept, with no icon, and
+        -- the tooltip of that pile names the recipe (features/Tooltip.lua,
+        -- AddIngredientKeptFor). The row is the copy's: the quest's pile has the quest's
+        -- rows, and a tooltip of the link is of no pile the toon keeps.
+        do
+            local saved = { globalRecipeNameToID = {}, Farrealm = {
+                [TOON.name] = { knownRecipes = {}, scannedProfessions = {}, tools = {}, recipes = {
+                    Tailoring = { skillLine = 197, rank = 80, maxRank = 150, line = "Tailoring", complete = true, build = "70938",
+                        recipes = { [9101] = { name = "Camp Bag", learned = true, difficulty = 1, maxTrivialLevel = 120,
+                            reagents = { [SILK] = 3 } } } } } },
+            } }
+            world = World(flavor, questie, { [0] = { { SILK, 2 }, { SILK, 20 }, { FANG, 1 } } },
+                { saved = saved, professions = {}, ownProfessions = { { "Tailoring", 197, 80, 150 } } })
+            Equal(world.At(0, 1), "quest", label .. "kept: the pile of two is the quest's")
+            Equal(world.At(0, 2), "", label .. "kept: the pile left over, which a recipe of the toon's takes, has no icon")
+            Equal(world.TooltipOf(SILK, 0, 2), "(profession 134400) Kept for Camp Bag => (nothing)",
+                label .. "kept: the tooltip of the pile left over names the recipe it is kept for")
+            local silkQuest = "(!) [8] " .. (questie and "Silk for the Camp" or "Quest 8107") .. " => 22/2"
+            Equal(world.TooltipOf(SILK, 0, 1), silkQuest, label .. "kept: the tooltip of the quest's pile names the quest alone")
+            Equal(world.TooltipOf(SILK), silkQuest, label .. "kept: and so does a tooltip of the item's link, which is no pile")
+            world.NoErrors(label .. "kept: ")
         end
 
         -- The tooltip names the quests an item is for (features/Tooltip.lua, AddQuestNames):

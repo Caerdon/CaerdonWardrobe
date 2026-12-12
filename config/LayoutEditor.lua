@@ -215,7 +215,8 @@ local function GetSampleFeature()
             local show = { shouldShow = true }
             return {
                 upgradeIcon = show, bindingStatus = show, ownIcon = show, otherIcon = show,
-                questIcon = show, oldExpansionIcon = show, sellableIcon = show, auctionIcon = show
+                questIcon = show, oldExpansionIcon = show, sellableIcon = show, auctionIcon = show,
+                ingredientIcon = show
             }
         end
     end

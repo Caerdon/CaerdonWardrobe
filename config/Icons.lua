@@ -360,7 +360,8 @@ function CaerdonWardrobeConfigIcons:Register()
                 "It is gone once the skill is at its cap. Shown wherever the sellable icon is.",
             atlas = "UI-HUD-UnitFrame-Player-CombatIcon",
             texture = "Interface\\CharacterFrame\\UI-StateIcon",
-            coords = { 0.5, 1, 0, 0.484375 }
+            coords = { 0.5, 1, 0, 0.484375 },
+            goldRing = 0.76
         })
         self:AddDropdown({ key = "weaponToTrain", text = "Such a weapon:", configSection = "Icon", configValue = "WeaponToTrain", width = 190 }, {
             { title = "Mark it with this icon",  value = "mark", tooltip = "Shows this icon on the weapon: in place of the sellable or auction icon, or where it would have none." },
@@ -514,7 +515,8 @@ function CaerdonWardrobeConfigIcons:Register()
         title = "Worth auctioning",
         description = "Sells for enough more on the auction house than at a vendor to be worth the trip. Needs Auctionator or Daylight UI's Auction House for the prices; with both, the one that saw the item last.",
         atlas = "Auctioneer",
-        texture = "Interface\\MoneyFrame\\UI-GoldIcon"
+        texture = "Interface\\MoneyFrame\\UI-GoldIcon",
+        goldRing = 0.86
     })
     local showAuction = self:AddCheckbox({ key = "showAuctionValue", text = "Show in bags and bank", tooltip = "Shows an auction icon in place of the sellable icon, and on trade goods with no other icon, when its auction price, after the auction house cut and a deposit allowance, beats the vendor price by enough to be worth the trip. Stackable goods are judged on everything you own, or on your spare piles where you keep the others. Learnable, upgrade and quest icons always come first.", configSection = "Icon", configValue = "ShowAuctionValue" })
     self:AddDropdown({ key = "auctionMinProfit", text = "Minimum profit:", configSection = "Icon", configValue = "AuctionMinProfit", width = 190 }, {

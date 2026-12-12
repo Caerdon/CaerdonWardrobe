@@ -122,6 +122,22 @@ local function Changed()
     end
 end
 
+-- The store's gold ring a mark with no ring of its own stands in, as the addon draws it on a
+-- button (the numbers are CaerdonWardrobe.lua's: GOLD_RING_SHARE, GOLD_RING_ART, RING_CUT,
+-- RING_DISC with its share and shift, and the ring's cut of its file for a client without
+-- the atlas).
+local GOLD_RING = {
+    atlas = "category-icon-ring",
+    texture = "Interface\\Store\\Shop",
+    coords = { 0.291015625, 0.435546875, 0.48046875, 0.76953125 },
+    share = 0.9, art = 0.76, cut = 0.88,
+    disc = {
+        texture = "Interface\\HUD\\UIUnitFrameBoss2x",
+        coords = { (512 - 46 - 31) / 512, (512 - 31) / 512, 5 / 512, (5 + 46) / 512 },
+    },
+    discShare = 0.95, discShift = { -0.015, -0.015 },
+}
+
 local function ApplyTexture(texture, spec)
     if spec.atlas and texture.SetAtlas and C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(spec.atlas) then
         texture:SetAtlas(spec.atlas, false)
@@ -307,6 +323,8 @@ end
 -- Starts a block for one icon: the icon as the addon draws it, its name, and what it means.
 --   spec = { title, description, texture | atlas (texture is the fallback), coords, color,
 --            inset (pixels the icon is smaller than its background), background = { same fields },
+--            goldRing (the icon stands in the store's gold ring, as on a button, and is this
+--            share of the ring: STATUS_ICONS' `ringed` in CaerdonWardrobe.lua),
 --            label (text in the icon's place, for things that are drawn as text) }
 function CaerdonWardrobeConfigPanelMixin:AddIconHeader(spec)
     local parent = self.flow
@@ -331,6 +349,28 @@ function CaerdonWardrobeConfigPanelMixin:AddIconHeader(spec)
         end
         local icon = parent:CreateTexture(nil, "ARTWORK", nil, 2)
         local size = ICON_SIZE - (spec.inset or 0)
+        if spec.goldRing then
+            -- As SetItemButtonStatus draws it: a dark disc (round itself, moved so that its
+            -- circle is in the middle), the mark cut by the ring, and the ring over both.
+            local ringSize = ICON_SIZE * GOLD_RING.share
+            size = ringSize * spec.goldRing
+            local discSize = ringSize * GOLD_RING.discShare
+            local disc = parent:CreateTexture(nil, "ARTWORK", nil, 1)
+            disc:SetSize(discSize, discSize)
+            disc:SetPoint("CENTER", parent, "TOPLEFT", centerX + GOLD_RING.discShift[1] * discSize,
+                centerY + GOLD_RING.discShift[2] * discSize)
+            ApplyTexture(disc, GOLD_RING.disc)
+            local mask = parent:CreateMaskTexture()
+            mask:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask", "CLAMPTOBLACKADDITIVE",
+                "CLAMPTOBLACKADDITIVE")
+            mask:SetSize(ringSize * GOLD_RING.cut, ringSize * GOLD_RING.cut)
+            mask:SetPoint("CENTER", parent, "TOPLEFT", centerX, centerY)
+            icon:AddMaskTexture(mask)
+            local ring = parent:CreateTexture(nil, "ARTWORK", nil, 3)
+            ring:SetSize(ringSize / GOLD_RING.art, ringSize / GOLD_RING.art)
+            ring:SetPoint("CENTER", parent, "TOPLEFT", centerX, centerY)
+            ApplyTexture(ring, GOLD_RING)
+        end
         icon:SetSize(size, size)
         icon:SetPoint("CENTER", parent, "TOPLEFT", centerX, centerY)
         ApplyTexture(icon, spec)

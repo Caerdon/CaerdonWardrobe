@@ -107,10 +107,22 @@ return function(H, S)
         local namespace = H.LoadAddon(client, "CaerdonWardrobe", H.addonDir)
 
         local newFrame = env.CreateFrame
+        -- The order the page's named widgets were made in: it is laid out from the top.
+        world.made, world.madeCount = {}, 0
         rawset(env, "CreateFrame", function(frameType, name, parent, template)
             local frame = newFrame(frameType, name, parent, template)
-            if template == "UIDropDownMenuTemplate" then
+            if name then
+                world.madeCount = world.madeCount + 1
+                world.made[name] = world.madeCount
+            end
+            if template == "UIDropDownMenuTemplate" or template == "InterfaceOptionsCheckButtonTemplate" then
                 rawset(frame, "Text", newFrame("FontString", nil, frame))
+            end
+            if frameType == "CheckButton" then
+                -- A tick that is kept, as the page sets and reads it.
+                local checked = false
+                rawset(frame, "SetChecked", function(_, value) checked = value and true or false end)
+                rawset(frame, "GetChecked", function() return checked end)
             end
             return frame
         end)
@@ -425,6 +437,31 @@ return function(H, S)
         env.CaerdonWardrobeConfig.Toons = { DefaultMode = "auto" }
         Check(Choose(Row(Block("Dorn"), "Cooking (100)"), "Nothing"), Label("default: Dorn's Cooking as it was"))
         world.page.OnRefresh()
+
+        -- What a kept ingredient shows: two switches above everything else on the page, one
+        -- question each for every toon and profession. The mark on the item is off as the
+        -- addon comes, the tooltip's rows are on.
+        local markBox, rowsBox = env.CaerdonWardrobeshowKeptIngredients, env.CaerdonWardrobeshowIngredientKeptFor
+        Check(markBox ~= nil and rowsBox ~= nil, Label("kept: the page has a switch for the mark and one for the tooltip"))
+        local made = world.made
+        Check(made.CaerdonWardrobeshowKeptIngredients < made.CaerdonWardrobeshowIngredientKeptFor and
+            made.CaerdonWardrobeshowIngredientKeptFor < made.CaerdonWardrobetoonsDefaultMode,
+            Label("kept: both above the default and the list of toons"))
+        Equal(markBox:GetChecked() and true or false, false, Label("kept: the mark is off as the addon comes"))
+        Equal(rowsBox:GetChecked() and true or false, true, Label("kept: the tooltip's rows are on"))
+        world.refreshes, world.details = {}, {}
+        markBox:SetChecked(true)
+        markBox:GetScript("OnClick")(markBox)
+        Equal(env.CaerdonWardrobeConfig.Icon.ShowKeptIngredients, true, Label("kept: the mark's switch writes its setting"))
+        Equal(table.concat(world.refreshes, ","), "settings", Label("kept: with one refresh, so the icons follow at once"))
+        world.refreshes, world.details = {}, {}
+        rowsBox:SetChecked(false)
+        rowsBox:GetScript("OnClick")(rowsBox)
+        Equal(env.CaerdonWardrobeConfig.Tooltip.ShowIngredientKeptFor, false, Label("kept: the tooltip's switch writes its setting"))
+        env.CaerdonWardrobeConfig.Icon.ShowKeptIngredients = false
+        env.CaerdonWardrobeConfig.Tooltip.ShowIngredientKeptFor = true
+        world.page.OnRefresh()
+        Equal(markBox:GetChecked() and true or false, false, Label("kept: the page shows the settings as they are when it opens"))
 
         -- 4. Forgetting a toon: asked first, and only the answer removes it.
         local heightBefore = list:GetHeight()

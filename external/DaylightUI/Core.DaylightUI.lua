@@ -391,9 +391,13 @@ function BagSlotsMixin:AnswerOptions(slot, item, locationInfo, options)
     local icon = overlay and overlay.mogStatus
 
     if not WantsOwnLayoutInBags() then
-        -- Back where Daylight UI pinned it, where the layout has moved it since.
+        -- Back where Daylight UI pinned it, where the layout has moved it since, and in the
+        -- frame Daylight UI put it in.
         local pinned = icon and pinnedIcons[slot]
         if pinned then
+            if pinned.parent and icon:GetParent() ~= pinned.parent then
+                icon:SetParent(pinned.parent)
+            end
             local _, relativeTo = icon:GetPoint(1)
             if relativeTo ~= pinned.relativeTo then
                 icon:ClearAllPoints()
@@ -410,8 +414,29 @@ function BagSlotsMixin:AnswerOptions(slot, item, locationInfo, options)
     if icon then
         local point, relativeTo, relativePoint, x, y = icon:GetPoint(1)
         if point and relativeTo == slot then
-            pinnedIcons[slot] = { point = point, relativeTo = relativeTo, relativePoint = relativePoint, x = x, y = y }
+            -- The frame it was in is the one it was found in first: a second request can come
+            -- before the core has placed the icon, which is in the overlay by then.
+            local before = pinnedIcons[slot]
+            local parent = before and before.parent
+            if not parent and icon:GetParent() ~= overlay then
+                parent = icon:GetParent()
+            end
+            pinnedIcons[slot] = { point = point, relativeTo = relativeTo, relativePoint = relativePoint, x = x, y = y,
+                parent = parent }
         end
+    end
+
+    -- Daylight UI keeps the icon in a frame of its own just over the slot, which is under the
+    -- pieces that round the corners of a slot's border: where the layout puts the icon on a
+    -- corner, the slot's own piece and its neighbours' were drawn across it. The frame the API
+    -- has for another addon to draw on is over all of a slot's art, so the overlay is laid on
+    -- that and the icon goes back into the overlay, which the core's other parts follow.
+    local holder = self.Attach and self.Attach(slot) or nil
+    if type(holder) ~= "table" or type(holder.GetFrameLevel) ~= "function" then
+        holder = nil
+    end
+    if holder and icon and icon:GetParent() ~= overlay then
+        icon:SetParent(overlay)
     end
 
     -- A bag slot of whatever size the player gave it there, in a list that scrolls. The stack's
@@ -424,12 +449,13 @@ function BagSlotsMixin:AnswerOptions(slot, item, locationInfo, options)
     end
     local ours = ownSlotOptions[slot]
     if not ours or ours.daylightOptions ~= theirs or ours.forWidth ~= width or ours.forHeight ~= height or
-        ours.hasCount ~= hasCount then
+        ours.hasCount ~= hasCount or ours.relativeFrame ~= holder then
         ours = {
             statusProminentSize = CaerdonWardrobe:GetSlotStatusSize(width, height, true),
             slotScale = CaerdonWardrobe:GetSlotScale(width, height),
             keepInsideWhenClipped = true,
             hasCount = hasCount,
+            relativeFrame = holder,
             daylightOptions = theirs,
             forWidth = width,
             forHeight = height,
@@ -451,8 +477,11 @@ BagSlotsMixin.integration = {
     addon = addonName,
     hookPoints = { "DaylightUI.API.For", "DaylightUI.API.For(addon).Paint" },
     -- Daylight UI's bags are a module of their own, which the player can leave off.
+    -- And without the frame to draw on the player's layout holds as it did, under the pieces
+    -- at a slot's corners.
     optionalHookPoints = {
         "DaylightUI_Bags Baganator.API.RegisterCornerWidget", "DaylightUI_Bags Baganator.API.RequestItemButtonsRefresh",
+        "DaylightUI.API.Attach",
     },
 }
 
@@ -469,6 +498,9 @@ function BagSlotsMixin:Init()
     local API = GetAPI()
     if not API then
         return
+    end
+    if self:NoteHookPoint("DaylightUI.API.Attach", API, "Attach") then
+        self.Attach = API.Attach
     end
     if not self:NoteHookPoint("DaylightUI.API.For", API, "For") then
         return

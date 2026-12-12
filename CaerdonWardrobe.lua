@@ -276,6 +276,14 @@ local UPGRADE_BADGE_OVERLAP = 0.4
 -- a share of the icon's size. The ring measures 0.88 of it. Nothing of the shadow may be left:
 -- it is a drop shadow, heavier below, and a rim of it swings around as the icon turns.
 local RING_ICON_CLIP = 0.9
+-- The gold ring that lies over a mark (GOLD_RING_ATLAS, below): the ring's share of its own
+-- texture, gold edge to gold edge, 56 of 74 px. The rest is its shadow.
+local GOLD_RING_ART = 0.76
+-- What is under the mark in that ring (RING_DISC, below): the disc's texture as a share of
+-- the ring, and how far its circle is from the middle of its texture, as shares of the
+-- texture (0.7 px to the right and 0.7 above, of 46).
+local RING_DISC_SHARE = 0.95
+local RING_DISC_SHIFT = { -0.015, -0.015 }
 -- The slot the default sizes were made for: a Blizzard bag slot.
 local REFERENCE_SLOT_SIZE = 37
 -- Below the first the icon stops being readable (the 20 px rows of the auction and profession
@@ -604,8 +612,11 @@ function CaerdonWardrobeMixin:SetStatusIconPosition(icon, button, item, feature,
     -- Scaling values if the icon is different than prominent-sized
     local iconWidth, iconHeight = icon:GetSize()
 
-    if icon.caerdonRingMask then
-        icon.caerdonRingMask:SetSize(iconWidth * RING_ICON_CLIP, iconHeight * RING_ICON_CLIP)
+    -- Only while the icon is cut by it: a button keeps its mask once it had one, and every
+    -- button that ever showed a mark in the gold ring has had one.
+    if icon.caerdonRingMask and icon.caerdonRingMaskOn then
+        local share = icon.caerdonMaskShare or RING_ICON_CLIP
+        icon.caerdonRingMask:SetSize(iconWidth * share, iconHeight * share)
     end
     local xAdjust = iconWidth / ICON_PROMINENT_SIZE
     local yAdjust = iconHeight / ICON_PROMINENT_SIZE
@@ -662,6 +673,15 @@ function CaerdonWardrobeMixin:SetStatusIconPosition(icon, button, item, feature,
     end
 
     local background = icon.mogStatusBackground
+    -- A ring whose circle is not in the middle of its cut: moved by shares of its size as it
+    -- is now, in every window, a host addon's fixed place included.
+    local shift = background and icon.caerdonBackgroundShift
+    local xShift, yShift = 0, 0
+    if shift then
+        local ringSize = background:GetWidth() or 0
+        xShift, yShift = shift[1] * ringSize, shift[2] * ringSize
+        xBackgroundOffset, yBackgroundOffset = xBackgroundOffset + xShift, yBackgroundOffset + yShift
+    end
     if background then
         local parent = icon:GetParent()
         if parent and background:GetParent() ~= parent then
@@ -680,7 +700,27 @@ function CaerdonWardrobeMixin:SetStatusIconPosition(icon, button, item, feature,
         icon:SetPoint("CENTER", caerdonButton, statusPosition, xOffset, yOffset)
     elseif background then
         background:ClearAllPoints()
-        background:SetPoint("CENTER", icon)
+        if shift then
+            background:SetPoint("CENTER", icon, "CENTER", xShift, yShift)
+        else
+            background:SetPoint("CENTER", icon)
+        end
+    end
+
+    -- The gold ring over the mark is as large as the disc under the mark says the ring is,
+    -- which the placement above may have made smaller. It is anchored to the disc, around the
+    -- disc's circle and not its texture's middle.
+    local ringOver = background and background.caerdonRingOverOn and background.caerdonRingOver
+    if ringOver then
+        local discSize = background:GetWidth() or 0
+        local ringSize = discSize / RING_DISC_SHARE / GOLD_RING_ART
+        ringOver:SetSize(ringSize, ringSize)
+        ringOver:ClearAllPoints()
+        ringOver:SetPoint("CENTER", background, "CENTER", -RING_DISC_SHIFT[1] * discSize, -RING_DISC_SHIFT[2] * discSize)
+        local parent = background:GetParent()
+        if parent and ringOver:GetParent() ~= parent then
+            ringOver:SetParent(parent)
+        end
     end
 
     -- The upgrade badge sits on the icon's corner that points into the slot, overlapping it a
@@ -826,6 +866,7 @@ local function WatchPartsOf(caerdonButton)
     if icon then
         PutAlphaBack(caerdonButton, icon, true)
         PutAlphaBack(caerdonButton, icon.mogStatusBackground)
+        PutAlphaBack(caerdonButton, icon.mogStatusBackground and icon.mogStatusBackground.caerdonRingOver)
         PutAlphaBack(caerdonButton, icon.upgradeBadge)
         PutAlphaBack(caerdonButton, icon.upgradeBadgeRing)
     end
@@ -960,6 +1001,62 @@ local function SetPartShown(caerdonButton, region, shown)
     end
 end
 
+-- The gold ring that lies over a mark, as the store's lies over a category's icon. It goes
+-- where the icon's background goes: it is anchored to it (SetStatusIconPosition sizes it),
+-- and what the background is told of its alpha and of being shown, the ring is told too,
+-- whoever tells the background: a draw, a filter, a search, the icon going off screen, a host
+-- addon that shows the parts itself. A button has one from its first mark in the ring on.
+local GOLD_RING_ATLAS = "category-icon-ring"
+local GOLD_RING_FILE = "Interface\\Store\\Shop"
+local GOLD_RING_FILE_COORDS = { 0.291015625, 0.435546875, 0.48046875, 0.76953125 }
+
+local function RingOverFollowsShown(background)
+    if background.caerdonRingOverOn then
+        background.caerdonRingOver:SetShown(background:IsShown())
+    end
+end
+
+local function RingOverFollowsAlpha(background, alpha)
+    if background.caerdonRingOverOn then
+        background.caerdonRingOver:SetAlpha(alpha)
+    end
+end
+
+local function SetRingOver(caerdonButton, background, on)
+    local ringOver = background.caerdonRingOver
+    if not ringOver then
+        if not on then
+            return
+        end
+        -- Over the icon (sublevel 2), as the store's ring is over its icon: the ring's inner
+        -- shadow falls on what stands in it.
+        ringOver = caerdonButton:CreateTexture(nil, "ARTWORK", nil, 3)
+        if ringOver.SetAtlas and C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(GOLD_RING_ATLAS) then
+            ringOver:SetAtlas(GOLD_RING_ATLAS, false)
+        else
+            ringOver:SetTexCoord(unpack(GOLD_RING_FILE_COORDS))
+            ringOver:SetTexture(GOLD_RING_FILE)
+        end
+        ringOver:SetPoint("CENTER", background, "CENTER", 0, 0)
+        hooksecurefunc(ringOver, "SetAlpha", NoteAlphaSet)
+        ringOver:Hide()
+        background.caerdonRingOver = ringOver
+        hooksecurefunc(background, "Show", RingOverFollowsShown)
+        hooksecurefunc(background, "Hide", RingOverFollowsShown)
+        hooksecurefunc(background, "SetShown", RingOverFollowsShown)
+        hooksecurefunc(background, "SetAlpha", RingOverFollowsAlpha)
+    end
+    if on ~= (background.caerdonRingOverOn or false) then
+        background.caerdonRingOverOn = on
+        if on then
+            ringOver:SetAlpha(background:GetAlpha() or 0)
+            ringOver:SetShown(background:IsShown())
+        else
+            ringOver:Hide()
+        end
+    end
+end
+
 -- The helpers of SetItemButtonStatus. They are plain functions that are handed what they
 -- need: as functions made inside it they were four new closures for every draw.
 
@@ -974,7 +1071,8 @@ end
 
 -- The icon of each status that has a plain one: SetItemButtonStatus draws from this. The
 -- statuses with more to them are drawn by its own code: an upgrade, a piece kept for a look
--- ("transform"), "collected" (the equal-level icon, a gear set's), an owned housing item.
+-- ("transform"), an ingredient kept for a recipe ("ingredient", whose icon is a profession's),
+-- "collected" (the equal-level icon, a gear set's), an owned housing item.
 --   shownBy           the window's display rule that has to allow the icon
 --                     (displayInfo[shownBy].shouldShow); with none it is always drawn
 --   otherwise         the status it is drawn as where the window does not show this one
@@ -988,12 +1086,55 @@ end
 --   background        { texCoord, texture, color } behind the icon
 --   backgroundAdjust  how much smaller than its background the icon is
 --   nudge             moves the background against the icon (SetStatusIconPosition)
+--   ringShift         the same as { x, y } in shares of the background's size, so that it holds
+--                     on a slot of any size
+--   ringed            the icon stands in the gold ring, which is then GOLD_RING_SHARE of a
+--                     minor icon's size, and is this share of the ring. The background is the
+--                     dark disc under the icon (RING_DISC, with its ringShift); the ring
+--                     itself lies over the icon (SetRingOver)
 local PLUS_GREEN = { 0.4, 1, 0 }
 -- The ring an arrow stands on, and the square an arrow or the quest icon is cut from.
 local RING_COORDS = { (512 - 46 - 31) / 512, (512 - 31) / 512, 5 / 512, (5 + 46) / 512 }
 local RING_TEXTURE = "Interface\\HUD\\UIUnitFrameBoss2x"
 local FULL_COORDS = { -1 / 32, 33 / 32, -1 / 32, 33 / 32 }
 local COMBINE_GREEN = { 80 / 256, 252 / 256, 80 / 256, 253 / 256 }
+-- The gold ring a mark stands in that has no ring of its own (a weapon to train with, an
+-- ingredient's profession, the coins): the store's own ring, which is the one the sell
+-- icon's bag has drawn in, with its shading (author decision: a ring that is a line of one
+-- colour, as the ring of what cannot be looted is, read as no ring at all beside it).
+-- Blizzard lays it over a category's icon that has none drawn in, and so it lies here, over
+-- the mark (SetRingOver). Under the mark is a dark disc, as the bag has, under every mark:
+-- a picture that fills the ring still leaves pixels of it open (author's word). Measured
+-- in the textures of both clients:
+--   GOLD_RING_SHARE  the ring's size, gold edge to gold edge, as a share of a minor icon's:
+--                    the bag's ring is 29 of the 32 px its icon is cut to (30 px beside a
+--                    minor icon's 33.75 on a WoW Forever client's screen).
+--   GOLD_RING_ART    (above, for the placement) the ring's share of its own texture.
+--   RING_CUT         what stands in the ring is cut to this share of it, around the ring's
+--                    middle. The gold is opaque from 0.75 of the ring to its edge and lies
+--                    over the mark, so the cut is under the gold: it only keeps a mark from
+--                    reaching past the ring. How much of its texture the round mask's
+--                    circle fills is not known, so the cut is not at the gold's inner edge.
+--   RING_DISC        the disc: the ring of what cannot be looted, whose inside is dark and
+--                    opaque, at RING_DISC_SHARE of the gold ring (above), where its own
+--                    gold line (0.83 to 1 of it) lies under the gold of the store's ring
+--                    and its dark inside reaches under that gold all around. Nothing cuts
+--                    it: it is round itself. Its circle is not in the middle of its
+--                    texture (RING_DISC_SHIFT), so the ring is placed against it.
+-- A status's `ringed` is its mark's size as a share of the ring's. A mark is as large as
+-- leaves about a pixel between the outermost of its picture and the gold, as the sell
+-- icon's bag has (author's rule): more room than that and the mark is small for nothing.
+-- What matters is the picture, not its texture: the coins take up 0.7 of theirs, the swords
+-- reach the corners of theirs.
+-- The ring clips what stands in it (author's rule): a mark is cut to RING_CUT, so a picture
+-- may be larger than fits and is never drawn over the ring. The swords are: their tips and
+-- hilts end at the ring.
+local GOLD_RING_SHARE = 0.9
+local RING_CUT = 0.88
+local RING_DISC = { texCoord = RING_COORDS, texture = RING_TEXTURE }
+-- An ingredient's profession: a square icon whose sides are under the gold all around (the
+-- gold's inner edge is 0.75 of the ring) and whose corners the ring's cut takes off.
+local RINGED_ROUND_ICON = 0.82
 
 local STATUS_ICONS = {
     -- To learn. The Plus forms follow below.
@@ -1013,6 +1154,9 @@ local STATUS_ICONS = {
     -- recipes take. Shown where the icon for another toon is. The envelope fills its square,
     -- where a ring icon has a margin around the ring, so it is drawn at the smaller size the
     -- auction icon has: at the full one it read as larger than the icons beside it.
+    -- Not in the gold ring, where the coins and the swords are: the envelope is a square
+    -- that fills its texture and has a gold frame of its own, and a square inside the ring's
+    -- circle with its corners is half as wide as it is here (tried).
     send = { shownBy = "otherIcon", atlas = "ui-hud-minimap-mail-up", texture = "Interface\\MailFrame\\Mail-Icon" },
 
     upgradeNonEquipment = { motion = "bounce", backgroundAdjust = 4,
@@ -1024,15 +1168,25 @@ local STATUS_ICONS = {
     sellable = { shownBy = "sellableIcon", alpha = 0.9, ring = "Interface\\Store\\category-icon-bag" },
     -- The auction house pays enough more than a vendor to list it instead. "auction" follows
     -- below: it is a thing to sell where its own icon is off (anything but bags and bank).
-    auctionGoods = { shownBy = "auctionIcon", alpha = 0.9, atlas = "Auctioneer", texture = "Interface\\MoneyFrame\\UI-GoldIcon" },
+    -- In the gold ring too: the coins alone read as part of an item's picture.
+    auctionGoods = { shownBy = "auctionIcon", alpha = 0.9, ringed = 0.86, background = RING_DISC,
+        ringShift = RING_DISC_SHIFT, atlas = "Auctioneer", texture = "Interface\\MoneyFrame\\UI-GoldIcon" },
 
     -- A weapon to train a weapon skill with: the toon has the skill still to train and wears
     -- none of it. The crossed swords the client's own player frame has in combat: not the
     -- arrow, which says "wear this", and not the plus, which is a pile to combine. It often
     -- stands where the sell icon would, so it is shown where that is; whether such a weapon
     -- is marked at all is part of the verdict (CaerdonWeaponSkills.lua). The file is the
-    -- same swords for a client without the atlas, and the cut is that file's.
-    train = { shownBy = "sellableIcon", alpha = 0.9, atlas = "UI-HUD-UnitFrame-Player-CombatIcon",
+    -- same swords for a client without the atlas, and the cut is that file's. On the gold
+    -- ring, as most icons have one (author decision): the swords alone read as part of the
+    -- item's picture. Larger than fits the circle with the tips and the hilts, which the ring
+    -- cuts off (author decision: just inside it the swords were small), by as much of the
+    -- ring's hole as he saw and liked (0.8 of a ring whose hole was 0.83), and the ring moved
+    -- a little against them: the swords are not quite in the middle of their own picture
+    -- (a WoW Forever client's screen; the disc's own shift and 0.007 of the ring).
+    train = { shownBy = "sellableIcon", alpha = 0.9, ringed = 0.76,
+        background = RING_DISC, ringShift = { -0.0224, -0.015 },
+        atlas = "UI-HUD-UnitFrame-Player-CombatIcon",
         texCoord = { 0.5, 1, 0, 0.484375 }, texture = "Interface\\CharacterFrame\\UI-StateIcon" },
 
     -- A copy in a bag slot.
@@ -1291,8 +1445,10 @@ end
 -- quest's item: "readable" on a copy that can be read, "sellable" or "auction" on one a quest
 -- that can be done again still takes and that has nothing else to it. On the star or the grey
 -- gear ("own", "lowSkill"): "quest", for an item that starts a quest.
+-- keptIcon: the icon of the profession an ingredient is kept for (the status "ingredient"),
+-- as the verdict has it (bindingResult.keptIcon): the client's file for it.
 function CaerdonWardrobeMixin:SetItemButtonStatus(originalButton, item, feature, locationInfo, options, status,
-                                                  bindingStatus, transmogInfo, displayInfo, smallMark)
+                                                  bindingStatus, transmogInfo, displayInfo, smallMark, keptIcon)
     local caerdonButton = self:GetCaerdonButton(originalButton)
     if not caerdonButton then
         return
@@ -1366,6 +1522,7 @@ function CaerdonWardrobeMixin:SetItemButtonStatus(originalButton, item, feature,
             mogStatusBackground:SetTexture(nil)
             mogStatusBackground:SetAlpha(0)
             SetPartShown(caerdonButton, mogStatusBackground, false)
+            SetRingOver(caerdonButton, mogStatusBackground, false)
         end
         if mogStatus then
             mogStatus:SetVertexColor(1, 1, 1)
@@ -1608,13 +1765,17 @@ function CaerdonWardrobeMixin:SetItemButtonStatus(originalButton, item, feature,
     mogStatus:SetVertexColor(1, 1, 1)
     mogStatus:SetTexCoord(0, 1, 0, 1)
     mogStatus:SetTexture("")
-    -- Set again below by the one status that needs it.
+    -- Set again below by the statuses that need them.
     mogStatus.caerdonBackgroundNudge = nil
+    mogStatus.caerdonBackgroundShift = nil
 
     local isProminent = false
 
     -- Whether the icon is one of the store's ring icons (SetRingIcon).
     local isRingIcon = false
+    -- Whether the icon is a square one of the game's that is cut round to stand in a ring.
+    -- The icon's size as a share of the gold ring it stands in, where it stands in one.
+    local ringedShare = nil
     local caerdonType = item and item.GetCaerdonItemType and item:GetCaerdonItemType()
     local housingInfo = (caerdonType == CaerdonItemType.Housing and item:GetItemData() and item:GetItemData():GetHousingInfo()) or
         nil
@@ -1650,6 +1811,8 @@ function CaerdonWardrobeMixin:SetItemButtonStatus(originalButton, item, feature,
             -- Kept on the icon, not written into options: callers reuse one options table for a
             -- whole window, and the nudge used to leak onto every button drawn after this one.
             mogStatus.caerdonBackgroundNudge = statusIcon.nudge
+            mogStatus.caerdonBackgroundShift = statusIcon.ringShift
+            ringedShare = statusIcon.ringed
             local background = statusIcon.background
             if background then
                 mogStatusBackground:SetTexCoord(unpack(background.texCoord))
@@ -1679,6 +1842,22 @@ function CaerdonWardrobeMixin:SetItemButtonStatus(originalButton, item, feature,
         -- A piece to keep: raised on its upgrade track or converted at the Catalyst it has a
         -- look that is not known.
         DrawLookMark()
+    elseif status == "ingredient" then
+        -- An ingredient the toon keeps for a recipe of its own: the icon of the profession
+        -- most of those recipes are of, under the gold ring, which cuts its corners off (author
+        -- decision: a square icon of the game's on an item's own read as too large, and as no
+        -- mark of the addon's). Small and still, as the other marks of something kept are.
+        -- Only on what the toon holds (the window's rule), and nothing where the client names
+        -- no icon.
+        if keptIcon and displayInfo and displayInfo.ingredientIcon and displayInfo.ingredientIcon.shouldShow then
+            alpha = 0.9
+            ringedShare = RINGED_ROUND_ICON
+            mogStatus.caerdonBackgroundShift = RING_DISC_SHIFT
+            mogStatusBackground:SetTexCoord(unpack(RING_DISC.texCoord))
+            mogStatusBackground:SetTexture(RING_DISC.texture)
+            mogStatus:SetTexCoord(4 / 64, 60 / 64, 4 / 64, 60 / 64)
+            mogStatus:SetTexture(keptIcon)
+        end
     elseif status == "housingOwned" then
         isProminent = true
         iconBackgroundAdjustment = 2
@@ -1739,6 +1918,8 @@ function CaerdonWardrobeMixin:SetItemButtonStatus(originalButton, item, feature,
         mogStatus:SetTexture("")
         isProminent = false
         isRingIcon = false
+        ringedShare = nil
+        mogStatus.caerdonBackgroundShift = nil
         showAnim = false
     end
 
@@ -1850,6 +2031,14 @@ function CaerdonWardrobeMixin:SetItemButtonStatus(originalButton, item, feature,
     if isProminent then
         mogStatusBackground:SetSize(iconSize, iconSize)
         mogStatus:SetSize(iconSize - iconBackgroundAdjustment, iconSize - iconBackgroundAdjustment)
+    elseif ringedShare then
+        -- A mark in the gold ring: the ring as large as the rings of the icons beside it, the
+        -- mark a share of it, and so is the disc under the mark (the background).
+        local ringSize = iconSize * ICON_SIZE_DIFFERENTIAL * GOLD_RING_SHARE
+        iconSize = ringSize * RING_DISC_SHARE
+        iconBackgroundAdjustment = iconSize - ringSize * ringedShare
+        mogStatusBackground:SetSize(iconSize, iconSize)
+        mogStatus:SetSize(iconSize - iconBackgroundAdjustment, iconSize - iconBackgroundAdjustment)
     else
         iconSize = iconSize * ICON_SIZE_DIFFERENTIAL
         mogStatusBackground:SetSize(iconSize, iconSize)
@@ -1863,14 +2052,26 @@ function CaerdonWardrobeMixin:SetItemButtonStatus(originalButton, item, feature,
     -- options.roundStatusIcon, for a window with a light background (parchment): a ring icon's
     -- square holds a piece of its shadow, which is lost on a dark slot but shows there and turns
     -- with the animation. The icon is clipped to the ring; SetStatusIconPosition sizes the mask.
+    -- A mark in the gold ring is cut to the ring, around the ring's middle, which need not
+    -- be the mark's: the ring over it is what the mask is anchored to.
+    SetRingOver(caerdonButton, mogStatusBackground, ringedShare ~= nil)
+    local clipToRing = ringedShare ~= nil
     local ringMask = mogStatus.caerdonRingMask
-    local wantRingMask = (isRingIcon and options.roundStatusIcon) and true or false
+    local wantRingMask = (clipToRing or (isRingIcon and options.roundStatusIcon)) and true or false
+    mogStatus.caerdonMaskShare = clipToRing and RING_CUT / ringedShare or nil
     if wantRingMask and not ringMask then
         ringMask = caerdonButton:CreateMaskTexture()
         ringMask:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask", "CLAMPTOBLACKADDITIVE",
             "CLAMPTOBLACKADDITIVE")
         ringMask:SetPoint("CENTER", mogStatus, "CENTER", 0, 0)
         mogStatus.caerdonRingMask = ringMask
+    end
+    if ringMask and wantRingMask then
+        if clipToRing ~= (mogStatus.caerdonMaskOnRing or false) then
+            ringMask:ClearAllPoints()
+            ringMask:SetPoint("CENTER", clipToRing and mogStatusBackground.caerdonRingOver or mogStatus, "CENTER", 0, 0)
+            mogStatus.caerdonMaskOnRing = clipToRing
+        end
     end
     if ringMask and wantRingMask ~= (mogStatus.caerdonRingMaskOn or false) then
         if wantRingMask then
@@ -2631,7 +2832,7 @@ function CaerdonWardrobeMixin:ProcessItem(button, item, feature, locationInfo, o
                 bindingStatus)
         end
         self:SetItemButtonStatus(button, item, feature, locationInfo, options, mogStatus, bindingStatus, transmogInfo,
-            displayInfo, smallMark)
+            displayInfo, smallMark, bindingResult and bindingResult.keptIcon)
         self:SetItemButtonMogStatusFilter(button, options.isFiltered)
         self:SetItemButtonBindType(button, item, feature, locationInfo, options, mogStatus, bindingStatus,
             displayInfo)

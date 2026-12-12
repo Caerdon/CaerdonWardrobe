@@ -93,7 +93,7 @@ local statusCache = {}
 local QUEST_REPLACES = {
     collected = true, sellable = true, send = true, oldexpansion = true,
     own = true, ownPlus = true, other = true, otherPlus = true, otherNoLoot = true,
-    lowSkill = true, lowSkillPlus = true, transform = true, train = true,
+    lowSkill = true, lowSkillPlus = true, transform = true, train = true, ingredient = true,
 }
 local copySpellCache = {} -- item link -> combine facts of its use spell, see GetCopySpellFacts
 local copySpellLoads = {} -- spell ID -> "asked" or "answered": its data was asked for this session
@@ -1770,6 +1770,10 @@ end
 --               vendors everywhere sell (thread, spices, a vial): the other toon buys that
 --               where it stands.
 --   "sellable": this toon's own recipes take it, none of them counts, and a vendor pays.
+--   "ingredient": a recipe of this toon's that counts takes it, and the player asked for a
+--               mark on what a toon keeps (Icon.ShowKeptIngredients): the icon of the
+--               profession most of those recipes are of (the info's keptFor). Whatever else
+--               is true of it (a tool, the pet's food): it is kept all the same.
 -- Only for an item that is a material and nothing else: a trade good, or what the client
 -- itself calls a crafting reagent. A recipe can take anything, and an item of another class
 -- has a use of its own that no recipe says anything about: a hunter's arrows are what an
@@ -1786,19 +1790,23 @@ function CaerdonItemMixin:GetIngredientStatus(petAside)
     local iconConfig = CaerdonWardrobeConfig.Icon
     local showSend = iconConfig.ShowIngredientsForOtherToons == true
     local showOutgrown = iconConfig.ShowOutgrownIngredients == true
-    if not (showSend or showOutgrown) then
+    local showKept = iconConfig.ShowKeptIngredients == true
+    if not (showSend or showOutgrown or showKept) then
         return nil, nil
     end
     local info = self:GetIngredientInfo()
     if not info then
         return nil, nil
     end
-    if info.hasUse or info.undecided > 0 then
+    if (info.hasUse or info.undecided > 0) and not (showKept and info.hasUse) then
         return nil, info
     end
     local _, _, _, _, _, itemClassID = C_Item.GetItemInfoInstant(self:GetItemID())
     if itemClassID ~= Enum.ItemClass.Tradegoods and not self:GetIsCraftingReagent() then
         return nil, info
+    end
+    if info.hasUse then
+        return "ingredient", info
     end
     local questInfo = self:GetQuestItemInfo()
     if questInfo and (questInfo.isActive or questInfo.isUpcoming or questInfo.starts or questInfo.crateNeed) then
@@ -1830,6 +1838,33 @@ function CaerdonItemMixin:GetIngredientStatus(petAside)
         end
     end
     return nil, info
+end
+
+-- The recipes an ingredient is kept for, where the rule above is what keeps it: a material a
+-- recipe of this toon's that counts takes, which for that has the mark of an ingredient that
+-- is kept, or else neither the mail icon nor the sell icon, nor the auction icon where trade
+-- goods kept for a recipe have none. nil for anything else, and with all four of those
+-- switched off: nothing is kept from anything then. Otherwise the ingredient info's keptFor
+-- (CaerdonIngredients:GetItemInfo): per profession the recipe to name and how many more
+-- count, the profession with the most first, which is the one the mark is the icon of. For
+-- the tooltip, which says what the mark is for, or why the item has no icon.
+function CaerdonItemMixin:GetIngredientKeptFor()
+    local iconConfig = CaerdonWardrobeConfig.Icon
+    local keptFromAuction = iconConfig.ShowAuctionValue and iconConfig.AuctionTradeGoods == "skill"
+    if not (iconConfig.ShowKeptIngredients == true or iconConfig.ShowIngredientsForOtherToons == true or
+        iconConfig.ShowOutgrownIngredients == true or keptFromAuction) then
+        return nil
+    end
+    local itemID = self:GetItemID()
+    local info = itemID and self:GetIngredientInfo()
+    if not (info and info.hasUse and info.keptFor) then
+        return nil
+    end
+    local _, _, _, _, _, itemClassID = C_Item.GetItemInfoInstant(itemID)
+    if itemClassID ~= Enum.ItemClass.Tradegoods and not self:GetIsCraftingReagent() then
+        return nil
+    end
+    return info.keptFor
 end
 
 -- Whether the auction icon stays off a trade good because the toon keeps it as an ingredient
@@ -3635,8 +3670,15 @@ function CaerdonItemMixin:GetCaerdonStatus(feature, locationInfo)
 
     -- Ingredients this toon has no use for: one another toon's recipes take is one to send,
     -- one its own recipes have outgrown is sold or listed (docs/dev-notes.md, Ingredients).
+    -- And one it keeps for a recipe of its own, where the player wants those marked: the
+    -- icon of the profession most of the recipes that count are of, kept with the verdict
+    -- for the drawing (bindingResult.keptIcon).
     if mogStatus == nil or mogStatus == "" then
-        mogStatus = self:GetIngredientStatus() or mogStatus
+        local ingredientStatus, ingredientInfo = self:GetIngredientStatus()
+        mogStatus = ingredientStatus or mogStatus
+        if ingredientStatus == "ingredient" and ingredientInfo.keptFor then
+            bindingResult.keptIcon = CaerdonIngredients:GetProfessionIcon(ingredientInfo.keptFor[1].professionName)
+        end
     end
 
     -- Quest value replaces the "nothing left to do with this" results, something to send to
@@ -3684,8 +3726,9 @@ function CaerdonItemMixin:GetCaerdonStatus(feature, locationInfo)
     if CaerdonWardrobeConfig.Icon.ShowAuctionValue then
         local isSellable = mogStatus == "sellable"
         -- A tool the toon's own recipes name (an enchanting rod) is not stock to list.
-        -- Nor is an ingredient the toon keeps for its own recipes.
-        local isPlainTradeGood = (mogStatus == nil or mogStatus == "") and
+        -- Nor is an ingredient the toon keeps for its own recipes; where the player has the
+        -- auction icon on those as well, the mark of a kept ingredient gives way to it.
+        local isPlainTradeGood = (mogStatus == nil or mogStatus == "" or mogStatus == "ingredient") and
             (itemClassID == Enum.ItemClass.Tradegoods or isCraftingReagent) and
             self:GetProfessionToolInfo() == nil and not self:IsIngredientKeptFromAuction()
         -- A consumable is left as it came where the player wants no auction icon on those.
@@ -3707,7 +3750,7 @@ function CaerdonItemMixin:GetCaerdonStatus(feature, locationInfo)
         if mogStatus == "sellable" or mogStatus == "auction" then
             questMark = mogStatus
             mogStatus = "quest"
-        elseif mogStatus == nil or mogStatus == "" or mogStatus == "oldexpansion" then
+        elseif mogStatus == nil or mogStatus == "" or mogStatus == "oldexpansion" or mogStatus == "ingredient" then
             mogStatus = "quest"
         end
     end

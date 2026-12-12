@@ -90,7 +90,7 @@ return function(H, S)
         game:Set("GetProfessionInfo", function(index)
             local profession = world.professions[index]
             if profession then
-                return profession[1], 134400, world.rank, world.cap, 0, 0, profession[2]
+                return profession[1], profession[3] or 134400, world.rank, world.cap, 0, 0, profession[2]
             end
         end)
         game:Set("C_TradeSkillUI.IsTradeSkillReady", function() return world.ready end)
@@ -267,6 +267,20 @@ return function(H, S)
                 world.rowGreen = g == 1 and r ~= 1
             end
             namespace.Tooltip:AddIngredientUsers(tooltip, world.Item(itemID))
+            return table.concat(tooltip.lines, " | ")
+        end
+
+        -- The row the addon adds to the tooltip of a copy the toon keeps for a recipe of its
+        -- own. noCopy: the tooltip is of a link, so there is no copy to ask.
+        function world.KeptRow(itemID, noCopy)
+            local tooltip = { lines = {} }
+            function tooltip:AddLine(line) self.lines[#self.lines + 1] = H.PlainRowIcons(line) end
+            function tooltip:AddDoubleLine(left, right, r, g, b, rightR, rightG, rightB)
+                self.lines[#self.lines + 1] = H.PlainRowIcons(left) .. " => " .. H.PlainRowIcons(right)
+                world.rowWhite = r == 1 and g == 1 and b == 1
+                world.rowRightGray = rightR == 0.6 and rightG == 0.6 and rightB == 0.6
+            end
+            namespace.Tooltip:AddIngredientKeptFor(tooltip, not noCopy and world.Item(itemID) or nil)
             return table.concat(tooltip.lines, " | ")
         end
 
@@ -1305,7 +1319,234 @@ return function(H, S)
             capped.Open()
             Equal(capped.schematicsAsked, asked, "modes: a recording of this version and build keeps what its recipes take and make")
             Equal(capped.Saved().Cooking.recipes[FEAST].favorite, true, "favorites: the list says which they are when it is read")
+            -- The tooltip's row for a kept ingredient: a recipe that counts only for what it
+            -- makes is named with the recipe it is for.
+            capped.recipes[FEAST].favorite = nil
+            capped.client:Fire("TRADE_SKILL_FAVORITES_CHANGED", false, FEAST)
+            Equal(capped.KeptRow(TRUFFLE), "(profession 134400) Kept for Truffle Pie => (nothing)",
+                "kept for, at the cap: a recipe it knows that is not gray is named")
+            Equal(capped.KeptRow(BONE), "(profession 134400) Kept for Pot of Stock => for Truffle Pie",
+                "kept for: a recipe that makes an ingredient is named with the recipe that takes what it makes")
+            Equal(capped.KeptRow(ROOT), "", "kept for, at the cap: an ingredient to sell has no row")
             capped.Errors("modes")
+        end
+
+        -- The tooltip's row that names the recipe an ingredient is kept for
+        -- (features/Tooltip.lua, AddIngredientKeptFor): on a copy that has no icon because a
+        -- recipe of the toon's that counts takes it.
+        for _, flavor in ipairs({ "forever", "retail" }) do
+            local function Label(text) return "kept for, " .. flavor .. ": " .. text end
+            local STEW = 9006
+            local kept = Start({ flavor = flavor, label = "kept for, " .. flavor, tooltip = true })
+            -- A recipe that takes what is no material to the client.
+            kept.recipes[STEW] = { name = "Arrow Stew", learned = true, difficulty = GREEN, canSkillUp = true, skillUps = 1,
+                trivial = 200, slots = { Slot({ ARROW }, 1) } }
+            kept.listed = { STEAK, ROAST, CAKE, RIBS, MYSTERY, STEW }
+            Equal(kept.KeptRow(WOLF), "", Label("nothing before a recording"))
+            kept.Open()
+            local config = kept.env.CaerdonWardrobeConfig
+            local function Refresh()
+                kept.env.CaerdonWardrobe:RefreshItems("test")
+            end
+
+            Equal(kept.KeptRow(WOLF), "(profession 134400) Kept for Wolf Steak => (nothing)",
+                Label("the recipe that takes it, behind its profession's icon"))
+            Check(kept.rowWhite == true, Label("in white"))
+            Equal(kept.env.CaerdonIngredients:GetProfessionIcon("Cooking"), 134400, Label("the icon is the client's for the profession"))
+            Equal(kept.env.CaerdonIngredients:GetProfessionIcon("Smelting"), nil, Label("and none for what is no profession of the toon's"))
+            Equal(kept.KeptRow(SPICE), "(profession 134400) Kept for Wolf Steak and 1 more => (nothing)",
+                Label("of two that count the one it knows is named, and how many more"))
+            Equal(kept.KeptRow(SPIDER), "(profession 134400) Kept for Spider Cake => not learned",
+                Label("a recipe still to learn is named as one"))
+            Check(kept.rowRightGray == true, Label("with that in gray"))
+            Equal(kept.KeptRow(BOAR), "", Label("an outgrown ingredient, which has the sell icon, has no row"))
+            Equal(kept.KeptRow(CLAM), "", Label("nor one nothing says counts"))
+            Equal(kept.KeptRow(ORE), "", Label("nor one no recorded recipe takes"))
+            Equal(kept.Info(ARROW) ~= nil and kept.Info(ARROW).hasUse, true, Label("what is no material has a recipe that counts"))
+            Equal(kept.KeptRow(ARROW), "", Label("and no row: the rule keeps only materials"))
+            Equal(kept.KeptRow(WOLF, true), "", Label("a tooltip of a link has no row"))
+
+            local section = kept.Section(SPICE)
+            Check(Has(section, "  Kept For: Cooking: Wolf Steak (recipe 9001), and 1 more that count; the profession's icon 134400"),
+                Label("the export names the recipe and the icon (" .. tostring(section) .. ")"))
+            Check(Has(section, "  Kept For: Tooltip Rows: switched on"), Label("and that the rows are on"))
+            Check(Has(section, "  Kept For: Mark On The Item: switched off"), Label("and that the mark on the item is not"))
+            Check(Has(kept.Section(SPIDER), "  Kept For: Cooking: Spider Cake (recipe 9003), not learned, and 0 more that count"),
+                Label("and of a recipe still to learn that it is one"))
+            Check(Has(kept.Section(BOAR), "  Kept For: nothing the tooltip would name"), Label("and where there is none"))
+
+            -- A favorite before the rest: with every known recipe counting, two take the meat.
+            kept.env.CaerdonToons:SetProfessionMode(kept.env.UnitName("player"), "Cooking", "known")
+            Equal(kept.KeptRow(BOAR), "(profession 134400) Kept for Boar Ribs and 1 more => (nothing)",
+                Label("of two alike the first by name"))
+            kept.recipes[ROAST].favorite = true
+            kept.client:Fire("TRADE_SKILL_FAVORITES_CHANGED", true, ROAST)
+            Equal(kept.KeptRow(BOAR), "(profession 134400) Kept for Roasted Boar and 1 more => (nothing)",
+                Label("a favorite is named before another it knows"))
+            Check(Has(kept.Section(BOAR), "  Kept For: Cooking: Roasted Boar (recipe 9002), a favorite, and 1 more that count"),
+                Label("which the export says"))
+            kept.recipes[ROAST].favorite = nil
+            kept.client:Fire("TRADE_SKILL_FAVORITES_CHANGED", false, ROAST)
+            kept.env.CaerdonToons:SetProfessionMode(kept.env.UnitName("player"), "Cooking", nil)
+
+            -- The mark on the item (Icon.ShowKeptIngredients): the status "ingredient" on a
+            -- material a recipe that counts takes, with the profession's icon beside the
+            -- verdict for the drawing. Off as the addon comes.
+            local function Verdict(itemID)
+                local item = kept.Item(itemID)
+                local ready, status, result
+                kept.client:TickUntil(function()
+                    ready, status, _, result = item:GetCaerdonStatus()
+                    return ready
+                end, 10)
+                return tostring(status) .. " / " .. tostring(result and result.keptIcon)
+            end
+            local plainWolf, plainBoar, plainClam, plainOre, plainArrow =
+                Verdict(WOLF), Verdict(BOAR), Verdict(CLAM), Verdict(ORE), Verdict(ARROW)
+            Check(not plainWolf:find("ingredient", 1, true) and plainWolf:find(" / nil", 1, true) ~= nil,
+                Label("the mark is off as the addon comes: a kept ingredient has no status for it (" .. plainWolf .. ")"))
+            config.Icon.ShowKeptIngredients = true
+            Refresh()
+            Equal(Verdict(WOLF), "ingredient / 134400", Label("the mark: a kept ingredient has it, with its profession's icon"))
+            Equal(Verdict(SPIDER), "ingredient / 134400", Label("the mark: so has one kept for a recipe still to learn"))
+            Equal(Verdict(BOAR), plainBoar, Label("the mark: an outgrown ingredient is one to sell as before"))
+            Equal(Verdict(CLAM), plainClam, Label("the mark: one nothing says counts is as before"))
+            Equal(Verdict(ORE), plainOre, Label("the mark: one no recorded recipe takes is as before"))
+            Equal(Verdict(ARROW), plainArrow, Label("the mark: what is no material is as before"))
+            Equal(kept.KeptRow(WOLF), "(profession 134400) Kept for Wolf Steak => (nothing)",
+                Label("the mark: the row is under an item that has it"))
+            Check(Has(kept.Section(WOLF), "  Kept For: Mark On The Item: switched on: the icon of Cooking"),
+                Label("the mark: the export says whose icon it is"))
+            Check(Has(kept.Section(BOAR), "  Kept For: Mark On The Item: switched on"), Label("the mark: and that it is on where there is none"))
+            -- The mark alone keeps the row: with the sell, the mail and the auction icon's
+            -- rules off, the mark is still what says the item is kept.
+            config.Icon.ShowIngredientsForOtherToons, config.Icon.ShowOutgrownIngredients = false, false
+            config.Icon.AuctionTradeGoods = "all"
+            Refresh()
+            Equal(Verdict(WOLF), "ingredient / 134400", Label("the mark: with every other rule off as well"))
+            Equal(kept.KeptRow(WOLF), "(profession 134400) Kept for Wolf Steak => (nothing)", Label("the mark: and its row"))
+            Equal(Verdict(BOAR), plainClam, Label("the mark: an outgrown ingredient has no icon with the sell icon's rule off"))
+            -- The auction icon on every trade good that pays, kept ones too, is the player's
+            -- word for those: it comes before the mark, as it came before no icon.
+            local mixin = kept.env.CaerdonItemMixin
+            local getAuctionValueInfo = mixin.GetAuctionValueInfo
+            mixin.GetAuctionValueInfo = function() return { shouldAuction = true } end
+            config.Icon.ShowAuctionValue = true
+            Refresh()
+            Equal(Verdict(WOLF):match("^%S+"), "auctionGoods", Label("the mark: the auction icon on every trade good comes first"))
+            config.Icon.AuctionTradeGoods = "skill"
+            Refresh()
+            Equal(Verdict(WOLF), "ingredient / 134400", Label("the mark: and not where kept trade goods have no auction icon"))
+            config.Icon.AuctionTradeGoods = "none"
+            Refresh()
+            Equal(Verdict(WOLF), "ingredient / 134400", Label("the mark: nor where no trade good has one"))
+            mixin.GetAuctionValueInfo = getAuctionValueInfo
+            config.Icon.ShowAuctionValue = kept.namespace:GetDefaultConfig().Icon.ShowAuctionValue
+            config.Icon.ShowIngredientsForOtherToons, config.Icon.ShowOutgrownIngredients = true, true
+            config.Icon.AuctionTradeGoods = "skill"
+            Refresh()
+
+            -- More than one profession: a row for each, the one with the most recipes that
+            -- count first, and the mark is that one's icon. A second profession recorded as
+            -- the first was, with recipes of its own.
+            local BANDAGE_ICON = 135966
+            local function Wrap(name, reagents, learned)
+                local recipe = H.DeepCopy(kept.Saved().Cooking.recipes[STEAK])
+                recipe.name, recipe.reagents, recipe.learned = name, reagents, learned ~= false
+                return recipe
+            end
+            local firstAid = H.DeepCopy(kept.Saved().Cooking)
+            firstAid.skillLine, firstAid.line = FIRST_AID, "First Aid"
+            firstAid.recipes = {
+                [9101] = Wrap("Wolf Wrap", { [WOLF] = 1 }),
+                [9102] = Wrap("Heavy Wolf Wrap", { [WOLF] = 2 }),
+                [9103] = Wrap("Spiced Wrap", { [SPICE] = 1 }),
+                [9104] = Wrap("Spider Wrap", { [SPIDER] = 1 }),
+            }
+            kept.Saved()["First Aid"] = firstAid
+            kept.professions = { { "Cooking", COOKING }, { "First Aid", FIRST_AID, BANDAGE_ICON } }
+            -- As the recorder says it: the list of what the recipes take is made again.
+            local function Recorded()
+                kept.env.CaerdonIngredients:OnRecipesRecorded()
+                Refresh()
+            end
+            Recorded()
+            Equal(kept.KeptRow(WOLF),
+                "(profession 135966) Kept for Heavy Wolf Wrap and 1 more => (nothing) | (profession 134400) Kept for Wolf Steak => (nothing)",
+                Label("two professions: a row for each, the one with more recipes first"))
+            Equal(Verdict(WOLF), "ingredient / 135966", Label("two professions: the mark is the icon of the one with more"))
+            Equal(kept.KeptRow(SPICE),
+                "(profession 134400) Kept for Wolf Steak and 1 more => (nothing) | (profession 135966) Kept for Spiced Wrap => (nothing)",
+                Label("two professions: each counts its own recipes"))
+            Equal(Verdict(SPICE), "ingredient / 134400", Label("two professions: and the mark follows"))
+            Equal(kept.KeptRow(SPIDER),
+                "(profession 135966) Kept for Spider Wrap => (nothing) | (profession 134400) Kept for Spider Cake => not learned",
+                Label("two professions with as many: the one with a recipe it knows first"))
+            Equal(Verdict(SPIDER), "ingredient / 135966", Label("two professions with as many: and the mark is its icon"))
+            firstAid.recipes[9104] = Wrap("Spider Wrap", { [SPIDER] = 1 }, false)
+            Recorded()
+            Equal(kept.KeptRow(SPIDER),
+                "(profession 134400) Kept for Spider Cake => not learned | (profession 135966) Kept for Spider Wrap => not learned",
+                Label("two professions alike: by name"))
+            local both = kept.Section(WOLF)
+            Check(Has(both, "  Kept For: First Aid: Heavy Wolf Wrap (recipe 9102), and 1 more that count; the profession's icon 135966") and
+                Has(both, "  Kept For: Cooking: Wolf Steak (recipe 9001), and 0 more that count; the profession's icon 134400"),
+                Label("two professions: the export has a line for each (" .. tostring(both) .. ")"))
+            Check(Has(both, "  Kept For: Mark On The Item: switched on: the icon of First Aid"),
+                Label("two professions: and says whose icon the mark is"))
+            -- A profession the player chose nothing for counts for nothing here too.
+            kept.env.CaerdonToons:SetProfessionMode(kept.env.UnitName("player"), "First Aid", "none")
+            Equal(kept.KeptRow(WOLF), "(profession 134400) Kept for Wolf Steak => (nothing)",
+                Label("two professions, one set to nothing: the other's row alone"))
+            Equal(Verdict(WOLF), "ingredient / 134400", Label("two professions, one set to nothing: and the other's icon"))
+            kept.env.CaerdonToons:SetProfessionMode(kept.env.UnitName("player"), "First Aid", nil)
+            kept.Saved()["First Aid"] = nil
+            kept.professions = { { "Cooking", COOKING }, { "First Aid", FIRST_AID } }
+            Recorded()
+            Equal(Verdict(WOLF), "ingredient / 134400", Label("one profession again: its icon"))
+
+            -- A copy with an icon of its own has that icon's rows: a quest takes it, and the
+            -- quest's icon comes before the mark of a kept ingredient.
+            local getItemQuestInfo = kept.env.CaerdonQuestItems.GetItemQuestInfo
+            kept.env.CaerdonQuestItems.GetItemQuestInfo = function(_, itemID)
+                return itemID == WOLF and { hasQuestValue = true, isActive = true, isUpcoming = false, quests = {} } or nil
+            end
+            Refresh()
+            Equal(kept.Status(WOLF), "quest", Label("the mark: an ingredient a quest takes has the quest's icon"))
+            kept.env.CaerdonQuestItems.GetItemQuestInfo = getItemQuestInfo
+            config.Icon.ShowKeptIngredients = false
+            Refresh()
+            Equal(Verdict(WOLF), plainWolf, Label("the mark switched off: as before"))
+
+            local getItemQuestInfo = kept.env.CaerdonQuestItems.GetItemQuestInfo
+            kept.env.CaerdonQuestItems.GetItemQuestInfo = function(_, itemID)
+                return itemID == WOLF and { hasQuestValue = true, isActive = true, isUpcoming = false, quests = {} } or nil
+            end
+            Refresh()
+            Equal(kept.Status(WOLF), "quest", Label("an ingredient a quest takes has the quest's icon"))
+            Equal(kept.KeptRow(WOLF), "", Label("and no row"))
+            kept.env.CaerdonQuestItems.GetItemQuestInfo = getItemQuestInfo
+            Refresh()
+
+            -- The switch.
+            config.Tooltip.ShowIngredientKeptFor = false
+            Equal(kept.KeptRow(WOLF), "", Label("switched off: no row"))
+            Check(Has(kept.Section(WOLF), "  Kept For: Tooltip Rows: switched off"), Label("switched off: which the export says"))
+            config.Tooltip.ShowIngredientKeptFor = true
+
+            -- Nothing is kept from anything with the three icons' rules off.
+            config.Icon.ShowIngredientsForOtherToons, config.Icon.ShowOutgrownIngredients = false, false
+            Refresh()
+            Equal(kept.KeptRow(WOLF), "(profession 134400) Kept for Wolf Steak => (nothing)",
+                Label("with the auction icon alone leaving kept trade goods out, the row is there"))
+            config.Icon.AuctionTradeGoods = "all"
+            Refresh()
+            Equal(kept.KeptRow(WOLF), "", Label("with no rule that keeps an ingredient, no row"))
+            config.Icon.ShowOutgrownIngredients = true
+            Refresh()
+            Equal(kept.KeptRow(WOLF), "(profession 134400) Kept for Wolf Steak => (nothing)",
+                Label("with the sell icon's rule on again, the row is back"))
+            kept.Errors("kept for, " .. flavor)
         end
 
         -- The same for another toon: what is sent to it follows its mode, its cap and its

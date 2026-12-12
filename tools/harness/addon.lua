@@ -110,7 +110,8 @@ end
 -- A tooltip row of the addon's as a scenario reads it: its icons as words. (mail) the mail
 -- icon, (gear) the gray gear, (has) the mark of a toon that has a copy, (unknown) the mark of
 -- one nothing is recorded of, (sellable) the sellable icon's bag, ( ) the blank as wide as an icon, (nothing) the blank of one
--- pixel on the right of a row with no fact.
+-- pixel on the right of a row with no fact, (profession 134400) an icon named by its file's
+-- number, as a profession's is.
 function H.PlainRowIcons(text)
     text = tostring(text)
     local function Either(atlas, file, word)
@@ -126,6 +127,8 @@ function H.PlainRowIcons(text)
     Either("UI%-HUD%-UnitFrame%-Player%-CombatIcon", "Interface\\CharacterFrame\\UI%-StateIcon", "(swords)")
     Either("Auctioneer", "Interface\\MoneyFrame\\UI%-GoldIcon", "(auction)")
     Either(nil, "Interface\\Store\\category%-icon%-bag", "(sellable)")
+    -- An icon the client names by a file's number: a profession's (profession 134400).
+    text = text:gsub("|T(%d+):%d+:%d+[:%d]*|t", "(profession %1)")
     text = text:gsub("|TInterface\\Common\\spacer:1:1|t", "(nothing)")
     return (text:gsub("|TInterface\\Common\\spacer:%d+:%d+|t", "( )"))
 end

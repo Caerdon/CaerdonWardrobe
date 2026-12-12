@@ -11,13 +11,15 @@
 -- one the toon knows that makes an ingredient of a recipe that counts (the bolt a pattern
 -- takes keeps the cloth).
 --
--- Two statuses come of it (CaerdonItemMixin:GetIngredientStatus, in CaerdonItem.lua):
---   "send":     this toon has no use for it and another toon's recipes do: mail it. Not what
---               vendors everywhere sell (CaerdonVendorGoods.lua).
---   "sellable": this toon's recipes take it, none of them counts, and nobody else wants it.
--- An ingredient a recipe of this toon's counts for is kept, with no icon. One no recorded
--- recipe of this toon's takes is never called sellable: nothing says what else it is good
--- for.
+-- Three statuses come of it (CaerdonItemMixin:GetIngredientStatus, in CaerdonItem.lua):
+--   "send":       this toon has no use for it and another toon's recipes do: mail it. Not what
+--                 vendors everywhere sell (CaerdonVendorGoods.lua).
+--   "sellable":   this toon's recipes take it, none of them counts, and nobody else wants it.
+--   "ingredient": a recipe of this toon's counts for it, and the player asked for a mark on
+--                 what is kept: the icon of the profession most of those recipes are of.
+-- Without that option an ingredient a recipe of this toon's counts for is kept with no icon.
+-- One no recorded recipe of this toon's takes is never called sellable: nothing says what
+-- else it is good for.
 --
 -- The data is types/RecipeMixin.lua's: every recipe of a profession with what it takes and
 -- what the client said about it, written down whenever that profession's window is open (the
@@ -46,7 +48,7 @@ local DIFFICULTY_NAMES = {
 -- This toon: { byItem = { [itemID] = { { professionName, recipeID, recipe, entry, quantity,
 --   rank, maxRank, mode, counts, feeds } ... } }, recorded = { [profession name now] = entry },
 --   notRecorded = { names }, dropped = { names }, setAside = { names },
---   modes = { [profession name now] = mode } }
+--   modes = { [profession name now] = mode }, icons = { [profession name now] = its icon } }
 -- mode: which recipes of the profession count (CaerdonToons, the Toons settings page). With
 -- "none" its recipes are in the list, marked, and count for nothing (setAside names those).
 -- feeds: the recipe does not count by itself and makes an ingredient of one that does, named.
@@ -62,23 +64,24 @@ local indexBuilds, indexKept = 0, 0
 local othersIndex
 
 -- The toon's professions right now: { [name] = true }, { [skill line] = name },
--- { [name] = rank }, { [name] = the rank's cap }
+-- { [name] = rank }, { [name] = the rank's cap }, { [name] = the profession's icon }
 local function ReadProfessions()
-    local names, skillLines, ranks, caps = {}, {}, {}, {}
+    local names, skillLines, ranks, caps, icons = {}, {}, {}, {}, {}
     if GetProfessions and GetProfessionInfo then
         for _, professionIndex in pairs({ GetProfessions() }) do
-            local name, _, rank, cap, _, _, skillLine = GetProfessionInfo(professionIndex)
+            local name, icon, rank, cap, _, _, skillLine = GetProfessionInfo(professionIndex)
             if name and name ~= "" then
                 names[name] = true
                 ranks[name] = rank
                 caps[name] = cap
+                icons[name] = icon
                 if skillLine then
                     skillLines[skillLine] = name
                 end
             end
         end
     end
-    return names, skillLines, ranks, caps
+    return names, skillLines, ranks, caps, icons
 end
 
 local function SortUses(a, b)
@@ -297,8 +300,9 @@ local function RecordedRecipes()
 end
 
 local function BuildIndex()
-    local names, skillLines, ranks, caps = ReadProfessions()
-    local built = { byItem = {}, recorded = {}, notRecorded = {}, dropped = {}, setAside = {}, modes = {}, atCap = {} }
+    local names, skillLines, ranks, caps, icons = ReadProfessions()
+    local built = { byItem = {}, recorded = {}, notRecorded = {}, dropped = {}, setAside = {}, modes = {}, atCap = {},
+        icons = icons }
 
     -- A profession the toon dropped keeps its saved recording, so it only counts while the toon
     -- still has that profession.
@@ -493,6 +497,22 @@ local function SortToons(a, b)
     return a.professionName < b.professionName
 end
 
+-- Which of this toon's recipes that count is the one to name as what an ingredient is kept
+-- for (GetItemInfo's keptFor): the lower the better, and of two alike the first in the list's
+-- order (profession, then name). One the toon can make now before one still to learn; of
+-- those a favorite, which the player picked; then one that gives skill; then any other that
+-- counts by itself; last a recipe that only counts for what it makes (feeds).
+local function NameOrder(recipe)
+    if not recipe.learned then
+        return recipe.favorite and 4 or 5
+    elseif recipe.favorite then
+        return 0
+    elseif recipe.feeds then
+        return 3
+    end
+    return recipe.state == "skill" and 1 or 2
+end
+
 -- nil when no recorded recipe takes the item, otherwise
 --   { recipes = { this toon's: { professionName, recipeID, name, quantity, learned, favorite,
 --                   difficulty, difficultyName, canSkillUp, skillUps, maxTrivialLevel, sourceType,
@@ -503,6 +523,12 @@ end
 --                   feeds = the recipe that counts and takes what it makes,
 --                   isUse = it counts: true / false / nil (Judge), reading = the same in words } ... },
 --     hasUse = one of them counts,
+--     keptFor = { { professionName, recipeID, name, learned, favorite, feeds, count, more } ... }
+--                   per profession of the toon's with a recipe that counts: the one of them
+--                   to name as what the item is kept for (NameOrder), how many of the
+--                   profession's count and how many more than the one named that is. The
+--                   profession with the most first, then the one with the better recipe to
+--                   name, then by name; nil where none counts,
 --     undecided = how many nothing says of whether they count,
 --     isOutgrown = this toon's recipes take it and none of them counts,
 --     others = { other toons': { toon, toonRank, professionName, recipeID, name, quantity,
@@ -561,6 +587,41 @@ function CaerdonIngredients:GetItemInfo(itemID)
     end
     info.isOutgrown = #info.recipes > 0 and not info.hasUse and info.undecided == 0
 
+    local byProfession = {}
+    for _, recipe in ipairs(info.recipes) do
+        if recipe.isUse == true then
+            local kept = byProfession[recipe.professionName]
+            if not kept then
+                kept = { professionName = recipe.professionName, count = 0 }
+                byProfession[recipe.professionName] = kept
+                info.keptFor = info.keptFor or {}
+                info.keptFor[#info.keptFor + 1] = kept
+            end
+            kept.count = kept.count + 1
+            local order = NameOrder(recipe)
+            if not kept.order or order < kept.order then
+                kept.order, kept.recipeID, kept.name = order, recipe.recipeID, recipe.name
+                kept.learned, kept.favorite, kept.feeds = recipe.learned == true, recipe.favorite == true, recipe.feeds
+            end
+        end
+    end
+    if info.keptFor then
+        -- The profession with the most recipes that count first; of two with as many, the one
+        -- whose named recipe is the better reason (one the toon can make before one still to
+        -- learn), then by name.
+        table.sort(info.keptFor, function(a, b)
+            if a.count ~= b.count then
+                return a.count > b.count
+            elseif a.order ~= b.order then
+                return a.order < b.order
+            end
+            return tostring(a.professionName) < tostring(b.professionName)
+        end)
+        for _, kept in ipairs(info.keptFor) do
+            kept.more, kept.order = kept.count - 1, nil
+        end
+    end
+
     local wanted = {}
     for _, fact in ipairs(uses.others or {}) do
         local isUse, state, _, reading, mode = Judge(fact)
@@ -595,6 +656,14 @@ function CaerdonIngredients:GetItemInfo(itemID)
     end
     table.sort(info.wantedBy, SortToons)
     return info
+end
+
+-- The icon of one of this toon's professions, by the name it has now: the client's own, as
+-- its professions book shows it (GetProfessionInfo's second value, in both flavors' book).
+-- nil for a name that is not a profession of the toon's. For the mark on an ingredient the
+-- toon keeps and the tooltip rows that name what it is kept for; no verdict is made from it.
+function CaerdonIngredients:GetProfessionIcon(professionName)
+    return professionName and GetIndex().icons[professionName] or nil
 end
 
 -- changed: what the refresh is about (CaerdonWardrobe:RefreshItems), nil for anything. The
