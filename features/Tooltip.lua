@@ -953,6 +953,8 @@ end
 local priceBuilds = setmetatable({}, { __mode = "k" })
 -- The tooltips whose rows are of a pile, by the item: asked to fill again when Shift changes.
 local pricedPiles = setmetatable({}, { __mode = "k" })
+-- The same for a Waylaid Crate's rows where the toon holds more than one (AddCrateRows).
+local cratePiles = setmetatable({}, { __mode = "k" })
 local pricesRegisteredLate = false
 
 local function WantsPrices()
@@ -1096,15 +1098,18 @@ end
 -- Shift pressed or let go: a tooltip whose rows are of a pile is filled again, so that they
 -- change with the key and not at the tooltip's next filling.
 local function OnShiftChanged()
-    local shown = {}
-    for tooltip, itemID in pairs(pricedPiles) do
-        local data = tooltip.IsShown and tooltip:IsShown() and tooltip.GetPrimaryTooltipData and tooltip:GetPrimaryTooltipData() or nil
-        if type(data) == "table" and not issecretvalue(data.type) and data.type == Enum.TooltipDataType.Item and
-            not issecretvalue(data.id) and data.id == itemID and tooltip.RefreshData then
-            shown[#shown + 1] = tooltip
+    local shown, seen = {}, {}
+    for _, piles in ipairs({ pricedPiles, cratePiles }) do
+        for tooltip, itemID in pairs(piles) do
+            local data = tooltip.IsShown and tooltip:IsShown() and tooltip.GetPrimaryTooltipData and tooltip:GetPrimaryTooltipData() or nil
+            if not seen[tooltip] and type(data) == "table" and not issecretvalue(data.type) and
+                data.type == Enum.TooltipDataType.Item and not issecretvalue(data.id) and data.id == itemID and tooltip.RefreshData then
+                seen[tooltip] = true
+                shown[#shown + 1] = tooltip
+            end
         end
+        wipe(piles)
     end
-    wipe(pricedPiles)
     for _, tooltip in ipairs(shown) do
         xpcall(tooltip.RefreshData, geterrorhandler(), tooltip)
     end
@@ -1583,20 +1588,28 @@ function TooltipMixin:AddCrateRows(tooltip, item)
 
     local crate = item:GetCrateInfo()
     if crate then
+        cratePiles[tooltip] = nil
         if not crate.wanted or crate.listHolds == false then
             return
         end
         local size = self:GetQuestRowIconSize(tooltip)
         local daylightPrices = CaerdonAuctionValue ~= nil and CaerdonAuctionValue.HasOtherPriceLines ~= nil and
             CaerdonAuctionValue:HasOtherPriceLines("Daylight UI")
+        -- With more than one crate, as a pile's prices are: what the crates take, and with Shift
+        -- held what one takes, as the use line above has it. A kept bundle counts the crates it
+        -- is kept for, any other every crate held, so that the rows are of the same crates.
+        local copies = math.max(1, crate.copies or 0)
+        local one = copies > 1 and IsShiftKeyDown ~= nil and IsShiftKeyDown() == true
+        cratePiles[tooltip] = copies > 1 and item:GetItemID() or nil
         for _, bundle in ipairs(crate.bundles) do
             local chosen = bundle.crates > 0
-            local need = bundle.amount * math.max(1, bundle.crates)
+            local crates = one and 1 or chosen and bundle.crates or copies
+            local need = bundle.amount * crates
             local free = bundle.free or bundle.owned
             local held = format("%d/%d", free, need)
             -- Not while Daylight UI's own price lines are on: it prices each bundle below.
             if bundle.worthFrom == "auction" and bundle.value and not daylightPrices then
-                held = MoneyText(bundle.value * math.max(1, bundle.crates)) .. "  " .. held
+                held = MoneyText(bundle.value * crates) .. "  " .. held
             end
             local enough = free >= need
             local shade = chosen and 1 or 0.6

@@ -153,6 +153,13 @@ local questLog = {
     keptNames = 0,        -- objectives of the last scan that had no text and kept their name
 }
 
+-- What the log's quests take by way of a recipe of the toon's (CaerdonQuestCrafts.lua): made
+-- when first asked after the log was read, nil until then. For the export: how often it was
+-- made, and how often what the toon holds of an item it plans for changed it.
+local QuestCrafts = NS.QuestCrafts
+local craftPlan
+local craftHistory = { builds = 0, refreshes = 0, lastChange = nil }
+
 -- The names the log's item objectives have had this session: questID -> { [objective] = name }.
 -- An objective's text names its item only while the client has that item's data, and the
 -- client drops item data again (notes: Upgrades, the item cache). A scan that finds an
@@ -411,6 +418,7 @@ local function EnsureQuestLog()
         questLog.keptNames = 0
     end
     questLog.lastScan = GetTime()
+    craftPlan = nil
     if questLog.keptNames > 0 then
         namesHistory.scansThatKept = namesHistory.scansThatKept + 1
         namesHistory.lastKept = questLog.lastScan
@@ -418,6 +426,59 @@ local function EnsureQuestLog()
     if questLog.incomplete then
         ScheduleRecheck()
     end
+end
+
+local function EnsureCraftPlan()
+    EnsureQuestLog()
+    if not craftPlan then
+        craftPlan = QuestCrafts:Build(questLog.itemCounts)
+        craftHistory.builds = craftHistory.builds + 1
+    end
+    return craftPlan
+end
+
+-- The plan made again from the same reading of the log, and a refresh where it comes out
+-- another way. why: for the refresh's reason.
+local function RebuildCraftPlan(why)
+    if not craftPlan then
+        return
+    end
+    local before = QuestCrafts:Signature(craftPlan)
+    craftPlan = QuestCrafts:Build(questLog.itemCounts)
+    craftHistory.builds = craftHistory.builds + 1
+    if QuestCrafts:Signature(craftPlan) ~= before then
+        craftHistory.refreshes = craftHistory.refreshes + 1
+        craftHistory.lastChange = why
+        if CaerdonWardrobe and CaerdonWardrobe.RefreshItems then
+            CaerdonWardrobe:RefreshItems("quest crafts", why)
+        end
+    end
+end
+
+-- The bags or the bank changed (CaerdonQuestCrafts.lua's watch): where what the toon holds of
+-- an item the plan counted is not what it was (the elixir was made), the plan is made again.
+-- A method, so that the counters can time it.
+function CaerdonQuestItems:OnCraftStockChanged()
+    if not craftPlan then
+        return
+    end
+    local product, was, is = QuestCrafts:HeldChanged(craftPlan)
+    if product then
+        RebuildCraftPlan(string.format("item %d held: %d -> %d", product, was, is))
+    end
+end
+
+-- A profession's recipes were recorded (types/RecipeMixin.lua): a recipe learned since may
+-- make what a quest in the log takes.
+function CaerdonQuestItems:OnRecipesRecorded()
+    RebuildCraftPlan("recipes recorded")
+end
+
+-- For the export: the plan as it stands (made where it was not), and its history.
+function CaerdonQuestItems:GetCraftState()
+    local plan = EnsureCraftPlan()
+    return { rows = plan.rows, byReagent = plan.byReagent, builds = craftHistory.builds,
+        refreshes = craftHistory.refreshes, lastChange = craftHistory.lastChange }
 end
 
 -- The log's item objectives as a flat reading (NS.Refresh:Difference): which quests name
@@ -2110,7 +2171,9 @@ function CaerdonQuestItems:GetItemQuestInfo(itemID, itemName, startsQuestID, wha
     end
     local nameMatches = itemName and questLog.itemNames[itemName]
     local indexed, started = self:GetIndexedQuests(itemID)
-    if not nameMatches and not indexed and not started and not startsQuestID then
+    -- A quest in the log that takes what a recipe of the toon's makes of it.
+    local crafted = EnsureCraftPlan().byReagent[itemID]
+    if not nameMatches and not indexed and not started and not startsQuestID and not crafted then
         return nil
     end
 
@@ -2210,6 +2273,16 @@ function CaerdonQuestItems:GetItemQuestInfo(itemID, itemName, startsQuestID, wha
     if nameMatches then
         for _, questID in ipairs(nameMatches) do
             Add(questID, "quest log objective")
+        end
+    end
+    -- What it is made into for a quest in the log: the entry's crafted has each use
+    -- (CaerdonQuestCrafts.lua), and its count is theirs (below).
+    if crafted then
+        for _, use in ipairs(crafted) do
+            Add(use.questID, "made into " .. use.productName)
+            local entry = byQuest[use.questID]
+            entry.crafted = entry.crafted or {}
+            entry.crafted[#entry.crafted + 1] = use
         end
     end
 
@@ -2332,8 +2405,20 @@ function CaerdonQuestItems:GetItemQuestInfo(itemID, itemName, startsQuestID, wha
             if entry.isActive or (entry.eligible and showUpcoming) then
                 entry.counts = true
                 local count = entry.isActive and logCounts and logCounts[entry.questID] or nil
-                if count then
+                -- What a recipe of the toon's takes of it for what the quest asks for, beside
+                -- what the quest takes of the item itself.
+                local craftedCount
+                for _, use in ipairs(entry.crafted or {}) do
+                    craftedCount = (craftedCount or 0) + use.count
+                end
+                if count and craftedCount then
+                    count = count + craftedCount
+                    entry.count, entry.countSource = count, "the quest log and what it is made into"
+                elseif count then
                     entry.count, entry.countSource = count, "the quest log"
+                elseif craftedCount then
+                    count = craftedCount
+                    entry.count, entry.countSource = count, "what it is made into"
                 elseif itemName then
                     if held == nil then
                         local owned = C_Item.GetItemCount(itemID, true, false, true, true)
