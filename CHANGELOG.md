@@ -1,4 +1,13 @@
-# What's new in Caerdon Wardrobe v7.0.0
+# What's new in Caerdon Wardrobe v7.0.1
+
+Materials for a quest item you craft are kept, and two fixes for Waylaid Crates on WoW Forever.
+
+- **Materials for a quest you craft for are kept.** When a quest in your log asks for something one of your recipes makes, such as the elixir for a Craftsman's Writ, the materials it takes get the quest icon instead of the sell or mail icon, so the sell and mail lists leave them alone. The tooltip names the quest with how many you have and how many you need, and only as many as the crafting takes are kept. At the auction house they show the quest icon while you have fewer than you need. Once you have made the item, any materials left over go back to their usual icon.
+  - For a recipe that makes several at a time, open its profession window once so the addon knows how many each craft gives. Until then it counts one per craft, so it may keep a few more than needed.
+- **WoW Forever, Waylaid Crates:** with more than one of the same crate, every row in the crate's tooltip now shows what all of them need. Before, one row could count both crates and the next only one. Hold Shift to see what a single crate needs.
+- **WoW Forever, Waylaid Crates:** a quest you have not picked up no longer claims goods a crate needs, so the crate gets its star as soon as you have a full bundle. Quests in your log still come first.
+
+# What was new in v7.0.0
 
 A big update for both World of Warcraft (Retail) and WoW Forever. Caerdon Wardrobe can now clear out your bags for you at a vendor and a mailbox, has icon themes, lets you set your own rule for any item, and knows a lot more about what is safe to sell.
 
