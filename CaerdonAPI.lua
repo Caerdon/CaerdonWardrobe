@@ -728,6 +728,19 @@ local function ResolveSpecFunction(name)
     end
 end
 
+-- How many specializations the toon's class has: retail's three or four, and on WoW Forever 1
+-- (a Forever client, 1.60.1: its one is the class itself, with the class's name). nil where
+-- the client does not say.
+function CaerdonAPIMixin:GetNumClassSpecializations()
+    local countSpecs = ResolveSpecFunction("GetNumSpecializationsForClassID")
+    local classID = select(3, UnitClass("player"))
+    if not countSpecs or type(classID) ~= "number" then
+        return nil
+    end
+    local count = countSpecs(classID)
+    return type(count) == "number" and count or nil
+end
+
 -- Returns the player's active specialization index, or nil when the client has no
 -- specialization system (WoW Forever) or none is selected.
 function CaerdonAPIMixin:GetPlayerSpecializationIndex()

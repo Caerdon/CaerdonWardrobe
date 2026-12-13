@@ -551,6 +551,16 @@ function CaerdonWardrobeConfigMixin:OpenDebugFrame()
     end
 end
 
+-- Whether the arrows for other gear are on out of the box: where the class has one spec and
+-- the client talent trees in its place (GetDefaultConfig).
+local function OtherSpecUpgradesByDefault()
+    local count = CaerdonAPI and CaerdonAPI.GetNumClassSpecializations and CaerdonAPI:GetNumClassSpecializations()
+    if count then
+        return count <= 1
+    end
+    return C_Traits ~= nil and C_Traits.GetGroupDisplayInfoByTreeID ~= nil
+end
+
 function NS:GetDefaultConfig()
     -- The sell icon on an outgrown ingredient starts on where bag space is short (WoW Forever)
     -- and off on retail, where a finished expansion's recipes are all gray and its reagents are
@@ -690,8 +700,10 @@ function NS:GetDefaultConfig()
             ShowUpgradeIcon = true,
             -- The red arrow: an upgrade for another of the toon's specs. On where the client has
             -- talent trees in place of specs (Pawn shows a scale per tree there, and those
-            -- arrows were always shown), off where it has specs.
-            ShowOtherSpecUpgrades = C_Traits ~= nil and C_Traits.GetGroupDisplayInfoByTreeID ~= nil,
+            -- arrows were always shown), off where it has specs. Told by the class's number of
+            -- specs (1 on WoW Forever), not by the tree functions, which retail has had too
+            -- since 12.1.7; by those only where the client gives no number.
+            ShowOtherSpecUpgrades = OtherSpecUpgradesByDefault(),
             -- Which of the toon's specs that is for is the toon's own setting
             -- (CaerdonWardrobeCharacterConfig.Icon.OtherSpecs, NS:LoadCharacterConfig).
             -- The arrow on a piece of a saved gear set. Off: such a piece never gets it.

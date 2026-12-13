@@ -100,7 +100,12 @@ return function(H, S)
         game:Set("GetSpecializationInfoForClassID", function(_, index)
             return 100 + index, SPECS[index], "", 9000 + index
         end)
-        game:Set("C_SpecializationInfo.GetNumSpecializationsForClassID", function() return #SPECS end)
+        game:Set("C_SpecializationInfo.GetNumSpecializationsForClassID", function()
+            if world.specCount == "none" then
+                return nil
+            end
+            return world.specCount or #SPECS
+        end)
         game:Set("Settings.RegisterCanvasLayoutSubcategory", function() return {}, {} end)
         game:Set("SettingsRegistrar.AddRegistrant", function(_, registrant)
             world.registrants[#world.registrants + 1] = registrant
@@ -143,6 +148,29 @@ return function(H, S)
         client:LoadAddonFile("CaerdonWardrobe", H.addonDir, "config/Config.lua", namespace)
         client:LoadAddonFile("CaerdonWardrobe", H.addonDir, "config/ConfigPanel.lua", namespace)
         client:LoadAddonFile("CaerdonWardrobe", H.addonDir, "config/Icons.lua", namespace)
+        -- The arrows for other gear, out of the box: by the class's number of specs, whatever
+        -- tree functions the client has (retail has those since 12.1.7). A class with one is
+        -- WoW Forever's (a Forever client answers 1); no number leaves it to the functions.
+        local traits = client.env.C_Traits
+        local hadTraits = traits ~= nil
+        if not traits then
+            traits = {}
+            rawset(client.env, "C_Traits", traits)
+        end
+        local treeGroups = traits.GetGroupDisplayInfoByTreeID
+        rawset(traits, "GetGroupDisplayInfoByTreeID", function() return nil end)
+        Equal(namespace:GetDefaultConfig().Icon.ShowOtherSpecUpgrades, false, "default: off for a class with specs")
+        world.specCount = 1
+        Equal(namespace:GetDefaultConfig().Icon.ShowOtherSpecUpgrades, true, "default: on for a class with one")
+        world.specCount = "none"
+        Equal(namespace:GetDefaultConfig().Icon.ShowOtherSpecUpgrades, true, "default: no number, by the tree functions")
+        rawset(traits, "GetGroupDisplayInfoByTreeID", nil)
+        Equal(namespace:GetDefaultConfig().Icon.ShowOtherSpecUpgrades, false, "default: no number and no trees, off")
+        rawset(traits, "GetGroupDisplayInfoByTreeID", treeGroups)
+        if not hadTraits then
+            rawset(client.env, "C_Traits", nil)
+        end
+        world.specCount = nil
         rawset(client.env, "CaerdonWardrobeConfig", H.DeepCopy(namespace:GetDefaultConfig()))
         client:Fire("ADDON_LOADED", "CaerdonWardrobe")
         client:Fire("VARIABLES_LOADED")
