@@ -25,13 +25,14 @@
 --     for as long as a crate lies in the bags.
 --   - Without a price (no auction addon, an item nobody listed) what a vendor pays stands in,
 --     and without that the bundle the toon has the larger share of.
---   - What an item's quests take comes off first. A quest takes that item and no other, and a
---     crate has a list to choose from, so the crates are planned with what the quests leave:
---     forty silk a quest takes sixty of is no bundle, and a hundred is one. The quests' part
---     is the number the quest module has for the item (needed), or where it has none the
---     least it knows of (one turn of a quest that can be done again); a quest that names no
---     number takes nothing off. It comes off whole, also where the toon has less than the
---     quests take: the silk is theirs until they have theirs.
+--   - What an item's quests in the log take comes off first. A quest takes that item and no
+--     other, and a crate has a list to choose from, so the crates are planned with what those
+--     quests leave: forty silk a quest takes sixty of is no bundle, and a hundred is one. Their
+--     part is the count the quest module has for each of them, or where it has none the least
+--     it knows of (one turn of a quest that can be done again); a quest that names no number
+--     takes nothing off. It comes off whole, also where the toon has less than the quests
+--     take: the silk is theirs until they have theirs. A quest not taken comes after the
+--     crates: a crate is held now, and a quest may never be taken (ClaimOf).
 --
 -- What the toon owns is what the client counts in its bags and its bank (C_Item.GetItemCount,
 -- which counts the bank while it is closed). The mailbox is not counted: a crate or a pile in
@@ -233,12 +234,18 @@ local function IsWanted(built, sealed)
     return wanted, why
 end
 
--- What an item's quests take of what the toon owns, before any crate plans with it: the quest
--- module's word on the item itself (the crates' own need is added to it later, on the item's
--- side: CaerdonItemMixin:GetQuestItemInfo). Asked once a plan.
---   amount  what comes off: the quests' number, or the least known, up to what is owned
---   need    that number; known: whether it is the quests' whole number
--- A quest the client has not answered for is noted, and the plan is made again when it has.
+-- What an item's quests in the log take of what the toon owns, before any crate plans with it:
+-- the quest module's word on the item itself, its quests' entries (the crates' own need is
+-- added to it later, on the item's side: CaerdonItemMixin:GetQuestItemInfo). Asked once a plan.
+-- A quest not taken comes after the crates (author decision): a crate in the bags is there
+-- now, and rare goods (shards, essences) are taken by many quests the toon may never take,
+-- which would keep those crates from a bundle for good. Their piles keep the quest icon all
+-- the same, as what the item's quests take all told is added up on the item's side.
+--   amount  what comes off: the number the quests in the log take, or the least known, up to
+--           what is owned
+--   need    that number; known: whether it is their whole number
+-- A quest in the log the client has not answered for is noted, and the plan is made again
+-- when it has.
 local function ClaimOf(built, itemID, owned)
     local claim = built.claims[itemID]
     if claim then
@@ -247,15 +254,20 @@ local function ClaimOf(built, itemID, owned)
     claim = { amount = 0, need = 0, known = true }
     local info = CaerdonQuestItems and CaerdonQuestItems.GetItemQuestInfo and
         CaerdonQuestItems:GetItemQuestInfo(itemID, C_Item.GetItemNameByID and C_Item.GetItemNameByID(itemID) or nil)
-    if info then
-        if info.waitingFor then
-            built.waitingQuests[info.waitingFor] = true
+    if info and info.hasQuestValue then
+        for _, entry in ipairs(info.quests or {}) do
+            if entry.counts and entry.isActive then
+                if entry.countPending then
+                    built.waitingQuests[entry.questID] = true
+                end
+                local count = entry.count
+                if not count or entry.takesForEver then
+                    claim.known = false
+                end
+                claim.need = claim.need + (count or entry.countAtLeast or 0)
+            end
         end
-        if info.hasQuestValue then
-            claim.known = info.needed ~= nil
-            claim.need = info.needed or info.neededAtLeast or 0
-            claim.amount = math.min(owned, claim.need)
-        end
+        claim.amount = math.min(owned, claim.need)
     end
     built.claims[itemID] = claim
     return claim

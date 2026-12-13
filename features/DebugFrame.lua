@@ -4547,7 +4547,7 @@ function DebugFrameMixin:BuildClipboardPayload(item)
                 local given = bundle.crates > 0 and string.format("kept for %d of them: %d of what is owned, %d missing",
                     bundle.crates, bundle.take, bundle.missing) or "not kept"
                 -- What the item's quests take comes off before the crates are planned.
-                local owned = (bundle.claimed or 0) > 0 and string.format("owned %d, of which its quests take %d first",
+                local owned = (bundle.claimed or 0) > 0 and string.format("owned %d, of which its quests in the log take %d first",
                     bundle.owned, bundle.claimed) or string.format("owned %d", bundle.owned)
                 addLine(indent, string.format("- bundle %d: %d x %s; %s; %s; %s", index, bundle.amount,
                     ItemWords(bundle.item), owned, worth, given))
@@ -4558,7 +4558,7 @@ function DebugFrameMixin:BuildClipboardPayload(item)
         local function ClaimLine()
             local claim = crateState.claim
             if claim then
-                addKV(1, "Its Quests Take First", claim.need == 0 and "nothing" or string.format("%d of what is owned (%s %d)",
+                addKV(1, "Its Quests In The Log Take First", claim.need == 0 and "nothing" or string.format("%d of what is owned (%s %d)",
                     claim.amount, claim.known and "they take" or "no number is known; at the least", claim.need))
             end
         end

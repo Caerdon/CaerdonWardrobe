@@ -396,6 +396,16 @@ return function(H, S)
     ----------------------------------------------------------------------------------------------
     world = World({ [0] = { { CRATE, 2 }, { WOOL, 20 }, { WOOL, 14 }, { SILK, 20 }, { SILK, 20 }, { LEATHER, 20 } } })
     Equal(world.Bags(), "own+quest, quest, , , , quest", "two crates: the wool for one and the leather for the other")
+    -- The rows are of the two crates: a kept bundle for the crates it is kept for, the silk
+    -- kept for none for both; with Shift held, for one crate, as the use line has it.
+    local twoCrates = world.Tooltip(CRATE, 0, 1)
+    Check(twoCrates:find("Silk Cloth => 1g 60s  40/80", 1, true) ~= nil,
+        "two crates: a bundle kept for none has what both would take, got " .. twoCrates)
+    rawset(world.env, "IsShiftKeyDown", function() return true end)
+    local oneCrate = world.Tooltip(CRATE, 0, 1)
+    rawset(world.env, "IsShiftKeyDown", nil)
+    Check(oneCrate:find("Silk Cloth => 80s  40/40", 1, true) ~= nil and oneCrate:find("Wool Cloth => 6s  34/20", 1, true) ~= nil,
+        "two crates, Shift: each row for one crate, got " .. oneCrate)
     world.slots[0][1] = { CRATE, 3 }
     world.BagsChanged()
     Equal(world.Bags(), "own+quest, quest, , quest, quest, quest", "three crates: and the silk for the third")
@@ -469,11 +479,11 @@ return function(H, S)
         "contested: the crate's row has none of the silk for it")
     Equal(world.Tooltip(SILK, 0, 2):find("Waylaid", 1, true), nil, "contested: and the silk names no crate")
     local _, contested = world.At(0, 1)
-    Check(world.Line(contested, "- bundle 2"):find("owned 60, of which its quests take 60 first", 1, true) ~= nil,
+    Check(world.Line(contested, "- bundle 2"):find("owned 60, of which its quests in the log take 60 first", 1, true) ~= nil,
         "contested: the export says what the quests take first, got " .. world.Line(contested, "- bundle 2"))
     local _, contestedSilk = world.At(0, 2)
     Equal(world.Line(contestedSilk, "This Item"), "This Item: goods of a bundle no crate keeps", "contested: the silk's side of the export")
-    Equal(world.Line(contestedSilk, "Its Quests Take First"), "Its Quests Take First: 60 of what is owned (they take 60)",
+    Equal(world.Line(contestedSilk, "Its Quests In The Log Take First"), "Its Quests In The Log Take First: 60 of what is owned (they take 60)",
         "contested: with the quests' number")
     -- Enough for both: forty more make the crate's bundle, and all hundred are kept.
     world.slots[0][5], world.slots[0][6] = { SILK, 20 }, { SILK, 20 }
@@ -511,7 +521,8 @@ return function(H, S)
     world = World({ [0] = { { CRATE, 1 }, { SILK, 20 }, { SILK, 20 } } })
     local lateItems = world.env.CaerdonQuestItems
     local lateInfo = lateItems.GetItemQuestInfo
-    local late = { hasQuestValue = true, isActive = false, isUpcoming = true, isOver = false, waitingFor = 777, quests = {} }
+    local late = { hasQuestValue = true, isActive = true, isUpcoming = false, isOver = false, waitingFor = 777,
+        quests = { { questID = 777, counts = true, isActive = true, countPending = true } } }
     function lateItems:GetItemQuestInfo(itemID, ...)
         if itemID == SILK then
             return late
@@ -523,7 +534,8 @@ return function(H, S)
     local _, waitingCrate = world.At(0, 1)
     Check(world.Line(waitingCrate, "Waiting For The Client's Word On"):find("quest 777", 1, true) ~= nil,
         "late answer: the export names the quest waited for")
-    late = { hasQuestValue = true, isActive = false, isUpcoming = true, isOver = false, needed = 60, quests = {} }
+    late = { hasQuestValue = true, isActive = true, isUpcoming = false, isOver = false, needed = 60,
+        quests = { { questID = 777, counts = true, isActive = true, count = 60 } } }
     world.refreshes = {}
     world.env.CaerdonCrates:OnQuestAnswered(778)
     world.client:Tick(5)
@@ -533,6 +545,40 @@ return function(H, S)
     Equal(table.concat(world.refreshes, ", "), "crates", "late answer: the plan is made again and refreshes the icons")
     Equal((world.At(0, 1)), "quest", "late answer: the silk is the quest's, and the crate has no bundle")
     world.NoErrors("late answer: ")
+
+    -- A quest not taken comes after the crates: the silk fills the crate, and both piles keep
+    -- the quest icon, the crate's forty and the quest's sixty being more than is owned. A
+    -- quest not taken that the client has not answered for is waited for by the item alone.
+    world = World({ [0] = { { CRATE, 1 }, { SILK, 20 }, { SILK, 20 } } })
+    local upcomingItems = world.env.CaerdonQuestItems
+    local upcomingInfo = upcomingItems.GetItemQuestInfo
+    local upcoming = { hasQuestValue = true, isActive = false, isUpcoming = true, isOver = false, needed = 60,
+        quests = { { questID = 900, counts = true, isActive = false, eligible = true, count = 60 } } }
+    function upcomingItems:GetItemQuestInfo(itemID, ...)
+        if itemID == SILK then
+            return upcoming
+        end
+        return upcomingInfo(self, itemID, ...)
+    end
+    world.Refresh()
+    Equal(world.Bags(), "own+quest, quest, quest", "not taken: the silk fills the crate, and its piles keep the quest icon")
+    local _, upcomingCrate = world.At(0, 1)
+    Check(world.Line(upcomingCrate, "- bundle 2"):find("owned 40; ", 1, true) ~= nil,
+        "not taken: the quest takes nothing first, got " .. world.Line(upcomingCrate, "- bundle 2"))
+    upcoming = { hasQuestValue = true, isActive = false, isUpcoming = true, isOver = false, waitingFor = 901,
+        quests = { { questID = 901, counts = true, isActive = false, eligible = true, countPending = true } } }
+    world.Refresh()
+    Equal((world.At(0, 1)), "own+quest", "not taken, unanswered: the silk still fills the crate")
+    world.refreshes = {}
+    world.env.CaerdonCrates:OnQuestAnswered(901)
+    world.client:Tick(5)
+    Equal(#world.refreshes, 0, "not taken, unanswered: the plan does not wait for it")
+    -- Taken, it comes first again.
+    upcoming = { hasQuestValue = true, isActive = true, isUpcoming = false, isOver = false, needed = 60,
+        quests = { { questID = 900, counts = true, isActive = true, count = 60 } } }
+    world.Refresh()
+    Equal(world.Bags(), "quest, quest, quest", "taken: the silk is the quest's, and the crate has no bundle")
+    world.NoErrors("not taken: ")
 
     ----------------------------------------------------------------------------------------------
     -- Not wanted, switched off, a list that no longer holds, a toon below the crate's level
