@@ -1,7 +1,8 @@
 -- Healing and mana potions the toon has outgrown (CaerdonFoodDrink.lua).
 --
--- Five potions of a kind are kept, the best first: every pile of the best potion carried, then
--- piles of the next ones, the largest first, until five are kept. A pile after those gets the
+-- A stack of potions of a kind is kept (by the item's own stack size: five on WoW Forever),
+-- the best first: every pile of the best potion carried, then piles of the next ones, the
+-- largest first, until a stack is kept. A pile after those gets the
 -- sellable icon, so the verdict belongs to a pile in its bag slot. Of one kind are the potions
 -- whose use is the same spell by name.
 --
@@ -524,5 +525,29 @@ return function(H, S)
         Equal(info.betterItems[1].potion.amount, 1500, "retail: better by its amount")
         Check((world.Slot(3)) ~= "sellable", "retail: the better rank is kept")
         world.NoErrors("retail")
+    end
+
+    ------------------------------------------------------------------------------------
+    -- A larger stack: a stack of the item is kept, by its own stack size (retail's potions
+    -- stack by more than WoW Forever's five)
+    ------------------------------------------------------------------------------------
+    do
+        ITEMS[RANK_ONE].stack, ITEMS[RANK_TWO].stack = 20, 20
+        local world = Start("retail", 37)
+        world.Carry({ { RANK_ONE, 20 }, { RANK_ONE, 3 }, { RANK_TWO, 5 } })
+        local plain = (world.Slot(3))
+        local status, info = world.Slot(1)
+        Equal(status, plain, "stack of 20: five of the better rank keep the full stack of the lesser")
+        Equal(info.reason, "5 better of this kind in the bags; this pile is one that makes up the 20 kept", "and says why")
+        Equal((world.Slot(2)), "sellable", "stack of 20: the pile beside the stack is outgrown")
+        world.Carry({ { RANK_ONE, 20 }, { RANK_ONE, 3 }, { RANK_TWO, 19 } })
+        Equal((world.Slot(1)), plain, "stack of 20: nineteen better still keep a pile of the lesser")
+        Equal((world.Slot(2)), "sellable", "stack of 20: and the smaller pile is outgrown")
+        world.Carry({ { RANK_ONE, 20 }, { RANK_ONE, 3 }, { RANK_TWO, 20 } })
+        Equal((world.Slot(1)), "sellable", "stack of 20: a full stack of the better makes every pile of the lesser outgrown")
+        status, info = world.Status(RANK_ONE)
+        Equal(info.piecesKept, 20, "stack of 20: the export's kept pieces are the stack")
+        world.NoErrors("stack of 20")
+        ITEMS[RANK_ONE].stack, ITEMS[RANK_TWO].stack = 5, 5
     end
 end

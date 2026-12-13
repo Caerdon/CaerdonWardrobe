@@ -44,7 +44,7 @@
 --            potions). Anything else in the Potions subclass whose line happens to name
 --            health or mana is of no kind any other potion is, and is left alone.
 --   pieces:  one better potion does not make a potion outgrown. Potions come a few at a time
---            and the best are soon drunk, so POTION_PIECES of a kind are kept, the best first:
+--            and the best are soon drunk, so a stack of a kind is kept (`pieces`), the best first:
 --            every pile of the best potion carried, then piles of the next ones, the largest
 --            first, until that many are kept. A pile after those is outgrown, so the verdict
 --            belongs to a pile in its bag slot and not to the item (two Major Healing Potions,
@@ -66,7 +66,7 @@
 --            amount healed either: "Heals 161 damage over 7 sec." has no word that marks it.
 --   usable:  what the client says of the tooltip's requirement lines (`usable`), asked again
 --            after each refresh, since a rank is gained in play.
---   pieces:  BANDAGE_PIECES, a stack of them.
+--   pieces:  a stack of them, as for a potion.
 
 local ADDON_NAME, NS = ...
 
@@ -77,10 +77,21 @@ local HUNTER_FOOD_LEVEL_GAP = 20
 -- kind, so it is also the number below which a second kind is kept beside it.
 local PET_FOOD_PIECES = 4
 
--- How many potions of a kind are kept, the best first: a stack of them on WoW Forever.
+-- How many potions or bandages of a kind are kept, the best first: a stack, by the item's own
+-- stack size, so that a client whose stacks are larger keeps as much (WoW Forever's potions
+-- stack by 5, its bandages by 20; retail's are larger). These two are only for an item whose
+-- stack size the client does not give.
 local POTION_PIECES = 5
--- And how many bandages: a stack of them in both clients' classic data.
 local BANDAGE_PIECES = 20
+
+-- The item's stack size where the client gives one, `fallback` otherwise.
+local function StackPieces(stackCount, fallback)
+    stackCount = tonumber(stackCount)
+    if stackCount and stackCount >= 1 then
+        return stackCount
+    end
+    return fallback
+end
 
 local FOOD_DRINK_SUBCLASS = Enum.ItemConsumableSubclass and Enum.ItemConsumableSubclass.Fooddrink or 5
 local POTION_SUBCLASS = Enum.ItemConsumableSubclass and Enum.ItemConsumableSubclass.Potion or 1
@@ -342,7 +353,7 @@ local function ReadBandage(itemID, itemLink)
     if not itemLink then
         return nil
     end
-    local name, _, _, itemLevel, requiredLevel, _, _, _, _, _, _, _, _, bindType, _, _, isCraftingReagent =
+    local name, _, _, itemLevel, requiredLevel, _, _, stackCount, _, _, _, _, _, bindType, _, _, isCraftingReagent =
         C_Item.GetItemInfo(itemLink)
     if not name then
         return nil
@@ -381,7 +392,7 @@ local function ReadBandage(itemID, itemLink)
         itemLevel = itemLevel or 0,
         isCraftingReagent = isCraftingReagent == true,
         bound = type(bindType) == "number" and bindType ~= 0,
-        pieces = BANDAGE_PIECES,
+        pieces = StackPieces(stackCount, BANDAGE_PIECES),
         link = itemLink,
     }
     local spellName, spellID = C_Item.GetItemSpell(itemLink)
@@ -458,7 +469,7 @@ function CaerdonFoodDrink:ClassifyPotion(itemID, itemLink)
     if not classification then
         return nil
     end
-    classification.pieces = POTION_PIECES
+    classification.pieces = StackPieces(select(8, C_Item.GetItemInfo(link)), POTION_PIECES)
     classification.kind = classification.kind == "food" and "healing" or classification.kind == "drink" and "mana" or "both"
     local spellName, spellID = C_Item.GetItemSpell(link)
     if type(spellName) == "string" and spellName ~= "" then
@@ -535,8 +546,8 @@ end
 -- Which piles of the carried potions are kept. Per potion: `better`, the pieces of better
 -- potions of its family that the toon carries and can drink. With none better every pile is
 -- kept: the best potion is never outgrown, however much of it there is, and neither is one the
--- toon cannot drink yet. With POTION_PIECES better none is. Between the two its piles are kept,
--- the largest first, until they and the better ones make up POTION_PIECES. Returns the slot
+-- toon cannot drink yet. With a stack (`pieces`) better none is. Between the two its piles are kept,
+-- the largest first, until they and the better ones make up that stack. Returns the slot
 -- keys of the piles that are not kept.
 local function PlanPotions(potions)
     local playerLevel = UnitLevel("player") or 1
@@ -568,7 +579,7 @@ local function PlanPotions(potions)
 end
 
 -- Per family of carried potions the toon can drink, the one at which the pieces, counted from
--- the best down, reach POTION_PIECES. Every potion of the family below that one has that many
+-- the best down, reach a stack of it (`pieces`). Every potion of the family below that one has that many
 -- better ones above it, carried or not, and none at or above it has: with the piles that are
 -- not kept (PlanPotions) the bars are all a verdict depends on, so the two are what the
 -- carried signature holds of the potions. Sorted item IDs.
