@@ -39,11 +39,13 @@ function CaerdonWardrobeFeatureMixin:ApplyStatusRules(item, mogStatus, smallMark
     end
 
     if rules.otherSpec and transmogInfo.needsItem then
+        -- The first form for a look that is not known and the Plus one for a look known from
+        -- another item, as with every other icon.
         if not transmogInfo.matchesLootSpec then
             if mogStatus == "own" or mogStatus == "lowSkill" then
-                return "otherSpecPlus"
-            elseif CaerdonWardrobeConfig.Icon.ShowLearnable.SameLookDifferentItem then
                 return "otherSpec"
+            elseif CaerdonWardrobeConfig.Icon.ShowLearnable.SameLookDifferentItem then
+                return "otherSpecPlus"
             end
         end
     elseif rules.noLoot and transmogInfo.otherNeedsItem then
@@ -179,7 +181,8 @@ end
 --     }
 -- A value is true, false, or the window's key among that rule's own settings (WINDOW_SETTINGS
 -- below: "Mail" for otherIcon is Icon.ShowLearnableByOther.Mail), read at each draw. The other
--- rules of a draw can be named the same way (upgradeIcon, levelGain, statusIcon, auctionIcon).
+-- rules of a draw can be named the same way (upgradeIcon, levelGain, statusIcon, auctionIcon,
+-- ingredientIcon).
 --
 -- What a window does not name is as the core has it (GetDisplayInfoInternal): the quest icon by
 -- its setting, the older expansion's mark shown, and the rest shown, but for an item in the bags
@@ -266,6 +269,10 @@ function CaerdonWardrobeFeatureMixin:GetDisplayInfoInternal(button, item, featur
         -- Only what is in the bags or bank can be listed, so the icon stays there.
         auctionIcon = {
             shouldShow = item:HasItemLocationBankOrBags() and CaerdonWardrobeConfig.Icon.ShowAuctionValue == true
+        },
+        -- An ingredient is kept where the toon holds it: the profession's icon stays there too.
+        ingredientIcon = {
+            shouldShow = item:HasItemLocationBankOrBags() and CaerdonWardrobeConfig.Icon.ShowKeptIngredients == true
         }
     }
 

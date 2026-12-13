@@ -409,6 +409,8 @@ function FrameMethods:IsObjectType(frameType) return State(self).type == frameTy
 function FrameMethods:IsForbidden() return false end
 function FrameMethods:SetText(text) State(self).text = text end
 function FrameMethods:GetText() return State(self).text end
+function FrameMethods:EnableMouse(enabled) State(self).mouse = enabled and true or false end
+function FrameMethods:IsMouseEnabled() return State(self).mouse == true end
 function FrameMethods:SetID(id) State(self).id = id end
 function FrameMethods:GetID() return State(self).id or 0 end
 function FrameMethods:SetSize(width, height) State(self).width, State(self).height = width, height end

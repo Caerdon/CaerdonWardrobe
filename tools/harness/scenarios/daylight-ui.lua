@@ -117,6 +117,39 @@
 --      this addon wrote is the last of the chips, in the colour of what it is, and is taken as
 --      the stat changes' lines are; a line that says more than a chip can stays a line.
 --
+-- The auction module's Sell page (DaylightUI_AuctionHouse/SellPage.lua, 2.8.4) lists what the
+-- bags hold that the auction house takes. Its parts are reached by
+-- DaylightUI:GetModule("AuctionHouse").ns: SellPage.FillList() fills the list, whose lines are
+-- then in SellPage.page.left.stack.pieces after a heading for each of the game's item classes
+-- (a line's spec has `row`, with the `key` the module prices the item by), and Bags.Slot(key)
+-- is the bag and the slot of the pile it would put up (Bags.lua).
+--
+--  28. The auction feature looks for the Sell page once the module's addon is loaded and hooks
+--      its fill. A line is asked for with the pile in its bag slot, on a frame of this addon's
+--      over the line's icon, shown as what the toon holds (the auction icon with it) and with
+--      the bag slot's tooltip; a heading is left alone. A fill as it was asks for nothing; a
+--      pile that moved is asked for again; a line whose pile is gone, and one the list no
+--      longer has, is cleared.
+--  29. A refresh asks again for a line on screen and leaves one that is not for when it is.
+--  30. A module without the fill or without the bags' word, no module, a hook Daylight UI does
+--      not take, a page that is not built: noted, nothing asked, no error; without the icon's
+--      function the Sell page's lines are drawn all the same.
+--
+-- This addon's own windows (NS.Windows, CaerdonWindows.lua) beside Daylight UI's. API.GetFrame(
+-- "npc") is its NPC window, which has a vendor's goods; its mailbox is a window named
+-- "DaylightUIMail" (Mail/Window.lua), made when a mailbox is first opened. It holds the game's
+-- MerchantFrame and MailFrame aside under a frame of its own while its windows stand in for
+-- them (Windows/Follow.lua). API.For(addon).RegisterSkin(addon, fn) calls fn(Kit) once the
+-- Skins module is there and returns false where it is not; Kit.Window(frame) and
+-- Kit.Auto(root) dress a window of the game's templates and what is in it.
+--
+--  31. The windows' feature names Daylight UI's windows as the hosts of the sell list and the
+--      mail list, on screen or about to be (the game's window shown and held aside), and
+--      registers a skin under this addon's name. The Kit it is handed is the look of this
+--      addon's windows: Kit.Window and Kit.Auto for a window, Kit.Auto for a row made later.
+--      With the Skins module off, or a Kit that lacks a call, there is no look; with another
+--      major version of the API, neither a look nor a host.
+--
 -- Logic only: where the icon lies on a tile has not been seen in a client.
 
 return function(H, S)
@@ -227,6 +260,13 @@ return function(H, S)
                     end
                     return {}
                 end,
+                RegisterSkin = function(addon, fn)
+                    if apiIs == "the skins off" then
+                        return false
+                    end
+                    world.skins[#world.skins + 1] = { addon = addon, fn = fn, owner = name }
+                    return true
+                end,
                 Wrap = function(tbl, key, fn)
                     local original = rawget(tbl, key)
                     if apiIs == "the wrap refused" or not world.ours[tbl] or type(original) ~= "function" then
@@ -239,6 +279,12 @@ return function(H, S)
                     return {}
                 end,
             }
+        end
+        -- The frames the API names for another addon to dock to (world.frames[name]), and the
+        -- skins registered (world.skins).
+        world.frames, world.skins = {}, {}
+        function api.GetFrame(name)
+            return world.frames[name]
         end
         world.api = api
         game:Set("DaylightUI", { API = api, Win = { Parts = parts },
@@ -326,6 +372,59 @@ return function(H, S)
             world.tooltipsAsked[#world.tooltipsAsked + 1] = "buyback:" .. index
             return { lines = {} }
         end)
+        -- The bags, as far as a pile of the Sell page is asked of them: world.piles[bag][slot]
+        -- is the item there. A slot with none answers as the stock game does.
+        world.piles = {}
+        local function PileIn(bag, slot)
+            return world.piles[bag] and world.piles[bag][slot] or nil
+        end
+        local function PileAt(location)
+            if type(location) == "table" and location.IsBagAndSlot and location:IsBagAndSlot() then
+                return PileIn(location:GetBagAndSlot())
+            end
+        end
+        local function ForPile(name, answer)
+            local stock = game.names[name]
+            game:Set(name, function(location, ...)
+                local id = PileAt(location)
+                if id then
+                    return answer(id, location)
+                end
+                if stock then
+                    return stock(location, ...)
+                end
+            end)
+        end
+        game:Set("C_Container.GetContainerItemPurchaseInfo", function() return nil end)
+        ForPile("C_Item.DoesItemExist", function() return true end)
+        ForPile("C_Item.GetItemLink", function(id) return game.Link(id) end)
+        ForPile("C_Item.GetItemID", function(id) return id end)
+        ForPile("C_Item.GetItemName", function(id) return ITEMS[id].name end)
+        ForPile("C_Item.GetItemQuality", function() return 1 end)
+        ForPile("C_Item.IsBound", function() return false end)
+        ForPile("C_Item.GetStackCount", function() return 1 end)
+        ForPile("C_Item.GetItemGUID", function(_, location)
+            local bag, slot = location:GetBagAndSlot()
+            return "Item-1-0-0000" .. bag .. "00" .. slot
+        end)
+        do
+            local stockLink = game.names["C_Container.GetContainerItemLink"]
+            game:Set("C_Container.GetContainerItemLink", function(bag, slot)
+                local id = PileIn(bag, slot)
+                if id then
+                    return game.Link(id)
+                end
+                return stockLink and stockLink(bag, slot) or nil
+            end)
+            local stockTip = game.names["C_TooltipInfo.GetBagItem"]
+            game:Set("C_TooltipInfo.GetBagItem", function(bag, slot)
+                if PileIn(bag, slot) then
+                    world.tooltipsAsked[#world.tooltipsAsked + 1] = "bag:" .. bag .. ":" .. slot
+                    return { lines = {} }
+                end
+                return stockTip and stockTip(bag, slot) or nil
+            end)
+        end
 
         local client = H.Client.New({ flavor = flavor, provider = game })
         game.client = client
@@ -615,6 +714,54 @@ return function(H, S)
             world.recipePage.Fill(world.recipePage.pane, recipe)
             client:Tick(3)
         end
+        -- The auction module, which the world gets as its addon is loaded: the Sell page and
+        -- the module's word on the bags, as far as the feature reads them. `what` leaves a
+        -- part out. world.sellSlots[key] = { bag, slot } is the pile the page would put up.
+        function world.WithAuctionHouse(what)
+            local sellPage = {}
+            if what ~= "a page that is not built" then
+                sellPage.page = { left = { stack = { pieces = {} } } }
+            end
+            if what ~= "without FillList" then
+                function sellPage.FillList()
+                    world.sellFills = (world.sellFills or 0) + 1
+                end
+            end
+            local bags = {}
+            if what ~= "without Slot" then
+                function bags.Slot(key)
+                    local at = world.sellSlots and world.sellSlots[key]
+                    if at then
+                        return at[1], at[2]
+                    end
+                end
+            end
+            world.ours[sellPage], world.ours[bags] = true, true
+            world.sellPage = sellPage
+            if what ~= "no module" then
+                world.modules.AuctionHouse = { ns = { SellPage = sellPage, Bags = bags } }
+            end
+            client:Fire("ADDON_LOADED", "DaylightUI_AuctionHouse")
+            return sellPage
+        end
+        function world.SellLine(at) return pools.sellLines and pools.sellLines[at] end
+        function world.SellHeading() return pools.sellHeads and pools.sellHeads[1] end
+        -- One fill of the Sell page's list: a heading, then a line for each key.
+        function world.FillSellList(keys)
+            HideAll("sellLines")
+            HideAll("sellHeads")
+            local pieces = {}
+            pieces[1] = Take("sellHeads", 1, function(page) return client:NewFrame("Frame", nil, page) end)
+            for index, key in ipairs(keys) do
+                pieces[#pieces + 1] = Line("sellLines", index, { id = key, text = "Sold Thing",
+                    row = { key = key, itemID = tonumber(tostring(key):match("^%d+")) } })
+            end
+            if world.sellPage.page then
+                world.sellPage.page.left.stack.pieces = pieces
+            end
+            world.sellPage.FillList()
+            client:Tick(3)
+        end
         -- What was last asked for on a frame of this addon's on the row, and how often.
         function world.LastOn(row)
             for index = #world.asked, 1, -1 do
@@ -799,7 +946,7 @@ return function(H, S)
         local bagSlots = core:GetFeature("DaylightUIBagSlots")
         Check(bagSlots ~= nil, label .. "bag slots: the file registers its feature")
         local slotNoted = bagSlots and bagSlots.hookPointsNoted or {}
-        for _, point in ipairs({ "DaylightUI.API.For", "DaylightUI.API.For(addon).Paint" }) do
+        for _, point in ipairs({ "DaylightUI.API.For", "DaylightUI.API.For(addon).Paint", "DaylightUI.API.Attach" }) do
             Equal(slotNoted[point] and slotNoted[point].found, 1, label .. "bag slots: the hook point " .. point .. " is noted as found")
         end
         Equal(world.PaintersOf("bagslot"), "CaerdonWardrobe", label .. "bag slots: one painter of the bag slots, under this addon's name")
@@ -1498,6 +1645,16 @@ return function(H, S)
                 end
             end)
             icon:SetPoint("TOPRIGHT", slot25, "TOPRIGHT", -3, -3)
+            -- And in a frame of its own just over the slot, which is under the pieces that
+            -- round the corners of a slot's border. The frame the API has to draw on is over
+            -- those.
+            local overlay25 = core:GetCaerdonButton(slot25)
+            local box = world.client:NewFrame("Frame")
+            icon:SetParent(box)
+            local holder25 = world.client:NewFrame("Frame")
+            world.holders[slot25] = holder25
+            Check(Ask(slot25, 21) == theirs and icon:GetParent() == box,
+                label .. "bags' layout: off, the icon stays in the frame Daylight UI put it in")
 
             choose(true)
             Equal(config.DaylightUI.OwnLayoutInBags, true, label .. "bags' layout: ticking the box is kept in the settings")
@@ -1510,6 +1667,10 @@ return function(H, S)
             Equal(ours.slotScale, 1, label .. "bags' layout: the texts at a bag slot's size")
             Equal(ours.keepInsideWhenClipped, true, label .. "bags' layout: inside where the bag leaves no room")
             Equal(ours.hasCount, false, label .. "bags' layout: one of an item has no count")
+            -- (That the overlay is then a level over that frame is the core's, and checked with
+            -- its drawing: scenarios/draw-path.lua.)
+            Check(ours.relativeFrame == holder25, label .. "bags' layout: the overlay is laid on the frame the API has to draw on")
+            Check(icon:GetParent() == overlay25, label .. "bags' layout: and the icon is in the overlay again, not under the corners' pieces")
             Check(Ask(slot25, 21) == ours, label .. "bags' layout: the same options at the next request")
             Check(theirs.fixedStatusPosition == true and theirs.statusProminentSize == 16 and theirs.slotScale == nil,
                 label .. "bags' layout: nothing is written into Daylight UI's options")
@@ -1519,6 +1680,12 @@ return function(H, S)
             local big = world.client:NewFrame("Button")
             big:SetSize(48, 48)
             Equal(Ask(big, 22).statusProminentSize, core:GetSlotStatusSize(48, 48, true), label .. "bags' layout: a larger slot has a larger icon")
+            -- A slot the API has no such frame for is drawn as before, its icon where it is.
+            local bigIcon = core:GetCaerdonButton(big).mogStatus
+            bigIcon:SetParent(box)
+            local bigOptions = Ask(big, 22)
+            Check(bigOptions.relativeFrame == nil and bigIcon:GetParent() == box,
+                label .. "bags' layout: without that frame the icon is left in Daylight UI's")
             -- The slot's first request comes before it holds anything (Daylight UI makes its
             -- widget with it).
             local fresh = world.client:NewFrame("Button")
@@ -1542,6 +1709,8 @@ return function(H, S)
             local point, relativeTo, relativePoint, x, y = icon:GetPoint(1)
             Check(point == "TOPRIGHT" and relativeTo == slot25 and relativePoint == "TOPRIGHT" and x == -3 and y == -3,
                 label .. "bags' layout: and the icon is back where Daylight UI pinned it")
+            Check(icon:GetParent() == box, label .. "bags' layout: in the frame Daylight UI put it in")
+            world.holders[slot25] = nil
             Equal(#world.client.errors, 0, label .. "bags' layout: no error")
 
             -- An answer that raises an error: the request goes on with the window's options.
@@ -1670,6 +1839,42 @@ return function(H, S)
             bare:SetSize(37, 37)
             AskAs(bare, 32, "upgrade")
             Equal(passes, 3, label .. "one arrow: a slot Daylight UI has not asked the widget for asks for no pass")
+            -- A piece of equipment drawn with no upgrade is one this addon calls none: Pawn's
+            -- arrow would say the opposite there, so the corner is taken as for an upgrade.
+            do
+                local function AskPiece(slot, index, status)
+                    local item = world.env.CaerdonItem:CreateFromBagAndSlot(0, index)
+                    function item:GetCaerdonItemType() return world.env.CaerdonItemType.Equipment end
+                    function item:IsItemEmpty() return false end
+                    function item:IsItemDataCached() return true end
+                    function item:GetItemID() return KNIFE end
+                    function item:GetCaerdonStatus() return true, status, nil, {}, nil end
+                    core:UpdateButton(slot, item, late, { bag = 0, slot = index }, { fixedStatusPosition = true, statusProminentSize = 16 })
+                    core:GetCaerdonButton(slot).caerdonHasUpgradeIcon = status == "upgrade"
+                    world.client:Tick(3)
+                end
+                local iconConfig = world.env.CaerdonWardrobeConfig.Icon
+                local slot27 = world.client:NewFrame("Button")
+                slot27:SetSize(37, 37)
+                local claim27 = widget.onInit(slot27)
+                Equal(widget.onUpdate(claim27, { itemID = KNIFE }), false, label .. "one arrow, a piece: not drawn yet, the corner is Pawn's")
+                local before = passes
+                AskPiece(slot27, 34, "collected")
+                Equal(select(4, core:GetDrawnParts(slot27)), false, label .. "one arrow, a piece: (no upgrade is drawn on it)")
+                Equal(passes, before + 1, label .. "one arrow, a piece: drawn with no upgrade, Daylight UI is asked to go over its slots")
+                Equal(widget.onUpdate(claim27, { itemID = KNIFE }), true, label .. "one arrow, a piece: and Pawn's arrow is not shown on a piece this addon calls no upgrade")
+                AskPiece(slot27, 34, "upgrade")
+                Equal(passes, before + 1, label .. "one arrow, a piece: an upgrade on it changes nothing about the corner")
+                Equal(widget.onUpdate(claim27, { itemID = KNIFE }), true, label .. "one arrow, a piece: (still taken)")
+                -- This addon's arrow switched off: it says nothing of upgrades, and Pawn's stays.
+                iconConfig.ShowUpgradeIcon = false
+                AskPiece(slot27, 34, "collected")
+                Equal(passes, before + 2, label .. "one arrow, a piece: with this addon's arrow switched off the slots are gone over again")
+                Equal(widget.onUpdate(claim27, { itemID = KNIFE }), false, label .. "one arrow, a piece: and the corner is Pawn's")
+                iconConfig.ShowUpgradeIcon = true
+                core:ClearButton(slot27)
+                core:ClearButtonState(slot27)
+            end
             Equal(#world.client.errors, 0, label .. "one arrow: no error")
         end
 
@@ -1698,7 +1903,10 @@ return function(H, S)
                 inWorld.modules.Tooltip = { ns = { RichItems = items } }
                 local written = {}
                 inWorld.namespace.Tooltip = {
-                    GetReplacementGainOfLine = function(_, text) return written[text] end,
+                    -- A line of this addon's has two sides: "OURS" and what follows it.
+                    GetReplacementGainOfLine = function(_, left, right)
+                        return type(right) == "string" and written[left .. " " .. right] or nil
+                    end,
                     GetPlainGain = function(_, gain)
                         if gain and not gain.more then
                             return gain.plain, gain.kind
@@ -1726,7 +1934,9 @@ return function(H, S)
             local function Lines(...)
                 local lines = {}
                 for index = 1, select("#", ...) do
-                    lines[index] = { left = (select(index, ...)) }
+                    local text = (select(index, ...))
+                    local left, right = text:match("^(OURS) (.+)$")
+                    lines[index] = { left = left or text, right = right }
                 end
                 return lines
             end
@@ -1844,6 +2054,275 @@ return function(H, S)
             Equal(#bare.client.errors, 0, label .. "chips: a module without the function: no error")
         end
 
+        -- 28. The Sell page's lines. (A function of its own: the loop's body is at Lua's limit
+        -- of local variables.)
+        ;(function()
+            local SELL_POINTS = { "DaylightUI_AuctionHouse SellPage.FillList", "DaylightUI_AuctionHouse Bags.Slot",
+                "DaylightUI_AuctionHouse SellPage.FillList hooked" }
+            local sellNoted = auctionRows.hookPointsNoted or {}
+            Equal(sellNoted[SELL_POINTS[1]], nil, label .. "sell page: nothing is looked for before the auction module is loaded")
+            local declared = {}
+            for _, point in ipairs(auctionRows.integration.optionalHookPoints or {}) do
+                declared[point] = true
+            end
+            local sellPage = world.WithAuctionHouse()
+            for _, point in ipairs(SELL_POINTS) do
+                Equal(sellNoted[point] and sellNoted[point].found, 1, label .. "sell page: the hook point " .. point .. " is noted as found")
+                Equal(declared[point], true, label .. "sell page: and is declared, as one the player can leave off")
+            end
+            local hookedFill = sellPage.FillList
+            world.client:Fire("ADDON_LOADED", "DaylightUI_AuctionHouse")
+            Check(sellPage.FillList == hookedFill, label .. "sell page: a second word of the addon hooks nothing twice")
+
+            local ARROW_KEY, BREAD_KEY, KNIFE_KEY = tostring(ARROWS), tostring(BREAD), KNIFE .. ":-15"
+            world.piles = { [0] = { [3] = ARROWS }, [1] = { [2] = BREAD, [7] = KNIFE } }
+            world.sellSlots = { [ARROW_KEY] = { 0, 3 }, [BREAD_KEY] = { 1, 2 }, [KNIFE_KEY] = { 1, 7 } }
+            local fillsBefore = world.sellFills or 0
+            world.FillSellList({ ARROW_KEY, BREAD_KEY, KNIFE_KEY })
+            Equal(world.sellFills, fillsBefore + 1, label .. "sell page: Daylight UI's own fill still runs")
+            local first, second, third = world.SellLine(1), world.SellLine(2), world.SellLine(3)
+            local asked = world.LastOn(first)
+            Equal(asked.id, ARROWS, label .. "sell page: a line is asked for with its item")
+            Check(asked.button ~= nil and asked.button ~= first, label .. "sell page: on a frame of this addon's, not on the line")
+            Check(asked.feature == auctionRows, label .. "sell page: as the auction feature's button")
+            Equal(asked.key, "sell-" .. ARROW_KEY, label .. "sell page: under the key of the line")
+            local location = asked.item and asked.item:GetItemLocation()
+            local bag, slot
+            if location and location:IsBagAndSlot() then
+                bag, slot = location:GetBagAndSlot()
+            end
+            Equal(tostring(bag) .. " " .. tostring(slot), "0 3", label .. "sell page: the item is the pile in its bag slot")
+            Equal(asked.item and asked.item:HasItemLocationBankOrBags(), true, label .. "sell page: which is one the toon holds")
+            Equal((asked.options or {}).statusProminentSize, core:GetSlotStatusSize(28, 28), label .. "sell page: placement: sized to the line's icon")
+            Equal((asked.options or {}).slotScale, core:GetSlotScale(28, 28), label .. "sell page: placement: the texts sized to it too")
+            Equal((asked.options or {}).keepInsideWhenClipped, true, label .. "sell page: placement: inside where the list leaves no room")
+            Equal(world.LastOn(second).id, BREAD, label .. "sell page: each line with its own")
+            Equal(world.LastOn(third).id, KNIFE, label .. "sell page: a suffixed key's line with the pile of that key")
+            Equal(world.LastOn(third).key, "sell-" .. KNIFE_KEY, label .. "sell page: under its key")
+            Equal(world.SellHeading():GetNumChildren(), 0, label .. "sell page: a heading of the list is left alone")
+
+            -- Shown as what the toon holds: nothing of the auction house's switches.
+            Equal(auctionRows:GetDisplayRules(asked.button, asked.item, auctionRows, asked.locationInfo, asked.options, "auction"), nil,
+                label .. "sell page: rules: no declaration, as for what the toon holds")
+            Equal(auctionRows:GetDisplayInfo(asked.button, asked.item, auctionRows, asked.locationInfo, asked.options, "auction"), nil,
+                label .. "sell page: rules: and none of the auction house's answers")
+            local config = world.env.CaerdonWardrobeConfig
+            local auctionBefore, sellableBefore = config.Icon.ShowAuctionValue, config.Icon.ShowSellable.BankAndBags
+            config.Icon.ShowAuctionValue, config.Icon.ShowSellable.BankAndBags = true, true
+            local shown = auctionRows:GetDisplayInfoInternal(asked.button, asked.item, auctionRows, asked.locationInfo, asked.options, "auction")
+            Equal(shown.auctionIcon.shouldShow, true, label .. "sell page: rules: the auction icon is shown")
+            Equal(shown.sellableIcon.shouldShow, true, label .. "sell page: rules: and the sell icon by the bags' setting")
+            config.Icon.ShowAuctionValue = false
+            shown = auctionRows:GetDisplayInfoInternal(asked.button, asked.item, auctionRows, asked.locationInfo, asked.options, "auction")
+            Equal(shown.auctionIcon.shouldShow, false, label .. "sell page: rules: the auction icon follows its switch")
+            config.Icon.ShowAuctionValue, config.Icon.ShowSellable.BankAndBags = auctionBefore, sellableBefore
+            -- A row of the auction house itself is still the Auction feature's.
+            local rowShown = auctionRows:GetDisplayInfo(asked.button, asked.item, auctionRows, { locationKey = "row-1" }, asked.options, "own")
+            Equal(rowShown and rowShown.sellableIcon and rowShown.sellableIcon.shouldShow, false,
+                label .. "sell page: rules: a row of the results keeps the Auction feature's answer")
+            world.tooltipsAsked = {}
+            auctionRows:GetTooltipData(asked.item, asked.locationInfo)
+            Equal(table.concat(world.tooltipsAsked, " "), "bag:0:3", label .. "sell page: the tooltip is the bag slot's")
+
+            local firstBefore, secondBefore = world.TimesAskedOn(first), world.TimesAskedOn(second)
+            world.FillSellList({ ARROW_KEY, BREAD_KEY, KNIFE_KEY })
+            Equal(world.TimesAskedOn(first) + world.TimesAskedOn(second), firstBefore + secondBefore,
+                label .. "sell page: a fill as it was asks for nothing")
+            -- The pile moved to another slot.
+            world.piles[0] = { [5] = ARROWS }
+            world.sellSlots[ARROW_KEY] = { 0, 5 }
+            world.FillSellList({ ARROW_KEY, BREAD_KEY, KNIFE_KEY })
+            Equal(world.TimesAskedOn(first), firstBefore + 1, label .. "sell page: a pile that moved is asked for again")
+            location = world.LastOn(first).item:GetItemLocation()
+            Equal(select(2, location:GetBagAndSlot()), 5, label .. "sell page: in its new slot")
+            Equal(world.TimesAskedOn(second), secondBefore, label .. "sell page: the other lines are not")
+            -- The module has no slot for a key any more: the line shows nothing of this addon's.
+            local secondHolder = world.LastOn(second).button
+            local clearedBefore = world.cleared[secondHolder] or 0
+            world.sellSlots[BREAD_KEY] = nil
+            world.FillSellList({ ARROW_KEY, BREAD_KEY, KNIFE_KEY })
+            Equal((world.cleared[secondHolder] or 0), clearedBefore + 1, label .. "sell page: a line whose pile is gone is cleared")
+            world.sellSlots[BREAD_KEY] = { 1, 2 }
+            world.FillSellList({ ARROW_KEY, BREAD_KEY, KNIFE_KEY })
+            Equal(world.TimesAskedOn(second), secondBefore + 1, label .. "sell page: and asked for when it is back")
+            -- A shorter list: the third line is hidden by Daylight UI, and cleared here.
+            local thirdHolder = world.LastOn(third).button
+            clearedBefore = world.cleared[thirdHolder] or 0
+            world.FillSellList({ ARROW_KEY, BREAD_KEY })
+            Equal((world.cleared[thirdHolder] or 0), clearedBefore + 1, label .. "sell page: a line the list no longer has is cleared")
+            -- A line that shows another item.
+            world.FillSellList({ BREAD_KEY, ARROW_KEY })
+            Equal(world.LastOn(first).id, BREAD, label .. "sell page: a line that shows another item is asked for with it")
+            Check(world.LastOn(first).button == asked.button, label .. "sell page: on the same frame")
+            Equal(#world.client.errors, 0, label .. "sell page: no error")
+
+            -- 29.
+            firstBefore, secondBefore = world.TimesAskedOn(first), world.TimesAskedOn(second)
+            auctionRows:Refresh()
+            world.client:Tick(3)
+            Equal(world.TimesAskedOn(first), firstBefore + 1, label .. "sell page: a refresh asks again for a line on screen")
+            Equal(world.LastOn(first).id, BREAD, label .. "sell page: with what it shows")
+            Equal(world.TimesAskedOn(second), secondBefore + 1, label .. "sell page: for each of them")
+            world.client:SetFrameShown(world.MailPage("sellLines"), false)
+            firstBefore = world.TimesAskedOn(first)
+            auctionRows:Refresh()
+            world.client:Tick(3)
+            Equal(world.TimesAskedOn(first), firstBefore, label .. "sell page: a line that is not on screen is not asked for")
+            world.client:SetFrameShown(world.MailPage("sellLines"), true)
+            world.client:Tick(3)
+            Equal(world.TimesAskedOn(first), firstBefore + 1, label .. "sell page: and is asked for when its page comes back")
+            world.FillSellList({ BREAD_KEY, ARROW_KEY })
+            Equal(world.TimesAskedOn(first), firstBefore + 1, label .. "sell page: the fill after a refresh's ask asks for nothing")
+            Equal(#world.client.errors, 0, label .. "sell page: no error at a refresh")
+
+            -- 30.
+            for _, what in ipairs({ "without FillList", "without Slot", "no module", "a page that is not built" }) do
+                local faulty = Start(flavor)
+                faulty.piles = { [0] = { [3] = ARROWS } }
+                faulty.sellSlots = { [ARROW_KEY] = { 0, 3 } }
+                local faultyPage = faulty.WithAuctionHouse(what)
+                local noted = faulty.core:GetFeature("DaylightUIAuction").hookPointsNoted or {}
+                local missing = {}
+                for _, point in ipairs(SELL_POINTS) do
+                    if noted[point] and noted[point].missing == 1 then
+                        missing[#missing + 1] = point
+                    end
+                end
+                local expected = ({
+                    ["without FillList"] = SELL_POINTS[1],
+                    ["without Slot"] = SELL_POINTS[2],
+                    ["no module"] = SELL_POINTS[1] .. ", " .. SELL_POINTS[2],
+                    ["a page that is not built"] = "",
+                })[what]
+                Equal(table.concat(missing, ", "), expected, label .. "sell page: " .. what .. ": what is missing is noted")
+                if what ~= "a page that is not built" then
+                    Equal(noted[SELL_POINTS[3]], nil, label .. "sell page: " .. what .. ": no hook is tried")
+                end
+                if faultyPage.FillList then
+                    faulty.FillSellList({ ARROW_KEY })
+                    Equal(#faulty.asked, 0, label .. "sell page: " .. what .. ": nothing is asked for")
+                end
+                Equal(#faulty.client.errors, 0, label .. "sell page: " .. what .. ": no error")
+            end
+        end)()
+
+        -- 31. This addon's own windows.
+        ;(function()
+            local POINTS = { "DaylightUI.API.GetFrame", "DaylightUI.API.For", "DaylightUI.API.For(addon).RegisterSkin",
+                "DaylightUI.API.For(addon).RegisterSkin taken" }
+            -- A world's windows feature, its window module, and a Kit that says what it was
+            -- asked to dress.
+            local function Parts(inWorld)
+                local calls = {}
+                local kit = {
+                    Window = function(frame) calls[#calls + 1] = "Window:" .. tostring(frame.caerdonTestName) end,
+                    Auto = function(frame) calls[#calls + 1] = "Auto:" .. tostring(frame.caerdonTestName) end,
+                }
+                local function Said()
+                    local said = table.concat(calls, " ")
+                    for index = #calls, 1, -1 do
+                        calls[index] = nil
+                    end
+                    return said
+                end
+                local function Named(name, parent)
+                    local frame = inWorld.client:NewFrame("Frame", nil, parent)
+                    frame.caerdonTestName = name
+                    return frame
+                end
+                return inWorld.core:GetFeature("DaylightUIWindows"), inWorld.namespace.Windows, kit, Said, Named
+            end
+
+            local feature, windows, kit, Said, Named = Parts(world)
+            Check(feature ~= nil, label .. "windows: the file registers its feature")
+            local noted = feature and feature.hookPointsNoted or {}
+            for _, point in ipairs(POINTS) do
+                Equal(noted[point] and noted[point].found, 1, label .. "windows: the hook point " .. point .. " is noted as found")
+            end
+            Equal(#world.skins, 1, label .. "windows: one skin is registered")
+            Equal(world.skins[1].addon .. " by " .. world.skins[1].owner, "CaerdonWardrobe by CaerdonWardrobe",
+                label .. "windows: for this addon, under its name")
+
+            -- The look.
+            local sell, row = Named("sell"), Named("row")
+            windows:Add(sell, "sell")
+            Equal(windows:HasLook(), false, label .. "windows: no look before the Kit is handed over")
+            world.skins[1].fn(kit)
+            Equal(noted["DaylightUI_Skins Kit.Window"] and noted["DaylightUI_Skins Kit.Window"].found, 1,
+                label .. "windows: the Kit's calls are noted as found")
+            Equal(windows:HasLook(), true, label .. "windows: the Kit is the look of this addon's windows")
+            Equal(Said(), "Window:sell Auto:sell", label .. "windows: a window made before is dressed as a window, and what is in it")
+            windows:AddPart(row, sell)
+            Equal(Said(), "Auto:row", label .. "windows: a row made later, what is in it")
+            windows:Add(Named("mail"), "mail")
+            Equal(Said(), "Window:mail Auto:mail", label .. "windows: a window made later as it is made")
+
+            -- The hosts.
+            local env = world.env
+            local npc, holder = Named("npc"), Named("holder")
+            world.frames.npc = npc
+            local host, gap, visible = windows:GetHost("sell")
+            Check(host == npc and gap == 8 and visible == true, label .. "windows: Daylight UI's NPC window on screen is the sell list's host")
+            npc:Hide()
+            Equal(windows:GetHost("sell"), nil, label .. "windows: not while it is hidden and the game's vendor window is not shown")
+            local merchant = Named("merchant", holder)
+            rawset(env, "MerchantFrame", merchant)
+            host, gap, visible = windows:GetHost("sell")
+            Check(host == npc and visible == false,
+                label .. "windows: with the game's window shown and held aside, the NPC window is the host already")
+            merchant:SetParent(env.UIParent)
+            Equal(windows:GetHost("sell"), nil, label .. "windows: a vendor window that is the game's own to show has no host")
+            world.frames.npc = nil
+            merchant:SetParent(holder)
+            Equal(windows:GetHost("sell"), nil, label .. "windows: nor is there one without Daylight UI's NPC window")
+            Equal(windows:GetHost("mail"), nil, label .. "windows: no mailbox of Daylight UI's made yet, no host")
+            Equal(noted["DaylightUIMail window"], nil, label .. "windows: and nothing is noted of it")
+            local mailbox = Named("mailbox")
+            rawset(env, "DaylightUIMail", mailbox)
+            host, gap, visible = windows:GetHost("mail")
+            Check(host == mailbox and gap == 8 and visible == true, label .. "windows: Daylight UI's mailbox on screen is the mail list's host")
+            windows:GetHost("mail")
+            Equal(noted["DaylightUIMail window"] and noted["DaylightUIMail window"].found, 1, label .. "windows: found once, noted once")
+            mailbox:Hide()
+            Equal(windows:GetHost("mail"), nil, label .. "windows: not while it is hidden")
+            rawset(env, "MailFrame", Named("mail frame", holder))
+            host, gap, visible = windows:GetHost("mail")
+            Check(host == mailbox and visible == false, label .. "windows: with the game's mailbox shown and held aside, it is the host already")
+            Equal(windows:GetHost("items"), nil, label .. "windows: the window to drop items on has no host")
+            Equal(#world.client.errors, 0, label .. "windows: no error")
+
+            -- The Skins module off.
+            local off = Start(flavor, "the skins off")
+            local offFeature, offWindows, _, _, OffNamed = Parts(off)
+            local offNoted = offFeature.hookPointsNoted or {}
+            Equal(offNoted["DaylightUI.API.For(addon).RegisterSkin taken"] and
+                offNoted["DaylightUI.API.For(addon).RegisterSkin taken"].missing, 1,
+                label .. "windows: the skins off: the skin that was not taken is noted as missing")
+            offWindows:Add(OffNamed("sell"), "sell")
+            Equal(offWindows:HasLook(), false, label .. "windows: the skins off: the windows stay the game's")
+            off.frames.npc = OffNamed("npc")
+            Check(offWindows:GetHost("sell") == off.frames.npc, label .. "windows: the skins off: the hosts are found all the same")
+            Equal(#off.client.errors, 0, label .. "windows: the skins off: no error")
+
+            -- A Kit that lacks a call.
+            local lacking = Start(flavor)
+            local lackingFeature, lackingWindows, lackingKit = Parts(lacking)
+            lackingKit.Auto = nil
+            lacking.skins[1].fn(lackingKit)
+            Equal(lackingWindows:HasLook(), false, label .. "windows: a Kit without Auto: no look")
+            local lackingNoted = lackingFeature.hookPointsNoted or {}
+            Equal(lackingNoted["DaylightUI_Skins Kit.Auto"] and lackingNoted["DaylightUI_Skins Kit.Auto"].missing, 1,
+                label .. "windows: a Kit without Auto: noted as missing")
+            Equal(#lacking.client.errors, 0, label .. "windows: a Kit without Auto: no error")
+
+            -- Another major version: nothing of Daylight UI's is asked.
+            local newer = Start(flavor, "another major version")
+            local _, newerWindows, _, _, NewerNamed = Parts(newer)
+            newer.frames.npc = NewerNamed("npc")
+            Equal(newerWindows:GetHost("sell"), nil, label .. "windows: another major version: no host")
+            Equal(#newer.skins, 0, label .. "windows: another major version: no skin")
+        end)()
+
         -- 15.
         local refused = Start(flavor, "the hook refused")
         -- Baganator itself, which answers its own plugins: nothing of this is done there.
@@ -1863,6 +2342,14 @@ return function(H, S)
         local refusedNoted = refused.feature and refused.core:GetFeature("DaylightUIAuction").hookPointsNoted or {}
         Equal(refusedNoted["DaylightUI.Win.Parts.SetItemIcon hooked"] and refusedNoted["DaylightUI.Win.Parts.SetItemIcon hooked"].missing, 1,
             label .. "a hook Daylight UI does not take: noted as missing")
+        refused.WithAuctionHouse()
+        Equal(refusedNoted["DaylightUI_AuctionHouse SellPage.FillList hooked"] and
+            refusedNoted["DaylightUI_AuctionHouse SellPage.FillList hooked"].missing, 1,
+            label .. "a hook Daylight UI does not take: the Sell page's too is noted as missing")
+        refused.piles = { [0] = { [3] = ARROWS } }
+        refused.sellSlots = { [tostring(ARROWS)] = { 0, 3 } }
+        refused.FillSellList({ tostring(ARROWS) })
+        Equal(#refused.asked, 0, label .. "a hook Daylight UI does not take: no line of the Sell page is asked for")
         local refusedRow = refused.Row({ kind = "line", key = tostring(ARROWS), itemID = ARROWS })
         refused.FillRow(refusedRow)
         Equal(refused.TimesAskedOn(refusedRow), 0, label .. "a hook Daylight UI does not take: nothing is asked for")
@@ -1897,6 +2384,11 @@ return function(H, S)
         Equal(goneQuests["DaylightUI.Win.Parts.SetItemIcon"] and goneQuests["DaylightUI.Win.Parts.SetItemIcon"].missing, 1,
             label .. "a function that is gone: noted as missing by the quests' feature too")
         Equal(gone.PaintersOf("rollcard"), "CaerdonWardrobe", label .. "a function that is gone: the roll cards are painted all the same")
+        gone.WithAuctionHouse()
+        gone.piles = { [0] = { [3] = ARROWS } }
+        gone.sellSlots = { [tostring(ARROWS)] = { 0, 3 } }
+        gone.FillSellList({ tostring(ARROWS) })
+        Equal(gone.LastOn(gone.SellLine(1)).id, ARROWS, label .. "a function that is gone: the Sell page's lines are asked for all the same")
 
         -- 10.
         local newer = Start(flavor, "another major version")

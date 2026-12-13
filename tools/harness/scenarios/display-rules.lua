@@ -29,7 +29,8 @@ return function(H, S)
 
     -- The rules a draw reads, and the settings a declaration can name a window's key of.
     local RULES = { bindingStatus = true, ownIcon = true, otherIcon = true, questIcon = true, oldExpansionIcon = true,
-        sellableIcon = true, upgradeIcon = true, auctionIcon = true, levelGain = true, statusIcon = true }
+        sellableIcon = true, upgradeIcon = true, auctionIcon = true, ingredientIcon = true, levelGain = true,
+        statusIcon = true }
     local WINDOW_SETTINGS = {
         bindingStatus = { "Binding", "ShowStatus" },
         ownIcon = { "Icon", "ShowLearnable" },
@@ -46,7 +47,7 @@ return function(H, S)
         { "Icon", "ShowLearnable", "Merchant" },
         { "Icon", "ShowUpgrades", "BankAndBags" }, { "Icon", "ShowUpgradeIcon" },
         { "Icon", "ShowSellable", "BankAndBags" }, { "Icon", "ShowSellable", "GuildBank" },
-        { "Icon", "ShowQuestItems" }, { "Icon", "ShowAuctionValue" },
+        { "Icon", "ShowQuestItems" }, { "Icon", "ShowAuctionValue" }, { "Icon", "ShowKeptIngredients" },
     }
     for _, key in ipairs({ "BankAndBags", "GuildBank", "Merchant", "BlackMarket", "CustomerOrders", "Loot", "GroupLoot",
         "QuestLog", "Mail", "TradeSkill", "DressingRoom", "EncounterJournal" }) do
@@ -203,6 +204,9 @@ return function(H, S)
             oldExpansionIcon = true,
             sellableIcon = elsewhere or config.Icon.ShowSellable.BankAndBags,
             auctionIcon = inBags and config.Icon.ShowAuctionValue == true,
+            -- The mark of a kept ingredient came after those functions: the core's answer,
+            -- which no window declares otherwise.
+            ingredientIcon = inBags and config.Icon.ShowKeptIngredients == true,
         }
         for rule, answer in pairs(answers) do
             if type(answer) == "function" then
@@ -418,26 +422,26 @@ return function(H, S)
             -- A window that declares nothing: the core's own answers.
             Equal(holds:GetDisplayRules(), nil, label .. "a window that declares nothing has no rules")
             inBags = false
-            Equal(Describe(Shown(holds)), "auctionIcon=false bindingStatus=true oldExpansionIcon=true otherIcon=true " ..
+            Equal(Describe(Shown(holds)), "auctionIcon=false bindingStatus=true ingredientIcon=false oldExpansionIcon=true otherIcon=true " ..
                 "ownIcon=true questIcon=true sellableIcon=true upgradeIcon=true",
-                label .. "nothing declared, an item elsewhere: everything shown but the auction icon")
+                label .. "nothing declared, an item elsewhere: everything shown but the auction icon and a kept ingredient's")
             AllSettings(false)
-            Equal(Describe(Shown(holds)), "auctionIcon=false bindingStatus=true oldExpansionIcon=true otherIcon=true " ..
+            Equal(Describe(Shown(holds)), "auctionIcon=false bindingStatus=true ingredientIcon=false oldExpansionIcon=true otherIcon=true " ..
                 "ownIcon=true questIcon=false sellableIcon=true upgradeIcon=false",
                 label .. "nothing declared, an item elsewhere: the bags' settings do not reach it")
             inBags = true
-            Equal(Describe(Shown(holds)), "auctionIcon=false bindingStatus=false oldExpansionIcon=true otherIcon=false " ..
+            Equal(Describe(Shown(holds)), "auctionIcon=false bindingStatus=false ingredientIcon=false oldExpansionIcon=true otherIcon=false " ..
                 "ownIcon=false questIcon=false sellableIcon=false upgradeIcon=false",
                 label .. "nothing declared, an item in the bags: by the bags' settings")
             AllSettings(true)
-            Equal(Describe(Shown(holds)), "auctionIcon=true bindingStatus=true oldExpansionIcon=true otherIcon=true " ..
+            Equal(Describe(Shown(holds)), "auctionIcon=true bindingStatus=true ingredientIcon=true oldExpansionIcon=true otherIcon=true " ..
                 "ownIcon=true questIcon=true sellableIcon=true upgradeIcon=true",
                 label .. "nothing declared, an item in the bags: all of it with the settings on")
 
             -- True and false stand whatever the settings say, also for an item in the bags.
             AllSettings(false)
             Set(config, { "Icon", "ShowLearnableByOther", "Mail" }, true)
-            Equal(Describe(Shown(offers)), "auctionIcon=false bindingStatus=true oldExpansionIcon=false otherIcon=true " ..
+            Equal(Describe(Shown(offers)), "auctionIcon=false bindingStatus=true ingredientIcon=false oldExpansionIcon=false otherIcon=true " ..
                 "ownIcon=false questIcon=false sellableIcon=false upgradeIcon=false",
                 label .. "declared: true and false stand, a setting named is read, the rest is the core's")
             -- A setting is read at each draw.

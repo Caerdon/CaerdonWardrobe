@@ -9,6 +9,7 @@ BINDING_HEADER_CAERDON = L["Caerdon Addons"]
 BINDING_NAME_COPYMOUSEOVERLINK = L["Copy Mouseover Link"]
 BINDING_NAME_PRINTMOUSEOVERLINKDETAILS = L["Print Mouseover Link Details"]
 BINDING_NAME_CAERDONDEBUGHOVER = L["Open Debug for Hovered Item"]
+BINDING_NAME_CAERDONITEMRULE = L["Choose Item Rule"]
 
 -- Counters for the Debug Frame export and the test addon (CaerdonCounters.lua).
 local Counters = CaerdonCounters
@@ -102,6 +103,53 @@ end
 function CaerdonWardrobeMixin:GetCaerdonButton(originalButton)
     local state = GetButtonState(originalButton)
     return state and state.caerdonButton
+end
+
+-- The buttons on screen that show one item, lit: for a list elsewhere to point at the item's
+-- copies (the item rules' list, the row under the pointer). One item at a time; nil puts the
+-- lights out. It goes by what each button was last asked to show, so it reaches every window
+-- and bag addon the addon draws on. A light is no part of a status: nothing is asked of the
+-- item and nothing is drawn again for it. Returns how many buttons are lit.
+local litButtons = setmetatable({}, { __mode = "k" })
+
+function CaerdonWardrobeMixin:LightItem(itemID)
+    for caerdonButton in pairs(litButtons) do
+        caerdonButton.caerdonLightPulse:Stop()
+        caerdonButton.caerdonLight:Hide()
+        litButtons[caerdonButton] = nil
+    end
+    local count = 0
+    if type(itemID) ~= "number" then
+        return count
+    end
+    for _, ofFeature in pairs(askedByFeature) do
+        for button, asked in pairs(ofFeature) do
+            if asked.item and asked.item:GetItemID() == itemID and button:IsVisible() then
+                local caerdonButton = self:EnsureCaerdonButton(button)
+                local light = caerdonButton.caerdonLight
+                if not light then
+                    -- The glow the game's bags give a new item, in gold, fading and coming back.
+                    light = caerdonButton:CreateTexture(nil, "OVERLAY", nil, 7)
+                    light:SetAllPoints(caerdonButton)
+                    light:SetAtlas("bags-glow-white")
+                    light:SetBlendMode("ADD")
+                    light:SetVertexColor(1, 0.82, 0)
+                    local pulse = light:CreateAnimationGroup()
+                    pulse:SetLooping("BOUNCE")
+                    local fade = pulse:CreateAnimation("Alpha")
+                    fade:SetFromAlpha(1)
+                    fade:SetToAlpha(0.35)
+                    fade:SetDuration(0.45)
+                    caerdonButton.caerdonLight, caerdonButton.caerdonLightPulse = light, pulse
+                end
+                light:Show()
+                caerdonButton.caerdonLightPulse:Play()
+                litButtons[caerdonButton] = true
+                count = count + 1
+            end
+        end
+    end
+    return count
 end
 
 function CaerdonWardrobeMixin:EnsureCaerdonButton(originalButton)
@@ -258,7 +306,14 @@ local TRANSFORM_ICONS = {
     catalyst = { atlas = "CreationCatalyst-32x32", texture = "Interface\\Buttons\\UI-RefreshButton" },
     upgrade = { atlas = "Crosshair_Reforge_32", texture = "Interface\\Icons\\Trade_BlackSmithing" },
 }
-local function SetTransformIcon(texture, route)
+-- theme: the player's icon theme where it is not Classic, which has a picture of its own for
+-- each (small: the one for a mark on another icon's corner).
+local function SetTransformIcon(texture, route, theme, small)
+    if theme then
+        local art = NS.IconThemes:GetTransformArt(route)
+        texture:SetTexture(small and theme.small[art] or theme.big[art])
+        return
+    end
     local icon = TRANSFORM_ICONS[route] or TRANSFORM_ICONS.catalyst
     if texture.SetAtlas and C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(icon.atlas) then
         texture:SetAtlas(icon.atlas, false)
@@ -276,6 +331,14 @@ local UPGRADE_BADGE_OVERLAP = 0.4
 -- a share of the icon's size. The ring measures 0.88 of it. Nothing of the shadow may be left:
 -- it is a drop shadow, heavier below, and a rim of it swings around as the icon turns.
 local RING_ICON_CLIP = 0.9
+-- The gold ring that lies over a mark (GOLD_RING_ATLAS, below): the ring's share of its own
+-- texture, gold edge to gold edge, 56 of 74 px. The rest is its shadow.
+local GOLD_RING_ART = 0.76
+-- What is under the mark in that ring (RING_DISC, below): the disc's texture as a share of
+-- the ring, and how far its circle is from the middle of its texture, as shares of the
+-- texture (0.7 px to the right and 0.7 above, of 46).
+local RING_DISC_SHARE = 0.95
+local RING_DISC_SHIFT = { -0.015, -0.015 }
 -- The slot the default sizes were made for: a Blizzard bag slot.
 local REFERENCE_SLOT_SIZE = 37
 -- Below the first the icon stops being readable (the 20 px rows of the auction and profession
@@ -604,8 +667,11 @@ function CaerdonWardrobeMixin:SetStatusIconPosition(icon, button, item, feature,
     -- Scaling values if the icon is different than prominent-sized
     local iconWidth, iconHeight = icon:GetSize()
 
-    if icon.caerdonRingMask then
-        icon.caerdonRingMask:SetSize(iconWidth * RING_ICON_CLIP, iconHeight * RING_ICON_CLIP)
+    -- Only while the icon is cut by it: a button keeps its mask once it had one, and every
+    -- button that ever showed a mark in the gold ring has had one.
+    if icon.caerdonRingMask and icon.caerdonRingMaskOn then
+        local share = icon.caerdonMaskShare or RING_ICON_CLIP
+        icon.caerdonRingMask:SetSize(iconWidth * share, iconHeight * share)
     end
     local xAdjust = iconWidth / ICON_PROMINENT_SIZE
     local yAdjust = iconHeight / ICON_PROMINENT_SIZE
@@ -662,6 +728,15 @@ function CaerdonWardrobeMixin:SetStatusIconPosition(icon, button, item, feature,
     end
 
     local background = icon.mogStatusBackground
+    -- A ring whose circle is not in the middle of its cut: moved by shares of its size as it
+    -- is now, in every window, a host addon's fixed place included.
+    local shift = background and icon.caerdonBackgroundShift
+    local xShift, yShift = 0, 0
+    if shift then
+        local ringSize = background:GetWidth() or 0
+        xShift, yShift = shift[1] * ringSize, shift[2] * ringSize
+        xBackgroundOffset, yBackgroundOffset = xBackgroundOffset + xShift, yBackgroundOffset + yShift
+    end
     if background then
         local parent = icon:GetParent()
         if parent and background:GetParent() ~= parent then
@@ -680,7 +755,32 @@ function CaerdonWardrobeMixin:SetStatusIconPosition(icon, button, item, feature,
         icon:SetPoint("CENTER", caerdonButton, statusPosition, xOffset, yOffset)
     elseif background then
         background:ClearAllPoints()
-        background:SetPoint("CENTER", icon)
+        if shift then
+            background:SetPoint("CENTER", icon, "CENTER", xShift, yShift)
+        else
+            background:SetPoint("CENTER", icon)
+        end
+    end
+
+    -- The gold ring over the mark is as large as the disc under the mark says the ring is,
+    -- which the placement above may have made smaller. It is anchored to the disc, around the
+    -- disc's circle and not its texture's middle.
+    local ringOver = background and background.caerdonRingOverOn and background.caerdonRingOver
+    if ringOver then
+        local discSize = background:GetWidth() or 0
+        local ringSize = discSize / RING_DISC_SHARE / GOLD_RING_ART
+        ringOver:SetSize(ringSize, ringSize)
+        ringOver:ClearAllPoints()
+        if ringOver.caerdonArt then
+            -- A theme's disc has its circle in the middle of its file.
+            ringOver:SetPoint("CENTER", background, "CENTER", 0, 0)
+        else
+            ringOver:SetPoint("CENTER", background, "CENTER", -RING_DISC_SHIFT[1] * discSize, -RING_DISC_SHIFT[2] * discSize)
+        end
+        local parent = background:GetParent()
+        if parent and ringOver:GetParent() ~= parent then
+            ringOver:SetParent(parent)
+        end
     end
 
     -- The upgrade badge sits on the icon's corner that points into the slot, overlapping it a
@@ -826,6 +926,7 @@ local function WatchPartsOf(caerdonButton)
     if icon then
         PutAlphaBack(caerdonButton, icon, true)
         PutAlphaBack(caerdonButton, icon.mogStatusBackground)
+        PutAlphaBack(caerdonButton, icon.mogStatusBackground and icon.mogStatusBackground.caerdonRingOver)
         PutAlphaBack(caerdonButton, icon.upgradeBadge)
         PutAlphaBack(caerdonButton, icon.upgradeBadgeRing)
     end
@@ -960,6 +1061,78 @@ local function SetPartShown(caerdonButton, region, shown)
     end
 end
 
+-- The gold ring that lies over a mark, as the store's lies over a category's icon. It goes
+-- where the icon's background goes: it is anchored to it (SetStatusIconPosition sizes it),
+-- and what the background is told of its alpha and of being shown, the ring is told too,
+-- whoever tells the background: a draw, a filter, a search, the icon going off screen, a host
+-- addon that shows the parts itself. A button has one from its first mark in the ring on.
+local GOLD_RING_ATLAS = "category-icon-ring"
+local GOLD_RING_FILE = "Interface\\Store\\Shop"
+local GOLD_RING_FILE_COORDS = { 0.291015625, 0.435546875, 0.48046875, 0.76953125 }
+
+local function RingOverFollowsShown(background)
+    if background.caerdonRingOverOn then
+        background.caerdonRingOver:SetShown(background:IsShown())
+    end
+end
+
+local function RingOverFollowsAlpha(background, alpha)
+    if background.caerdonRingOverOn then
+        background.caerdonRingOver:SetAlpha(alpha)
+    end
+end
+
+local function SetGoldRingArt(ringOver)
+    if ringOver.SetAtlas and C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(GOLD_RING_ATLAS) then
+        ringOver:SetAtlas(GOLD_RING_ATLAS, false)
+    else
+        ringOver:SetTexCoord(unpack(GOLD_RING_FILE_COORDS))
+        ringOver:SetTexture(GOLD_RING_FILE)
+    end
+end
+
+-- themeRing: the ring of the player's icon theme where it is not Classic. A theme's ring is
+-- as much of its file as the store's is of its own, so it is sized the same way; it is in the
+-- middle of its disc (caerdonArt on the ring says which it has).
+local function SetRingOver(caerdonButton, background, on, themeRing)
+    local ringOver = background.caerdonRingOver
+    if not ringOver then
+        if not on then
+            return
+        end
+        -- Over the icon (sublevel 2), as the store's ring is over its icon: the ring's inner
+        -- shadow falls on what stands in it.
+        ringOver = caerdonButton:CreateTexture(nil, "ARTWORK", nil, 3)
+        SetGoldRingArt(ringOver)
+        ringOver:SetPoint("CENTER", background, "CENTER", 0, 0)
+        hooksecurefunc(ringOver, "SetAlpha", NoteAlphaSet)
+        ringOver:Hide()
+        background.caerdonRingOver = ringOver
+        hooksecurefunc(background, "Show", RingOverFollowsShown)
+        hooksecurefunc(background, "Hide", RingOverFollowsShown)
+        hooksecurefunc(background, "SetShown", RingOverFollowsShown)
+        hooksecurefunc(background, "SetAlpha", RingOverFollowsAlpha)
+    end
+    if on and ringOver.caerdonArt ~= themeRing then
+        if themeRing then
+            ringOver:SetTexCoord(0, 1, 0, 1)
+            ringOver:SetTexture(themeRing)
+        else
+            SetGoldRingArt(ringOver)
+        end
+        ringOver.caerdonArt = themeRing
+    end
+    if on ~= (background.caerdonRingOverOn or false) then
+        background.caerdonRingOverOn = on
+        if on then
+            ringOver:SetAlpha(background:GetAlpha() or 0)
+            ringOver:SetShown(background:IsShown())
+        else
+            ringOver:Hide()
+        end
+    end
+end
+
 -- The helpers of SetItemButtonStatus. They are plain functions that are handed what they
 -- need: as functions made inside it they were four new closures for every draw.
 
@@ -974,13 +1147,19 @@ end
 
 -- The icon of each status that has a plain one: SetItemButtonStatus draws from this. The
 -- statuses with more to them are drawn by its own code: an upgrade, a piece kept for a look
--- ("transform"), "collected" (the equal-level icon, a gear set's), an owned housing item.
+-- ("transform"), an ingredient kept for a recipe ("ingredient", whose icon is a profession's),
+-- "collected" (the equal-level icon, a gear set's), an owned housing item.
 --   shownBy           the window's display rule that has to allow the icon
 --                     (displayInfo[shownBy].shouldShow); with none it is always drawn
 --   otherwise         the status it is drawn as where the window does not show this one
 --   prominent         at the full size, where the others are a little smaller; it holds for the
---                     button whether or not the window shows the icon
---   motion            "bounce" or "spin": the icon moves (Icon.EnableAnimation)
+--                     button whether or not the window shows the icon. An icon that is not
+--                     has the full size and alpha while the toon stands where it is acted on
+--                     (the coin at a vendor, the gavel at the auction house, the envelope at
+--                     a mailbox: NS.Place)
+--   motion            "bounce" or "spin": the icon moves (Icon.EnableAnimation). At such a
+--                     place it is that place's icon that moves on the toon's own items, and
+--                     these stand still there
 --   alpha
 --   ring              the texture of one of the store's ring icons (SetRingIcon)
 --   atlas, texture    the icon, an atlas where the client has it and the texture where not
@@ -988,12 +1167,55 @@ end
 --   background        { texCoord, texture, color } behind the icon
 --   backgroundAdjust  how much smaller than its background the icon is
 --   nudge             moves the background against the icon (SetStatusIconPosition)
+--   ringShift         the same as { x, y } in shares of the background's size, so that it holds
+--                     on a slot of any size
+--   ringed            the icon stands in the gold ring, which is then GOLD_RING_SHARE of a
+--                     minor icon's size, and is this share of the ring. The background is the
+--                     dark disc under the icon (RING_DISC, with its ringShift); the ring
+--                     itself lies over the icon (SetRingOver)
 local PLUS_GREEN = { 0.4, 1, 0 }
 -- The ring an arrow stands on, and the square an arrow or the quest icon is cut from.
 local RING_COORDS = { (512 - 46 - 31) / 512, (512 - 31) / 512, 5 / 512, (5 + 46) / 512 }
 local RING_TEXTURE = "Interface\\HUD\\UIUnitFrameBoss2x"
 local FULL_COORDS = { -1 / 32, 33 / 32, -1 / 32, 33 / 32 }
 local COMBINE_GREEN = { 80 / 256, 252 / 256, 80 / 256, 253 / 256 }
+-- The gold ring a mark stands in that has no ring of its own (a weapon to train with, an
+-- ingredient's profession, the coins): the store's own ring, which is the one the sell
+-- icon's bag has drawn in, with its shading (author decision: a ring that is a line of one
+-- colour, as the ring of what cannot be looted is, read as no ring at all beside it).
+-- Blizzard lays it over a category's icon that has none drawn in, and so it lies here, over
+-- the mark (SetRingOver). Under the mark is a dark disc, as the bag has, under every mark:
+-- a picture that fills the ring still leaves pixels of it open (author's word). Measured
+-- in the textures of both clients:
+--   GOLD_RING_SHARE  the ring's size, gold edge to gold edge, as a share of a minor icon's:
+--                    the bag's ring is 29 of the 32 px its icon is cut to (30 px beside a
+--                    minor icon's 33.75 on a WoW Forever client's screen).
+--   GOLD_RING_ART    (above, for the placement) the ring's share of its own texture.
+--   RING_CUT         what stands in the ring is cut to this share of it, around the ring's
+--                    middle. The gold is opaque from 0.75 of the ring to its edge and lies
+--                    over the mark, so the cut is under the gold: it only keeps a mark from
+--                    reaching past the ring. How much of its texture the round mask's
+--                    circle fills is not known, so the cut is not at the gold's inner edge.
+--   RING_DISC        the disc: the ring of what cannot be looted, whose inside is dark and
+--                    opaque, at RING_DISC_SHARE of the gold ring (above), where its own
+--                    gold line (0.83 to 1 of it) lies under the gold of the store's ring
+--                    and its dark inside reaches under that gold all around. Nothing cuts
+--                    it: it is round itself. Its circle is not in the middle of its
+--                    texture (RING_DISC_SHIFT), so the ring is placed against it.
+-- A status's `ringed` is its mark's size as a share of the ring's. A mark is as large as
+-- leaves about a pixel between the outermost of its picture and the gold, as the sell
+-- icon's bag has (author's rule): more room than that and the mark is small for nothing.
+-- What matters is the picture, not its texture: the coins take up 0.7 of theirs, the swords
+-- reach the corners of theirs.
+-- The ring clips what stands in it (author's rule): a mark is cut to RING_CUT, so a picture
+-- may be larger than fits and is never drawn over the ring. The swords are: their tips and
+-- hilts end at the ring.
+local GOLD_RING_SHARE = 0.9
+local RING_CUT = 0.88
+local RING_DISC = { texCoord = RING_COORDS, texture = RING_TEXTURE }
+-- An ingredient's profession: a square icon whose sides are under the gold all around (the
+-- gold's inner edge is 0.75 of the ring) and whose corners the ring's cut takes off.
+local RINGED_ROUND_ICON = 0.82
 
 local STATUS_ICONS = {
     -- To learn. The Plus forms follow below.
@@ -1013,6 +1235,9 @@ local STATUS_ICONS = {
     -- recipes take. Shown where the icon for another toon is. The envelope fills its square,
     -- where a ring icon has a margin around the ring, so it is drawn at the smaller size the
     -- auction icon has: at the full one it read as larger than the icons beside it.
+    -- Not in the gold ring, where the coins and the swords are: the envelope is a square
+    -- that fills its texture and has a gold frame of its own, and a square inside the ring's
+    -- circle with its corners is half as wide as it is here (tried).
     send = { shownBy = "otherIcon", atlas = "ui-hud-minimap-mail-up", texture = "Interface\\MailFrame\\Mail-Icon" },
 
     upgradeNonEquipment = { motion = "bounce", backgroundAdjust = 4,
@@ -1024,7 +1249,26 @@ local STATUS_ICONS = {
     sellable = { shownBy = "sellableIcon", alpha = 0.9, ring = "Interface\\Store\\category-icon-bag" },
     -- The auction house pays enough more than a vendor to list it instead. "auction" follows
     -- below: it is a thing to sell where its own icon is off (anything but bags and bank).
-    auctionGoods = { shownBy = "auctionIcon", alpha = 0.9, atlas = "Auctioneer", texture = "Interface\\MoneyFrame\\UI-GoldIcon" },
+    -- In the gold ring too: the coins alone read as part of an item's picture.
+    auctionGoods = { shownBy = "auctionIcon", alpha = 0.9, ringed = 0.86, background = RING_DISC,
+        ringShift = RING_DISC_SHIFT, atlas = "Auctioneer", texture = "Interface\\MoneyFrame\\UI-GoldIcon" },
+
+    -- A weapon to train a weapon skill with: the toon has the skill still to train and wears
+    -- none of it. The crossed swords the client's own player frame has in combat: not the
+    -- arrow, which says "wear this", and not the plus, which is a pile to combine. It often
+    -- stands where the sell icon would, so it is shown where that is; whether such a weapon
+    -- is marked at all is part of the verdict (CaerdonWeaponSkills.lua). The file is the
+    -- same swords for a client without the atlas, and the cut is that file's. On the gold
+    -- ring, as most icons have one (author decision): the swords alone read as part of the
+    -- item's picture. Larger than fits the circle with the tips and the hilts, which the ring
+    -- cuts off (author decision: just inside it the swords were small), by as much of the
+    -- ring's hole as he saw and liked (0.8 of a ring whose hole was 0.83), and the ring moved
+    -- a little against them: the swords are not quite in the middle of their own picture
+    -- (a WoW Forever client's screen; the disc's own shift and 0.007 of the ring).
+    train = { shownBy = "sellableIcon", alpha = 0.9, ringed = 0.76,
+        background = RING_DISC, ringShift = { -0.0224, -0.015 },
+        atlas = "UI-HUD-UnitFrame-Player-CombatIcon",
+        texCoord = { 0.5, 1, 0, 0.484375 }, texture = "Interface\\CharacterFrame\\UI-StateIcon" },
 
     -- A copy in a bag slot.
     openable = { prominent = true, motion = "bounce", ring = "Interface\\Store\\category-icon-free" },
@@ -1064,6 +1308,33 @@ STATUS_ICONS.otherPlusNoLoot = StatusIconLike(STATUS_ICONS.otherNoLoot,
     { background = StatusIconLike(STATUS_ICONS.otherNoLoot.background, { color = PLUS_GREEN }) })
 STATUS_ICONS.auction = StatusIconLike(STATUS_ICONS.auctionGoods, { otherwise = "sellable" })
 
+-- The player's icon theme (CaerdonIconThemes.lua), or nil with Classic: the table above and
+-- the game's own art, drawn as it always was.
+local function ActiveTheme()
+    return NS.IconThemes and NS.IconThemes:GetActive() or nil
+end
+
+-- The table of icons in a theme: each status's entry with the theme's picture of it. Where an
+-- icon is shown, how large it is and whether it moves is the same in every theme; a picture of
+-- the addon's own fills its file, so it needs no cut, no ring and no background.
+local themedStatusIcons = {}
+local function StatusIconsOf(theme)
+    if not theme then
+        return STATUS_ICONS
+    end
+    local icons = themedStatusIcons[theme.key]
+    if not icons then
+        icons = {}
+        for status, entry in pairs(STATUS_ICONS) do
+            icons[status] = { shownBy = entry.shownBy, otherwise = entry.otherwise, prominent = entry.prominent,
+                motion = entry.motion, alpha = entry.alpha, texture = theme.status[status],
+                art = NS.IconThemes:GetStatusArt(status) }
+        end
+        themedStatusIcons[theme.key] = icons
+    end
+    return icons
+end
+
 local function IsStatusIconShown(entry, displayInfo)
     local rule = entry.shownBy
     if not rule then
@@ -1079,12 +1350,15 @@ local function SetStatusIcon(texture, entry)
     if entry.ring then
         isRingIcon = SetRingIcon(texture, entry.ring)
     else
-        if entry.texCoord then
-            texture:SetTexCoord(unpack(entry.texCoord))
-        end
         if entry.atlas and texture.SetAtlas and C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(entry.atlas) then
+            -- The cut is the file's. An atlas has its own, and a cut set on the texture is
+            -- laid over that: the swords of a weapon to train with were one blade's tip (WoW
+            -- Forever).
             texture:SetAtlas(entry.atlas, false)
         else
+            if entry.texCoord then
+                texture:SetTexCoord(unpack(entry.texCoord))
+            end
             texture:SetTexture(entry.texture)
         end
     end
@@ -1097,10 +1371,22 @@ end
 -- The small mark on an icon: the icon of the status the item also has, as that status draws
 -- it. On a quest's icon "readable" for a copy that can be read, "sellable" and "auction" for
 -- an item a quest that can be done again still takes and that has nothing else to it. On the
--- star or the grey gear "quest", for an item that starts a quest.
+-- star or the grey gear "quest", for an item that starts a quest. In an icon theme
+-- "firstCraft" as well, on a recipe whose first craft gives a bonus.
 local SMALL_MARKS = { quest = STATUS_ICONS.quest, auction = STATUS_ICONS.auction, sellable = STATUS_ICONS.sellable }
 
-local function SetSmallMark(texture, mark)
+-- The name of a small mark's picture in a theme.
+local function SmallMarkArt(mark)
+    return (SMALL_MARKS[mark] or mark == "firstCraft") and mark or "readable"
+end
+
+local function SetSmallMark(texture, mark, theme)
+    if theme then
+        -- The texture has had another mark's cut before.
+        texture:SetTexCoord(0, 1, 0, 1)
+        texture:SetTexture(theme.small[SmallMarkArt(mark)])
+        return
+    end
     local entry = SMALL_MARKS[mark] or STATUS_ICONS.readable
     if entry.atlas then
         -- The texture has had another mark's cut before.
@@ -1109,22 +1395,39 @@ local function SetSmallMark(texture, mark)
     SetStatusIcon(texture, entry)
 end
 
-local function ApplyUpgradeArrowColor(arrow, transmogInfo, allowMismatchedSpecUpgrades, defaultR, defaultG, defaultB)
+-- Whose upgrade an arrow is: "otherSpec", "pawn", or nil for the plain one.
+local function GetUpgradeArrowKind(transmogInfo, allowMismatchedSpecUpgrades)
     if transmogInfo and transmogInfo.pawnOffTreeUpgrade then
         -- Pawn only rates it higher for another talent tree's scale: same "usable but
         -- off-spec" red as a loot spec mismatch. Hiding that scale in Pawn removes the arrow.
-        arrow:SetVertexColor(1, 0.35, 0.35)
+        return "otherSpec"
     elseif transmogInfo and transmogInfo.upgradeMatchesSpec == false and
         (allowMismatchedSpecUpgrades or transmogInfo.pawnIdentifiedUpgrade) then
         -- Gear for another loot spec. Red also where the played spec's scale calls it an
         -- upgrade for what is worn (author decision): the icon is all a loot roll shows, and
         -- the client itself calls a Need for such a piece "Need (Off-Spec)".
-        arrow:SetVertexColor(1, 0.35, 0.35)
+        return "otherSpec"
     elseif transmogInfo and transmogInfo.pawnIdentifiedUpgrade then
+        return "pawn"
+    end
+    return nil
+end
+
+local function ApplyUpgradeArrowColor(arrow, transmogInfo, allowMismatchedSpecUpgrades, defaultR, defaultG, defaultB)
+    local kind = GetUpgradeArrowKind(transmogInfo, allowMismatchedSpecUpgrades)
+    if kind == "otherSpec" then
+        arrow:SetVertexColor(1, 0.35, 0.35)
+    elseif kind == "pawn" then
         arrow:SetVertexColor(1, 1, 0)
     else
         arrow:SetVertexColor(defaultR, defaultG, defaultB)
     end
+end
+
+-- A theme's picture of an upgrade: the arrow in its colour, large or small.
+local function SetThemedUpgrade(texture, theme, small, transmogInfo, allowMismatchedSpecUpgrades)
+    local art = NS.IconThemes:GetUpgradeArt(GetUpgradeArrowKind(transmogInfo, allowMismatchedSpecUpgrades))
+    texture:SetTexture(small and theme.small[art] or theme.big[art])
 end
 
 -- The level gain a piece's transmog info holds, when the setting and the window show one.
@@ -1155,7 +1458,12 @@ end
 -- (author decision: one mark for "not yet", wherever it is said). Seen (WoW Forever
 -- 1.60.1.70959): a helm 38 levels off had Pawn's yellow arrow on a ring a shade greener than
 -- an upgrade's, and read as one to take now.
-local function SetLaterMark(texture)
+local function SetLaterMark(texture, theme, small)
+    if theme then
+        texture:SetTexCoord(0, 1, 0, 1)
+        texture:SetTexture(small and theme.small.lowSkill or theme.big.lowSkill)
+        return
+    end
     SetStatusIcon(texture, STATUS_ICONS.lowSkill)
 end
 
@@ -1164,13 +1472,15 @@ end
 -- place (SetLaterMark); the caller leaves it the size that mark has as a status's icon.
 -- Returns whether the gain went on the button.
 local function DrawUpgradeIcon(core, originalButton, caerdonButton, anchorFrame, lowSkill, transmogInfo,
-                               allowMismatchedSpecUpgrades, gain)
+                               allowMismatchedSpecUpgrades, gain, theme)
     local mogStatus = caerdonButton.mogStatus
     local mogStatusBackground = mogStatus.mogStatusBackground
     -- For GetDrawnParts: the icon is the upgrade's, as the arrow or as the mark of one to come.
     caerdonButton.caerdonHasUpgradeIcon = true
     if lowSkill then
-        SetLaterMark(mogStatus)
+        SetLaterMark(mogStatus, theme)
+    elseif theme then
+        SetThemedUpgrade(mogStatus, theme, false, transmogInfo, allowMismatchedSpecUpgrades)
     else
         mogStatusBackground:SetTexCoord((512 - 46 - 31) / 512, (512 - 31) / 512, 5 / 512, (5 + 46) / 512)
         mogStatusBackground:SetTexture("Interface\\HUD\\UIUnitFrameBoss2x")
@@ -1279,8 +1589,12 @@ end
 -- quest's item: "readable" on a copy that can be read, "sellable" or "auction" on one a quest
 -- that can be done again still takes and that has nothing else to it. On the star or the grey
 -- gear ("own", "lowSkill"): "quest", for an item that starts a quest.
+-- keptIcon: the icon of the profession an ingredient is kept for (the status "ingredient"),
+-- as the verdict has it (bindingResult.keptIcon): the client's file for it.
+-- keptLine: that profession's skill line (bindingResult.keptLine), by which an icon theme has
+-- a picture of its own for it.
 function CaerdonWardrobeMixin:SetItemButtonStatus(originalButton, item, feature, locationInfo, options, status,
-                                                  bindingStatus, transmogInfo, displayInfo, smallMark)
+                                                  bindingStatus, transmogInfo, displayInfo, smallMark, keptIcon, keptLine)
     local caerdonButton = self:GetCaerdonButton(originalButton)
     if not caerdonButton then
         return
@@ -1334,6 +1648,8 @@ function CaerdonWardrobeMixin:SetItemButtonStatus(originalButton, item, feature,
     caerdonButton.caerdonHasIcon = false
     caerdonButton.caerdonHasGain = false
     caerdonButton.caerdonHasUpgradeIcon = false
+    -- The status the button is drawn for, for a change in how one is drawn (AskAgainShowing).
+    caerdonButton.caerdonDrawnStatus = nil
 
     if not status then
         -- Nothing is placed on it now, so the room it was to be measured for (the clip pass,
@@ -1354,6 +1670,7 @@ function CaerdonWardrobeMixin:SetItemButtonStatus(originalButton, item, feature,
             mogStatusBackground:SetTexture(nil)
             mogStatusBackground:SetAlpha(0)
             SetPartShown(caerdonButton, mogStatusBackground, false)
+            SetRingOver(caerdonButton, mogStatusBackground, false)
         end
         if mogStatus then
             mogStatus:SetVertexColor(1, 1, 1)
@@ -1370,6 +1687,7 @@ function CaerdonWardrobeMixin:SetItemButtonStatus(originalButton, item, feature,
             mogStatus.upgradeBadgeRing:Hide()
         end
         caerdonButton.caerdonHasUpgradeBadge = false
+        caerdonButton.caerdonPairFile = nil
         return
     end
 
@@ -1403,6 +1721,8 @@ function CaerdonWardrobeMixin:SetItemButtonStatus(originalButton, item, feature,
     -- end
 
     local upgradeDeltaShown = false
+    -- The player's icon theme, or nil with Classic.
+    local theme = ActiveTheme()
 
     -- An item that starts a quest (smallMark "quest" on the star or the grey gear): the quest
     -- icon rides on that icon as the small mark. Where the window shows no star the item is
@@ -1451,6 +1771,14 @@ function CaerdonWardrobeMixin:SetItemButtonStatus(originalButton, item, feature,
         end
     else
         local motion = STATUS_ICONS[status] and STATUS_ICONS[status].motion
+        -- At a vendor, the auction house or a mailbox (NS.Place) what moves among the toon's
+        -- own items is what it came there for: the place's icon, as a star moves elsewhere,
+        -- and the icons that move elsewhere stand still. What the place itself offers (a
+        -- vendor's goods, the auctions) moves as ever: a look to learn there is one to buy.
+        if NS.Place ~= nil and NS.Place:IsOpen() and item and item.HasItemLocationBankOrBags and
+            item:HasItemLocationBankOrBags() then
+            motion = NS.Place:IsFor(status) and "bounce" or nil
+        end
         if motion then
             showAnim = true
 
@@ -1524,6 +1852,11 @@ function CaerdonWardrobeMixin:SetItemButtonStatus(originalButton, item, feature,
             status = smallMark
         end
     end
+    caerdonButton.caerdonDrawnStatus = status
+    -- The icon of the place the toon is at (NS.Place): what it came there for, so as large and
+    -- as plain as a star while it stands there. By the status, whichever icon the window draws
+    -- it with.
+    local atHand = NS.Place ~= nil and NS.Place:IsFor(status)
     -- A feature can leave the level gain out (levelGain = { shouldShow = false }), for a window
     -- that already shows the upgrade its own way. No other feature sets it.
     local levelGainAllowed = not (displayInfo and displayInfo.levelGain and displayInfo.levelGain.shouldShow == false)
@@ -1563,6 +1896,9 @@ function CaerdonWardrobeMixin:SetItemButtonStatus(originalButton, item, feature,
     local upgradeOnSetIcon = nil
     -- A second place a piece is taken for a look ("transform"): drawn in the badge's place.
     local routeBadge = nil
+    -- In a theme: the name of the picture the icon is, where a mark on it may make the two one
+    -- picture (a theme's pairs).
+    local mainArt = nil
     -- unusableNow: the tooltip's red text says the toon cannot wear the piece now, so it gets no
     -- equal-level icon (the status code sets it, and gives such a piece no protection either).
     local canEquipForNeutral = transmogInfo and not transmogInfo.unusableNow and
@@ -1582,7 +1918,8 @@ function CaerdonWardrobeMixin:SetItemButtonStatus(originalButton, item, feature,
         if displayInfo and displayInfo.ownIcon.shouldShow then
             local transformLook = transmogInfo and transmogInfo.transformLook
             alpha = 0.9
-            SetTransformIcon(mogStatus, transformLook and transformLook.route)
+            SetTransformIcon(mogStatus, transformLook and transformLook.route, theme)
+            mainArt = theme and NS.IconThemes:GetTransformArt(transformLook and transformLook.route) or nil
             routeBadge = transformLook and transformLook.secondRoute or nil
         end
     end
@@ -1596,13 +1933,17 @@ function CaerdonWardrobeMixin:SetItemButtonStatus(originalButton, item, feature,
     mogStatus:SetVertexColor(1, 1, 1)
     mogStatus:SetTexCoord(0, 1, 0, 1)
     mogStatus:SetTexture("")
-    -- Set again below by the one status that needs it.
+    -- Set again below by the statuses that need them.
     mogStatus.caerdonBackgroundNudge = nil
+    mogStatus.caerdonBackgroundShift = nil
 
     local isProminent = false
 
     -- Whether the icon is one of the store's ring icons (SetRingIcon).
     local isRingIcon = false
+    -- Whether the icon is a square one of the game's that is cut round to stand in a ring.
+    -- The icon's size as a share of the gold ring it stands in, where it stands in one.
+    local ringedShare = nil
     local caerdonType = item and item.GetCaerdonItemType and item:GetCaerdonItemType()
     local housingInfo = (caerdonType == CaerdonItemType.Housing and item:GetItemData() and item:GetItemData():GetHousingInfo()) or
         nil
@@ -1616,17 +1957,24 @@ function CaerdonWardrobeMixin:SetItemButtonStatus(originalButton, item, feature,
 
     if item and item.extraData and item.extraData.recipeInfo then
         -- TODO: Marking recipe skill ups here for now... need to figure out how to refactor
-        if item.extraData.recipeInfo.firstCraft then
+        -- A recipe whose first craft gives a bonus: the game's plus behind the icon. A theme's
+        -- picture fills its square, with nothing to be seen behind it, so there the plus is
+        -- the theme's own, small on the icon's corner (the small mark's place; a quest's
+        -- mark, which a row of recipes does not have, comes first).
+        if item.extraData.recipeInfo.firstCraft and not theme then
             iconBackgroundAdjustment = 2
             mogStatusBackground:SetTexCoord(91 / 1024, (91 + 30) / 1024, 987 / 1024, (987 + 30) / 1024)
             mogStatusBackground:SetTexture("Interface\\Store\\ServicesAtlas")
+        elseif item.extraData.recipeInfo.firstCraft and markBadge == nil then
+            markBadge = "firstCraft"
         end
     end
 
     -- The status's icon: a plain one from the table, and the four that have more to them.
-    local statusIcon = STATUS_ICONS[status]
+    local statusIcons = StatusIconsOf(theme)
+    local statusIcon = statusIcons[status]
     if statusIcon and statusIcon.otherwise and not IsStatusIconShown(statusIcon, displayInfo) then
-        statusIcon = STATUS_ICONS[statusIcon.otherwise]
+        statusIcon = statusIcons[statusIcon.otherwise]
     end
     if statusIcon then
         if statusIcon.prominent then
@@ -1634,10 +1982,15 @@ function CaerdonWardrobeMixin:SetItemButtonStatus(originalButton, item, feature,
         end
         if IsStatusIconShown(statusIcon, displayInfo) then
             alpha = statusIcon.alpha or alpha
+            if atHand then
+                alpha = 1
+            end
             iconBackgroundAdjustment = statusIcon.backgroundAdjust or iconBackgroundAdjustment
             -- Kept on the icon, not written into options: callers reuse one options table for a
             -- whole window, and the nudge used to leak onto every button drawn after this one.
             mogStatus.caerdonBackgroundNudge = statusIcon.nudge
+            mogStatus.caerdonBackgroundShift = statusIcon.ringShift
+            ringedShare = statusIcon.ringed
             local background = statusIcon.background
             if background then
                 mogStatusBackground:SetTexCoord(unpack(background.texCoord))
@@ -1647,19 +2000,26 @@ function CaerdonWardrobeMixin:SetItemButtonStatus(originalButton, item, feature,
                 end
             end
             isRingIcon = SetStatusIcon(mogStatus, statusIcon)
+            mainArt = statusIcon.art
         end
     elseif status == "upgrade" or status == "upgradeLowSkill" then
         if gearSetIcon then
-            isRingIcon = SetRingIcon(mogStatus, "Interface\\Store\\category-icon-clothes")
+            if theme then
+                mogStatus:SetTexture(theme.big.gearSet)
+                mainArt = "gearSet"
+            else
+                isRingIcon = SetRingIcon(mogStatus, "Interface\\Store\\category-icon-clothes")
+            end
             upgradeOnSetIcon = status
         elseif shouldShowUpgradeIcon then
-            -- The arrow sits inside its ring; the mark of an upgrade to come has none.
+            -- The arrow sits inside its ring; the mark of an upgrade to come has none, and
+            -- neither has a theme's arrow.
             local later = status == "upgradeLowSkill"
-            if not later then
+            if not later and not theme then
                 iconBackgroundAdjustment = 4
             end
             upgradeDeltaShown = DrawUpgradeIcon(self, originalButton, caerdonButton, deltaAnchorFrame, later,
-                transmogInfo, allowMismatchedSpecUpgrades, levelGain)
+                transmogInfo, allowMismatchedSpecUpgrades, levelGain, theme)
         elseif hasLookToGain then
             DrawLookMark()
         end
@@ -1667,6 +2027,38 @@ function CaerdonWardrobeMixin:SetItemButtonStatus(originalButton, item, feature,
         -- A piece to keep: raised on its upgrade track or converted at the Catalyst it has a
         -- look that is not known.
         DrawLookMark()
+    elseif status == "ingredient" then
+        -- An ingredient the toon keeps for a recipe of its own: the icon of the profession
+        -- most of those recipes are of, under the gold ring, which cuts its corners off (author
+        -- decision: a square icon of the game's on an item's own read as too large, and as no
+        -- mark of the addon's). Small and still, as the other marks of something kept are.
+        -- Only on what the toon holds (the window's rule), and nothing where the client names
+        -- no icon.
+        if keptIcon and displayInfo and displayInfo.ingredientIcon and displayInfo.ingredientIcon.shouldShow then
+            alpha = 0.9
+            local picture = theme and keptLine and theme.profession[keptLine]
+            if picture then
+                -- The theme's own picture of the profession: one picture that fills its file,
+                -- as the theme's other icons are, with no ring around it.
+                mogStatus:SetTexture(picture)
+            else
+                ringedShare = RINGED_ROUND_ICON
+                if theme then
+                    -- A profession the theme has no picture of: the game's, in the theme's
+                    -- ring and on its disc.
+                    mogStatusBackground:SetTexture(theme.disc)
+                else
+                    mogStatus.caerdonBackgroundShift = RING_DISC_SHIFT
+                    mogStatusBackground:SetTexCoord(unpack(RING_DISC.texCoord))
+                    mogStatusBackground:SetTexture(RING_DISC.texture)
+                end
+                mogStatus:SetTexCoord(4 / 64, 60 / 64, 4 / 64, 60 / 64)
+                mogStatus:SetTexture(keptIcon)
+            end
+        end
+    elseif status == "housingOwned" and theme then
+        isProminent = true
+        mogStatus:SetTexture(theme.big.housing)
     elseif status == "housingOwned" then
         isProminent = true
         iconBackgroundAdjustment = 2
@@ -1703,7 +2095,9 @@ function CaerdonWardrobeMixin:SetItemButtonStatus(originalButton, item, feature,
             upgradeSlotAvailable and
             not isShirt
 
-        if showEqualLevel and not isEquipmentSetItem then
+        if showEqualLevel and not isEquipmentSetItem and theme then
+            mogStatus:SetTexture(theme.big.equal)
+        elseif showEqualLevel and not isEquipmentSetItem then
             iconBackgroundAdjustment = 6
             mogStatusBackground:SetTexCoord((512 - 46 - 31) / 512, (512 - 31) / 512, 5 / 512, (5 + 46) / 512)
             mogStatusBackground:SetTexture("Interface\\HUD\\UIUnitFrameBoss2x")
@@ -1713,7 +2107,11 @@ function CaerdonWardrobeMixin:SetItemButtonStatus(originalButton, item, feature,
             mogStatus:SetTexture("Interface\\PaperDollInfoFrame\\StatSortArrows")
             mogStatus:SetVertexColor(1, 0.95, 0.75)
         elseif IsGearSetStatus(bindingStatus, item) and CaerdonWardrobeConfig.Binding.ShowGearSetsAsIcon then
-            isRingIcon = SetRingIcon(mogStatus, "Interface\\Store\\category-icon-clothes")
+            if theme then
+                mogStatus:SetTexture(theme.big.gearSet)
+            else
+                isRingIcon = SetRingIcon(mogStatus, "Interface\\Store\\category-icon-clothes")
+            end
         end
     end
 
@@ -1727,6 +2125,8 @@ function CaerdonWardrobeMixin:SetItemButtonStatus(originalButton, item, feature,
         mogStatus:SetTexture("")
         isProminent = false
         isRingIcon = false
+        ringedShare = nil
+        mogStatus.caerdonBackgroundShift = nil
         showAnim = false
     end
 
@@ -1744,15 +2144,16 @@ function CaerdonWardrobeMixin:SetItemButtonStatus(originalButton, item, feature,
         local statusTexture = (mogStatus.GetAtlas and mogStatus:GetAtlas()) or mogStatus:GetTexture()
         if statusTexture == nil or statusTexture == "" or statusTexture == 0 then
             isProminent = false
-            -- The arrow sits inside its ring; the mark of an upgrade to come has none.
-            if badgeStatus ~= "upgradeLowSkill" then
+            -- The arrow sits inside its ring; the mark of an upgrade to come has none, and
+            -- neither has a theme's arrow.
+            if badgeStatus ~= "upgradeLowSkill" and not theme then
                 iconBackgroundAdjustment = 4
             end
             -- The arrow stands still, as it does under its own status: the status it is drawn
             -- for here (a look to learn, whose icon the window does not show) is one that moves.
             showAnim = false
             upgradeDeltaShown = DrawUpgradeIcon(self, originalButton, caerdonButton, deltaAnchorFrame,
-                badgeStatus == "upgradeLowSkill", transmogInfo, allowMismatchedSpecUpgrades, levelGain)
+                badgeStatus == "upgradeLowSkill", transmogInfo, allowMismatchedSpecUpgrades, levelGain, theme)
         else
             showBadge = true
         end
@@ -1784,26 +2185,52 @@ function CaerdonWardrobeMixin:SetItemButtonStatus(originalButton, item, feature,
     -- The badge of an upgrade to come is the mark for "not yet" alone (SetLaterMark), with no
     -- ring, at the ring's size.
     local laterBadge = showBadge and not plainBadge and badgeStatus == "upgradeLowSkill"
-    mogStatus.caerdonBadgeActive = showBadge
-    mogStatus.caerdonBadgePlain = plainBadge or laterBadge
+    -- A theme has one picture for some icons with their mark, each drawn for itself: the icon
+    -- is then that picture, and nothing is on its corner. What the button is noted to have is
+    -- the same, however it is drawn.
+    local pairFile = nil
+    if theme and showBadge and mainArt then
+        local markArt
+        if plainBadge and markBadge then
+            markArt = SmallMarkArt(markBadge)
+        elseif plainBadge then
+            markArt = NS.IconThemes:GetTransformArt(routeBadge)
+        elseif laterBadge then
+            markArt = "lowSkill"
+        else
+            markArt = NS.IconThemes:GetUpgradeArt(GetUpgradeArrowKind(transmogInfo, allowMismatchedSpecUpgrades))
+        end
+        pairFile = theme.pair[mainArt] and theme.pair[mainArt][markArt]
+    end
+    caerdonButton.caerdonPairFile = pairFile
+    mogStatus.caerdonBadgeActive = showBadge and not pairFile
+    -- A theme's small arrow is one picture, with no ring of the game's around it.
+    mogStatus.caerdonBadgePlain = plainBadge or laterBadge or (theme ~= nil and showBadge)
     caerdonButton.caerdonHasUpgradeBadge = showBadge and not plainBadge
     caerdonButton.caerdonHasRouteBadge = plainBadge and not markBadge
     -- Which small mark is on the icon, if one is: "readable", "sellable" or "auction" on the
     -- quest icon, "quest" on the star or the grey gear.
     caerdonButton.caerdonSmallMark = plainBadge and markBadge or nil
-    if plainBadge and markBadge then
+    if pairFile then
+        mogStatus:SetTexture(pairFile)
+    elseif plainBadge and markBadge then
         upgradeBadgeRing:SetTexture("")
         upgradeBadge:SetVertexColor(1, 1, 1)
-        SetSmallMark(upgradeBadge, markBadge)
+        SetSmallMark(upgradeBadge, markBadge, theme)
     elseif plainBadge then
         upgradeBadgeRing:SetTexture("")
         upgradeBadge:SetTexCoord(0, 1, 0, 1)
         upgradeBadge:SetVertexColor(1, 1, 1)
-        SetTransformIcon(upgradeBadge, routeBadge)
+        SetTransformIcon(upgradeBadge, routeBadge, theme, true)
     elseif laterBadge then
         upgradeBadgeRing:SetTexture("")
         upgradeBadge:SetVertexColor(1, 1, 1)
-        SetLaterMark(upgradeBadge)
+        SetLaterMark(upgradeBadge, theme, true)
+    elseif showBadge and theme then
+        upgradeBadgeRing:SetTexture("")
+        upgradeBadge:SetTexCoord(0, 1, 0, 1)
+        upgradeBadge:SetVertexColor(1, 1, 1)
+        SetThemedUpgrade(upgradeBadge, theme, true, transmogInfo, allowMismatchedSpecUpgrades)
     elseif showBadge then
         upgradeBadgeRing:SetTexCoord((512 - 46 - 31) / 512, (512 - 31) / 512, 5 / 512, (5 + 46) / 512)
         upgradeBadgeRing:SetTexture("Interface\\HUD\\UIUnitFrameBoss2x")
@@ -1834,12 +2261,23 @@ function CaerdonWardrobeMixin:SetItemButtonStatus(originalButton, item, feature,
     end
 
     local iconSize = self:GetStatusBaseSize(options)
+    -- How much smaller an icon is that is not prominent: not at all where the toon stands at
+    -- the place it is acted on.
+    local minorShare = atHand and 1 or ICON_SIZE_DIFFERENTIAL
 
     if isProminent then
         mogStatusBackground:SetSize(iconSize, iconSize)
         mogStatus:SetSize(iconSize - iconBackgroundAdjustment, iconSize - iconBackgroundAdjustment)
+    elseif ringedShare then
+        -- A mark in the gold ring: the ring as large as the rings of the icons beside it, the
+        -- mark a share of it, and so is the disc under the mark (the background).
+        local ringSize = iconSize * minorShare * GOLD_RING_SHARE
+        iconSize = ringSize * RING_DISC_SHARE
+        iconBackgroundAdjustment = iconSize - ringSize * ringedShare
+        mogStatusBackground:SetSize(iconSize, iconSize)
+        mogStatus:SetSize(iconSize - iconBackgroundAdjustment, iconSize - iconBackgroundAdjustment)
     else
-        iconSize = iconSize * ICON_SIZE_DIFFERENTIAL
+        iconSize = iconSize * minorShare
         mogStatusBackground:SetSize(iconSize, iconSize)
         mogStatus:SetSize(iconSize - iconBackgroundAdjustment, iconSize - iconBackgroundAdjustment)
     end
@@ -1851,14 +2289,26 @@ function CaerdonWardrobeMixin:SetItemButtonStatus(originalButton, item, feature,
     -- options.roundStatusIcon, for a window with a light background (parchment): a ring icon's
     -- square holds a piece of its shadow, which is lost on a dark slot but shows there and turns
     -- with the animation. The icon is clipped to the ring; SetStatusIconPosition sizes the mask.
+    -- A mark in the gold ring is cut to the ring, around the ring's middle, which need not
+    -- be the mark's: the ring over it is what the mask is anchored to.
+    SetRingOver(caerdonButton, mogStatusBackground, ringedShare ~= nil, theme and theme.ring or nil)
+    local clipToRing = ringedShare ~= nil
     local ringMask = mogStatus.caerdonRingMask
-    local wantRingMask = (isRingIcon and options.roundStatusIcon) and true or false
+    local wantRingMask = (clipToRing or (isRingIcon and options.roundStatusIcon)) and true or false
+    mogStatus.caerdonMaskShare = clipToRing and RING_CUT / ringedShare or nil
     if wantRingMask and not ringMask then
         ringMask = caerdonButton:CreateMaskTexture()
         ringMask:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask", "CLAMPTOBLACKADDITIVE",
             "CLAMPTOBLACKADDITIVE")
         ringMask:SetPoint("CENTER", mogStatus, "CENTER", 0, 0)
         mogStatus.caerdonRingMask = ringMask
+    end
+    if ringMask and wantRingMask then
+        if clipToRing ~= (mogStatus.caerdonMaskOnRing or false) then
+            ringMask:ClearAllPoints()
+            ringMask:SetPoint("CENTER", clipToRing and mogStatusBackground.caerdonRingOver or mogStatus, "CENTER", 0, 0)
+            mogStatus.caerdonMaskOnRing = clipToRing
+        end
     end
     if ringMask and wantRingMask ~= (mogStatus.caerdonRingMaskOn or false) then
         if wantRingMask then
@@ -1885,7 +2335,7 @@ function CaerdonWardrobeMixin:SetItemButtonStatus(originalButton, item, feature,
     -- The badge is on screen with its icon. Where a host addon shows the icon later, the icon's
     -- OnShow brings the badge along.
     if upgradeBadge then
-        local badgeShown = showBadge and mogStatus:IsShown() and true or false
+        local badgeShown = showBadge and not pairFile and mogStatus:IsShown() and true or false
         upgradeBadge:SetShown(badgeShown)
         upgradeBadgeRing:SetShown(badgeShown)
         upgradeBadge:SetAlpha(alpha)
@@ -2619,7 +3069,7 @@ function CaerdonWardrobeMixin:ProcessItem(button, item, feature, locationInfo, o
                 bindingStatus)
         end
         self:SetItemButtonStatus(button, item, feature, locationInfo, options, mogStatus, bindingStatus, transmogInfo,
-            displayInfo, smallMark)
+            displayInfo, smallMark, bindingResult and bindingResult.keptIcon, bindingResult and bindingResult.keptLine)
         self:SetItemButtonMogStatusFilter(button, options.isFiltered)
         self:SetItemButtonBindType(button, item, feature, locationInfo, options, mogStatus, bindingStatus,
             displayInfo)
@@ -2860,11 +3310,12 @@ function CaerdonWardrobeMixin:GetAskedOf(frame)
             -- The note is for the export alone: one that fails leaves the rest of it.
             local noted, placed = pcall(self.GetClipNote, self, button)
             local _, requestNote = pcall(self.GetRequestNote, self, button, feature)
-            return asked.item, format("asked for by %s; on it now: icon %s, upgrade badge %s, small mark %s, level gain %s, text %s; its request: %s",
+            return asked.item, format("asked for by %s; on it now: icon %s, upgrade badge %s, small mark %s%s, level gain %s, text %s; its request: %s",
                 tostring(feature and feature.GetName and feature:GetName() or "a window"),
                 hasIcon and "yes" or "no",
                 caerdonButton and caerdonButton.caerdonHasUpgradeBadge and "yes" or "no",
                 caerdonButton and caerdonButton.caerdonSmallMark or "none",
+                caerdonButton and caerdonButton.caerdonPairFile and " (one picture with the icon)" or "",
                 hasGain and "yes" or "no", hasText and "yes" or "no", tostring(requestNote)),
                 noted and placed or (not noted and "not known: " .. tostring(placed)) or nil
         end
@@ -3028,6 +3479,37 @@ function CaerdonWardrobeMixin:AskAgain(feature)
     for index = 1, #buttons do
         Contained(AskButtonAgain, self, buttons[index], feature)
     end
+end
+
+-- Every button that shows one of these statuses is asked for again as it was last asked for:
+-- for a change in how a status is drawn that leaves every verdict as it was (the place the
+-- toon is at, NS.Place). Nothing is judged again: the draws are from the verdicts in hand. A
+-- button that is not on screen is owed its draw, as after a refresh. Returns how many buttons
+-- it was.
+--   statuses   { [status] = true }
+--   moving     also every button of an item in the bags or the bank whose icon moves: at a
+--              place those stand still
+function CaerdonWardrobeMixin:AskAgainShowing(statuses, moving)
+    local found = {}
+    for feature, asked in pairs(askedByFeature) do
+        for button, request in pairs(asked) do
+            local caerdonButton = self:GetCaerdonButton(button)
+            local drawn = caerdonButton and caerdonButton.caerdonDrawnStatus
+            local wanted = drawn ~= nil and statuses[drawn]
+            if not wanted and moving and drawn ~= nil and STATUS_ICONS[drawn] and STATUS_ICONS[drawn].motion then
+                local item = request.item
+                wanted = item ~= nil and item.HasItemLocationBankOrBags ~= nil and item:HasItemLocationBankOrBags()
+            end
+            if wanted then
+                found[#found + 1] = button
+                found[#found + 1] = feature
+            end
+        end
+    end
+    for index = 1, #found, 2 do
+        Contained(AskButtonAgain, self, found[index], found[index + 1])
+    end
+    return #found / 2
 end
 
 function CaerdonWardrobeMixin:CancelPending(feature)
@@ -3485,9 +3967,15 @@ function CaerdonWardrobeMixin:RefreshItems(reason, detail, changed)
     CaerdonItem:InvalidateStatusCache()
     CaerdonEquipment:InvalidateCaches(changed)
     CaerdonQuestItems:InvalidateCaches(changed)
+    CaerdonQuestPiles:InvalidateCaches()
+    CaerdonItemRules:InvalidateCaches()
+    CaerdonSellList:InvalidateCaches()
+    CaerdonMailList:InvalidateCaches()
+    CaerdonCrates:InvalidateCaches()
     CaerdonFoodDrink:InvalidateCaches()
     CaerdonProfessionTools:InvalidateCaches()
     CaerdonBagSlots:InvalidateCaches()
+    CaerdonWeaponSkills:InvalidateCaches()
     CaerdonIngredients:InvalidateCaches(changed)
     CaerdonAuctionValue:InvalidateCaches()
     self.refreshGeneration = self.refreshGeneration + 1

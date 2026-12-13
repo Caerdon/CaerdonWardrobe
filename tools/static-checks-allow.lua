@@ -14,6 +14,7 @@ return {
         -- Key binding labels; the names are fixed by Bindings.xml.
         "BINDING_HEADER_CAERDON",
         "BINDING_NAME_CAERDONDEBUGHOVER",
+        "BINDING_NAME_CAERDONITEMRULE",
         "BINDING_NAME_COPYMOUSEOVERLINK",
         "BINDING_NAME_PRINTMOUSEOVERLINKDETAILS",
         -- Blizzard's /dump limit, raised around one dump and put back (CaerdonAPI).
@@ -39,6 +40,7 @@ return {
         DaylightUI = "Daylight UI",
         DUIDialogItemButtonMixin = "Dialogue UI",
         ElvUI = "ElvUI",
+        GetLibQuestieDB = "QuestieDB",
         GudaBags = "GudaBags",
         KkthnxUI = "KkthnxUI",
         LegionRemixHelperDB = "Legion Remix Helper",
@@ -117,30 +119,15 @@ return {
 
         -- Mail: retail has global update functions, Forever has methods on the frames.
         -- features/Mail.lua tests each with type() and hooks the one that exists.
-        ["InboxFrame_Update"] = { "retail", "type() test in MailMixin:Init" },
-        ["OpenMailFrame_UpdateButtonPositions"] = { "retail", "type() test in MailMixin:Init" },
-        ["InboxFrame.Update"] = { "forever", "type() test in MailMixin:Init" },
-        ["OpenMailFrame.UpdateButtonPositions"] = { "forever", "type() test in MailMixin:Init" },
         ["SendMailFrame.Update"] = { "neither", "fallback in MailMixin:Init; both clients have SendMailFrame_Update" },
 
         -- Forever's game type, talent groups and classic bag kinds.
         ["WOW_PROJECT_CAMELOT"] = { "forever", "`or 18` in CaerdonAPI" },
-        ["C_AuctionHouse.GetItemKeySampleLink"] = { "forever", "read into a local and tested before the call in SampleLinkOf (features/Auction.lua)" },
-        ["C_Traits.GetGroupDisplayInfoByTreeID"] = { "forever", "ReadTalentTrees returns early without it" },
-        ["C_Traits.GetGroupCurrencyInfo"] = { "forever", "ReadTalentTrees returns early without it" },
-        ["C_SpecializationInfo.GetCombatConfigIDForSpecGroup"] = { "forever", "tested before the call in ReadTalentTrees" },
-        ["Enum.ItemContainerSubclass"] = { "forever", "`and ... or <number>` in CaerdonBagSlots" },
-        ["Enum.ItemQuiverSubclass"] = { "forever", "`and ... or <number>` in CaerdonBagSlots" },
+        -- Forever's bank tabs hold bags.
 
         -- Forever's skill list (weapon skills, proficiencies). Retail has no such table.
-        ["C_SkillInfo"] = { "forever", "read into a local and tested before use in CaerdonRefresh's ReadSkills" },
-        ["C_SkillInfo.GetNumSkillLines"] = { "forever", "tested with the table in ReadSkills" },
-        ["C_SkillInfo.GetSkillLineInfo"] = { "forever", "tested with the table in ReadSkills" },
 
         -- Forever's hunter pets eat (classic happiness). Retail has none of the three.
-        ["C_PetInfo.CanPetEatItem"] = { "forever", "tested with the other two before the call in GetPetFoodDebugState" },
-        ["C_PetInfo.GetPetFoodTypes"] = { "forever", "tested with the other two before the call in GetPetFoodDebugState" },
-        ["C_PetInfo.GetPetHappiness"] = { "forever", "tested with the other two before the call in GetPetFoodDebugState" },
 
         -- Fallbacks for clients older than either supported one. Each sits behind a test for
         -- the current API or for the name itself, so it is never reached; deleting the

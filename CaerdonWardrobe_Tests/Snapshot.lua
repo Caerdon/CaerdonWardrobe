@@ -145,6 +145,8 @@ function T.DiffSnapshots(base, after)
         settingsChanged = DeepDiff(base.config, after.config),
     }
     DeepDiff(base.characterConfig, after.characterConfig, "this character: ", diff.settingsChanged)
+    DeepDiff(base.toonData, after.toonData, "toons: ", diff.settingsChanged)
+    DeepDiff(base.itemRules, after.itemRules, "item rules: ", diff.settingsChanged)
     for _, key in ipairs(T.SortedKeys(before)) do
         local old, new = before[key], now[key]
         if not new then
@@ -349,6 +351,10 @@ local function Take(label, part)
         -- The toon's own settings; nil for a toon that never chose one.
         characterConfig = type(CaerdonWardrobeCharacterConfig) == "table" and
             T.Plain(CaerdonWardrobeCharacterConfig, 5) or nil,
+        -- What the player said of the realm's toons (the Toons page); nil before a choice.
+        toonData = type(CaerdonToonData) == "table" and T.Plain(CaerdonToonData, 5) or nil,
+        -- The player's item rules; nil until an item was given one.
+        itemRules = type(CaerdonItemRulesData) == "table" and T.Plain(CaerdonItemRulesData, 4) or nil,
         containers = {},
         entries = {},
     }
@@ -597,6 +603,19 @@ function T.ProbeItems(itemIDs, quiet)
                 probe.link = item:GetItemLink()
                 probe.facts = facts
                 probe.type = tostring(item:GetCaerdonItemType())
+                -- An item's use line is on its tooltip only once the client has the use spell's
+                -- text, which it has to be asked for: a tooltip read before has no such line
+                -- (14 of 30 Waylaid Crates probed in one go, Forever 1.60.1.71346). So the
+                -- spell is asked for and waited for, and its text kept beside the lines.
+                local spellName, spellID = C_Item.GetItemSpell(itemID)
+                if type(spellID) == "number" and spellID > 0 then
+                    if not C_Spell.IsSpellDataCached(spellID) then
+                        C_Spell.RequestLoadSpellData(spellID)
+                        T.WaitUntil(function() return C_Spell.IsSpellDataCached(spellID) end, 5)
+                    end
+                    probe.useSpell = { id = spellID, name = spellName, cached = C_Spell.IsSpellDataCached(spellID) == true,
+                        text = C_Spell.GetSpellDescription(spellID) }
+                end
                 probe.tooltip = T.Facts.TooltipLines(probe.link)
                 local ready, status, bindingStatus, bindingResult = T.GetVerdict(item)
                 if ready then

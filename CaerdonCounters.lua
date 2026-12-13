@@ -607,8 +607,10 @@ function Counters:Attach()
     Probe("CaerdonItemMixin", CaerdonItemMixin, "GetAuctionValueInfo")
     Probe("CaerdonItemMixin", CaerdonItemMixin, "GetIngredientStatus")
     Probe("CaerdonItemMixin", CaerdonItemMixin, "GetFoodDrinkInfo")
+    Probe("CaerdonItemMixin", CaerdonItemMixin, "GetPotionInfo")
     Probe("CaerdonItemMixin", CaerdonItemMixin, "GetProfessionToolInfo")
     Probe("CaerdonItemMixin", CaerdonItemMixin, "GetBagSlotInfo")
+    Probe("CaerdonItemMixin", CaerdonItemMixin, "GetWeaponSkillInfo")
     Probe("CaerdonItemMixin", CaerdonItemMixin, "GetUnneededRecipeStatus")
     Probe("CaerdonItemMixin", CaerdonItemMixin, "GetLearnerStatus")
     -- Not part of the verdict, but done inside it: a set piece's tooltip read for its bonuses.
@@ -648,10 +650,23 @@ function Counters:Attach()
     -- For a tooltip's line about set bonuses: asked each time a piece's tooltip is filled.
     Probe("CaerdonSetBonuses", CaerdonSetBonuses, "GetChanges")
     Probe("CaerdonAuctionValue", CaerdonAuctionValue, "OnBagsChanged")
+    -- And the quest piles' look at the items with a plan, on every change in the bags or the bank.
+    Probe("CaerdonQuestPiles", CaerdonQuestPiles, "OnPilesChanged")
+    Probe("CaerdonItemRules", CaerdonItemRules, "OnPilesChanged")
+    -- And the sell list made again, at a vendor, on every change in the bags and after every refresh.
+    Probe("CaerdonSellList", CaerdonSellList, "BuildSellList")
+    -- And the mail list, at a mailbox, the same way.
+    Probe("CaerdonMailList", CaerdonMailList, "BuildMailList")
+    -- And the crates' plan, made again on every change in the bags or the bank once it was asked for.
+    Probe("CaerdonCrates", CaerdonCrates, "OnStockChanged")
     -- What a run of quest events costs where it refreshes nothing: the answered quests judged again.
     Probe("CaerdonQuestItems", CaerdonQuestItems, "CompareWithAnswers")
     -- And a run of the client's answers about quests it was asked to load.
     Probe("CaerdonQuestItems", CaerdonQuestItems, "CompareWithClient")
+    -- And a change of reputation: the answered quests with a mark of reputation judged again.
+    Probe("CaerdonQuestItems", CaerdonQuestItems, "CompareWithReputation")
+    -- And a spell learned or an achievement earned: the answered quests locked by one.
+    Probe("CaerdonQuestItems", CaerdonQuestItems, "CompareWithLocks")
     -- The client's word on a quest, asked inside a verdict, and the requests put for the
     -- quests it had none for, which a timer puts.
     Probe("QuestClient", NS and NS.QuestClient, "GetFacts")

@@ -2450,6 +2450,15 @@ function DebugFrameMixin:BuildClipboardPayload(item)
                     taken.fromEmpty and "taken" or "none"))
             end
         end
+        -- The toon's own key below it: both names where it has two.
+        local toonKey, toonFrom = CaerdonAPI:GetToonKey()
+        addKV(1, "Filed As", string.format("%s (%s)", toonKey and ("\"" .. tostring(toonKey) .. "\"") or "nothing yet", tostring(toonFrom)))
+        local named = CaerdonAPI:GetToonTakeOver()
+        if named then
+            addKV(1, "Records Under The First Name", named.problem and ("failed: " .. tostring(named.problem)) or
+                named.tables > 0 and string.format("%d saved tables' records of \"%s\" taken over", named.tables, tostring(named.from)) or
+                "none to take over")
+        end
     end
 
     addLine(0, "")
@@ -2622,6 +2631,30 @@ function DebugFrameMixin:BuildClipboardPayload(item)
         end
     end
 
+    -- What the addon's icons and its own windows look like this session: the icon theme, and
+    -- the windows it made with what stands in for the game's beside them and whose look they
+    -- have (an interface addon's). Session-wide, not about this item.
+    do
+        addLine(0, "")
+        addLine(0, "[Look]")
+        addKV(1, "Icon theme", NS.IconThemes and NS.IconThemes:GetKey() or "not loaded")
+        -- Where the toon stands, whose icon is drawn at the full size meanwhile (NS.Place).
+        local place = NS.Place and NS.Place:Describe()
+        if place then
+            addKV(1, "The toon is at", #place.open > 0 and (table.concat(place.open, ", ") .. " (its icon is at the full size)")
+                or "no place that has an icon of its own")
+            addKV(1, "Such places opened or closed", ("%d times this session; %d buttons were asked for again for it")
+                :format(place.changes, place.asked))
+        end
+        local windows = NS.Windows and NS.Windows.Describe and NS.Windows:Describe()
+        if windows then
+            addKV(1, "Windows made", #windows.windows > 0 and table.concat(windows.windows, ", ") or "none")
+            addKV(1, "Their pieces", tostring(windows.parts))
+            addKV(1, "Dressed by another addon", windows.look and "yes" or "no")
+            addKV(1, "Hosts named by another addon", windows.hostFinder and "yes" or "no")
+        end
+    end
+
     -- The loot window: how its rows came to their buttons this session and, while it is open,
     -- each slot with what is on its button. A row's tooltip belongs to the row and not to the
     -- button, so "Its Button" above has nothing for one.
@@ -2675,6 +2708,11 @@ function DebugFrameMixin:BuildClipboardPayload(item)
     if smallMark then
         addKV(1, "Small Mark On The Icon", smallMark)
     end
+    -- Which rule made it one to sell or to send (CaerdonItem.lua, SPARE_RULES).
+    if bindingResult and bindingResult.spareRule then
+        addKV(1, "One To Sell Or Send By The Rule", string.format("%s (%s)", tostring(bindingResult.spareRule),
+            tostring((CaerdonItem:GetSpareRuleText(bindingResult.spareRule)))))
+    end
     addKV(1, "Binding Status", bindingStatus)
     if bindingResult then
         -- unusableItem / skillTooLow come from the red-text tooltip scan and drive canEquipForPlayer
@@ -2693,6 +2731,28 @@ function DebugFrameMixin:BuildClipboardPayload(item)
         addKV(2, "Teleport Use", item:HasTeleportUse())
     else
         addKV(1, "Use Spell", "none")
+    end
+    -- The spell the client names for the item whatever its tooltip shows. One that is not the
+    -- use and is on no line of the tooltip keeps a learned piece from "sellable"
+    -- (CaerdonItemMixin:GetUnshownSpellID; Argent Dawn Commission 12846).
+    local triggeredQuality = item:GetItemQuality()
+    local triggeredSpellID = triggeredQuality and
+        C_Item.GetFirstTriggeredSpellForItem(item:GetItemID(), triggeredQuality) or nil
+    if triggeredSpellID then
+        local triggeredText = C_Spell.GetSpellDescription(triggeredSpellID)
+        addLine(1, "Triggered Spell:")
+        addKV(2, "Name", C_Spell.GetSpellName(triggeredSpellID))
+        addKV(2, "Spell ID", triggeredSpellID)
+        addKV(2, "Description", (triggeredText and triggeredText ~= "") and triggeredText or "none")
+        addKV(2, "Is The Use Spell", triggeredSpellID == useSpellID)
+        addKV(2, "An Effect The Tooltip Does Not Show", item:GetUnshownSpellID() ~= nil)
+    else
+        addKV(1, "Triggered Spell", triggeredQuality and "none" or "not asked (no quality)")
+    end
+    -- A piece of equipment that binds as a quest's item is never "sellable" as gear, whatever
+    -- is worn and whatever its quests' state (CaerdonItemMixin:IsQuestBound).
+    if identifiedType == CaerdonItemType.Equipment then
+        addKV(1, "A Quest's Piece (Binds As A Quest Item, Never Sellable As Gear)", item:IsQuestBound())
     end
 
     local forDebugUse = item:GetForDebugUse()
@@ -3174,7 +3234,7 @@ function DebugFrameMixin:BuildClipboardPayload(item)
         addLine(0, "[Ledger]")
         addKV(1, "Counts This Item", CaerdonLedger:IsTracked(countedID) and "yes" or
             "no (no recipe, and no toon of the realm has answered for it)")
-        local own = CaerdonLedger:GetHeld(UnitName("player"), countedID)
+        local own = CaerdonLedger:GetHeld(CaerdonAPI:GetToonKey(), countedID)
         addKV(1, "Of It With This Toon", own and string.format("%d in its bags, %d in its bank, %d in its mailbox, %d on its way (sent to it or bought)",
             own.bags, own.bank, own.mail, own.sent) or "no record")
         -- What a second copy's star goes by: asked of the client now, and of the record.
@@ -3329,10 +3389,29 @@ function DebugFrameMixin:BuildClipboardPayload(item)
             else
                 addKV(1, "Other Toons With Profession", "none")
             end
+            -- This toon's own: a recipe it could learn has no star and no gear.
+            if bindingResult and bindingResult.professionSetAside then
+                addKV(1, "Nothing To Learn Here, Profession Set Aside For This Toon (Toons page)",
+                    tostring(bindingResult.professionSetAside))
+            end
+            -- The toons the rule did not ask: the player set the profession aside for them.
+            local leftOut = CaerdonToons and CaerdonToons:GetToonsSettingAside(item:GetItemSubType()) or {}
+            if #leftOut > 0 then
+                addKV(1, "Toons Left Out, Profession Set Aside (Toons page)", table.concat(leftOut, ", "))
+            end
             addKV(1, "Can Be Handed Over", not item:IsSoulbound() and item:GetBinding() ~= CaerdonItemBind.BindOnPickup)
+            -- A recipe bound to the toon, of a primary profession it has not, with both of its
+            -- primary profession slots taken, is one to sell (CaerdonItemMixin:IsRecipeOutOfReach).
+            local outOfReach, outOfReachWhy = item:IsRecipeOutOfReach(bindingResult)
+            addKV(1, "Out Of Reach For This Toon", string.format("%s (%s)", tostring(outOfReach), tostring(outOfReachWhy)))
+            local firstPrimary, secondPrimary = GetProfessions()
+            addKV(1, "Primary Profession Slots Taken", string.format("%d of 2", (firstPrimary and 1 or 0) + (secondPrimary and 1 or 0)))
+            addKV(1, "Show Soulbound Recipes Of A Profession Not Had", CaerdonWardrobeConfig.Icon.ShowUnlearnableRecipes ~= false)
             addKV(1, "Show Recipes For Other Toons", CaerdonWardrobeConfig.Icon.ShowRecipesForOtherToons ~= false)
             addKV(1, "Show Recipe Learners In Tooltip",
                 not (CaerdonWardrobeConfig.Tooltip and CaerdonWardrobeConfig.Tooltip.ShowRecipeLearners == false))
+            addKV(1, "And The Toons That Already Have A Copy",
+                (CaerdonWardrobeConfig.Tooltip and CaerdonWardrobeConfig.Tooltip.ShowToonsWithCopy == true) and true or false)
             if bindingResult and bindingResult.spareCopies then
                 addKV(1, "Mail Icon Held Back", string.format(
                     "this toon has %d to send already, for the %d other toons that could learn it and have none",
@@ -3367,6 +3446,17 @@ function DebugFrameMixin:BuildClipboardPayload(item)
 
         addLine(0, "")
         addLine(0, "[Quest Value]")
+        -- The factions this toon has moved to Inactive in the reputation window, as last read
+        -- or clicked: a quest done for the reputation of those alone is kept out.
+        do
+            local inactive = NS.Refresh and NS.Refresh.GetInactiveFactions and NS.Refresh:GetInactiveFactions() or {}
+            local names = {}
+            for _, factionID in ipairs(inactive) do
+                local data = C_Reputation and C_Reputation.GetFactionDataByID and C_Reputation.GetFactionDataByID(factionID)
+                names[#names + 1] = string.format("%s (%d)", tostring(type(data) == "table" and data.name or "unnamed"), factionID)
+            end
+            addKV(1, "Factions Set to Inactive", #names > 0 and table.concat(names, ", ") or "none")
+        end
         addKV(1, "Has Quest Value", questItemInfo ~= nil and questItemInfo.hasQuestValue or false)
         addKV(1, "Active Quest", questItemInfo ~= nil and questItemInfo.isActive or false)
         addKV(1, "Upcoming Quest", questItemInfo ~= nil and questItemInfo.isUpcoming or false)
@@ -3390,6 +3480,11 @@ function DebugFrameMixin:BuildClipboardPayload(item)
         -- What takes the quest icon off a Quest-class item, and makes it one to get rid of
         -- where it has no use, is worn nowhere and has no equip effect.
         local behindText = "no quest is known for it"
+        if questItemInfo == nil and item.IsQuestItemOfNoQuest and item:IsQuestItemOfNoQuest(nil) then
+            behindText = "no quest is known for it, and nothing but its class says one takes it: quest data is loaded, " ..
+                "it binds to nothing, a vendor pays for it, and the client does not call this copy a quest's item " ..
+                "(the icon stays all the same: the quest data knows nothing of what is hidden in the game)"
+        end
         if questItemInfo ~= nil then
             behindText = questItemInfo.isOver and "true" or
                 "false (one of them is in the log, still to come, can be done again, or is only out of reach for now)"
@@ -3402,7 +3497,27 @@ function DebugFrameMixin:BuildClipboardPayload(item)
             addKV(1, "Its Own Required Level Is Beyond The Range", string.format("%s (it asks for level %s)",
                 tostring(beyond), tostring(itemMinLevel)))
         end
-        if questItemInfo ~= nil and questItemInfo.keptOutByOptions then
+        if questItemInfo ~= nil and questItemInfo.givenUp then
+            addKV(1, "Every Quest Left Is For A Faction Set To Inactive",
+                "true (no quest icon by its class, and it is judged as an item whose quests are behind the toon)")
+            -- The player's other toons, each as its reputation was last read while it was
+            -- played: which would still hand the item in, and why the others would not.
+            addKV(1, "Mail Icon For Another Toon Working On Them",
+                CaerdonWardrobeConfig.Icon.ShowQuestItemsForOtherToons == false and "switched off" or "switched on")
+            local otherToons = questItemInfo.otherToons or {}
+            if #otherToons == 0 then
+                addKV(1, "Other Toons", "none with its reputation recorded (each is recorded when it is played)")
+            else
+                addLine(1, "Other Toons:")
+                for _, toon in ipairs(otherToons) do
+                    addLine(2, string.format("- %s (level %s): %s", tostring(toon.name), tostring(toon.level),
+                        toon.takes and string.format("would hand it in for quest %s, working on faction %s%s",
+                            tostring(toon.questID), tostring(toon.factionID),
+                            toon.later and string.format(", once it is level %s", tostring(toon.requiredLevel)) or "") or
+                            ("no: " .. tostring(toon.reason))))
+                end
+            end
+        elseif questItemInfo ~= nil and questItemInfo.keptOutByOptions then
             addKV(1, "Every Quest Left Is Outside The Range Or Trivial",
                 "true (the player's options keep them out, so its class gives no quest icon)")
         end
@@ -3432,8 +3547,71 @@ function DebugFrameMixin:BuildClipboardPayload(item)
         else
             addKV(1, "The Client, For Its Bag Slot", "not asked (the item lies in no bag slot)")
         end
+        -- How many of it its quests take, and which of the toon's piles make that up: a
+        -- pile left over is judged as though no quest took the item (CaerdonQuestPiles).
+        if questItemInfo ~= nil and questItemInfo.hasQuestValue and item.GetQuestPileInfo and CaerdonQuestPiles then
+            if questItemInfo.neededAtLeast then
+                addKV(1, "What Its Quests Take At The Least", string.format(
+                    "%d (those that say how many, one turn of a quest that can be done again counted; the tooltip's last row)",
+                    questItemInfo.neededAtLeast))
+            end
+            if questItemInfo.needed then
+                addKV(1, "How Many Its Quests Take", string.format(
+                    "%d (each quest that counts says how many, and none of them can be done again)",
+                    questItemInfo.needed))
+                local leftOver = item:GetQuestPileInfo(questItemInfo)
+                local pileState = CaerdonQuestPiles:GetDebugState(item:GetItemID())
+                local location = item:GetItemLocation()
+                if not (location and location:IsBagAndSlot()) then
+                    addKV(1, "This Pile", "not asked (the item lies in no slot of the toon's)")
+                elseif select(6, C_Item.GetItemInfoInstant(item:GetItemID())) == Enum.ItemClass.Questitem then
+                    addKV(1, "This Pile", "not asked (a quest's item by its class keeps the quest icon)")
+                else
+                    addKV(1, "This Pile", leftOver and
+                        "left over: other piles make up what the quests take, so it is judged without them" or
+                        "one of those that make up what the quests take")
+                end
+                if pileState.piles then
+                    local parts = {}
+                    for _, pile in ipairs(pileState.piles) do
+                        parts[#parts + 1] = string.format("%d in the %s at %d:%d (%s)", pile.count,
+                            pile.place == "bags" and "bags" or "bank", pile.bag, pile.slot,
+                            pile.kept and "kept" or "left over")
+                    end
+                    addKV(1, "Its Piles", string.format("%s; the bank's piles %s, for the %d the bags do not cover",
+                        #parts > 0 and table.concat(parts, ", ") or "none found",
+                        pileState.bankRead and "were read" or
+                            (pileState.bankOpen and "were not read" or "cannot be read while the bank is closed"),
+                        pileState.bankNeed or 0))
+                end
+                addKV(1, "Quest Piles", string.format(
+                    "%d items with a plan since the last refresh; %d refreshes this session for a choice that moved%s",
+                    pileState.plans or 0, pileState.refreshes or 0,
+                    pileState.lastItem and (", the last for item " .. tostring(pileState.lastItem)) or ""))
+            else
+                addKV(1, "How Many Its Quests Take",
+                    "not known (a quest below does not say, or can be done again), so every pile keeps the quest icon")
+            end
+        end
         addKV(1, "Show Quest Items", CaerdonWardrobeConfig.Icon.ShowQuestItems)
         addKV(1, "Show Upcoming Quest Items", CaerdonWardrobeConfig.Icon.ShowUpcomingQuestItems)
+        addKV(1, "Quest Names In The Tooltip", (CaerdonWardrobeConfig.Tooltip and
+            CaerdonWardrobeConfig.Tooltip.ShowQuestNames == false) and "switched off" or "switched on")
+        addKV(1, "Collected For Quests In The Tooltip", (CaerdonWardrobeConfig.Tooltip and
+            CaerdonWardrobeConfig.Tooltip.ShowQuestTotal == false) and "switched off" or "switched on")
+        -- The rows the tooltips last had, each line measured as it lies now: for an icon that
+        -- does not sit in line with its text.
+        if NS.Tooltip and NS.Tooltip.GetQuestRowsReport then
+            local rowLines = NS.Tooltip:GetQuestRowsReport()
+            addKV(1, "Quest Rows Last Added To A Tooltip", #rowLines == 0 and "none this session" or "")
+            for _, rowLine in ipairs(rowLines) do
+                addLine(2, rowLine)
+            end
+            local hostLook = NS.Tooltip.GetTooltipHostLook and NS.Tooltip:GetTooltipHostLook()
+            if hostLook then
+                addKV(1, "Daylight UI's Tooltip Look", hostLook)
+            end
+        end
         addKV(1, "Upcoming Level Window", questState.upcomingLevelWindow)
         addKV(1, "Include Trivial Quests", questState.includeTrivial)
         addKV(1, "Trivial Range", questState.trivialRange)
@@ -3465,7 +3643,23 @@ function DebugFrameMixin:BuildClipboardPayload(item)
             providerText = providerText .. string.format(", %d items across %d quests indexed in %.0fms",
                 providerState.itemCount or 0, providerState.questCount or 0, providerState.buildMs or 0)
         end
+        -- How QuestieDB was asked for its library (CaerdonQuestieDB.lua): by its function, or
+        -- off the global of a QuestieDB from before that. A contract below the one an upcoming
+        -- QuestieDB will still take is one QuestieDB tells the player about.
+        local libraryState = providerState.library
+        if libraryState and libraryState.way then
+            providerText = providerText .. string.format("; asked for contract %s with %s",
+                tostring(libraryState.asked), libraryState.way)
+            if libraryState.plannedMinContract and libraryState.asked and
+                libraryState.plannedMinContract > libraryState.asked then
+                providerText = providerText .. string.format(", which an upcoming QuestieDB will not take (%s and later)",
+                    tostring(libraryState.plannedMinContract))
+            end
+        end
         addKV(1, "Quest Database", providerText)
+        if libraryState and libraryState.refusal then
+            addKV(1, "Quest Database Refused", tostring(libraryState.refusalDetail))
+        end
         if providerState.error then
             addKV(1, "Quest Database Error", providerState.error)
         end
@@ -3493,6 +3687,38 @@ function DebugFrameMixin:BuildClipboardPayload(item)
             end
         end
         addKV(1, "Quests Answered Since The Last Refresh", questState.answeredCount)
+        -- The two sources of quest data side by side: which one judges a quest both have,
+        -- and what this item's quests would come to for its icon were it the other one. Both
+        -- sides are judged now and without asking the client, so neither is the answer the
+        -- icon was drawn from.
+        local sourcesCompared
+        if CaerdonQuestItems.CompareItemSources then
+            local judging, otherSource = CaerdonQuestItems:GetJudgingSources()
+            local comparable, whyNot = CaerdonQuestItems:AreSourcesComparable()
+            if not comparable then
+                addKV(1, "Both Sources Compared", string.format("no (%s); a quest is judged from the source that has it",
+                    tostring(whyNot)))
+            else
+                local slotQuest = item.GetSlotQuestInfo and item:GetSlotQuestInfo()
+                sourcesCompared = CaerdonQuestItems:CompareItemSources(item:GetItemID(), item:GetItemName(),
+                    slotQuest and slotQuest.questID or nil)
+                local text = string.format("a quest both have is judged from %s, and %s is asked last, for what that one has no word on",
+                    judging, otherSource)
+                if not sourcesCompared then
+                    text = text .. "; no quest is known for this item"
+                elseif sourcesCompared.shared == 0 then
+                    text = text .. "; none of its quests is in both"
+                elseif sourcesCompared.differs then
+                    text = text .. string.format("; %d of its quests are in both, and judged from %s first the item would come out another way: %s; where judged from %s first: %s",
+                        sourcesCompared.shared, otherSource, tostring(sourcesCompared[otherSource]), judging,
+                        tostring(sourcesCompared[judging]))
+                else
+                    text = text .. string.format("; %d of its quests are in both, and judged from %s first the item comes out the same (%s)",
+                        sourcesCompared.shared, otherSource, tostring(sourcesCompared[judging]))
+                end
+                addKV(1, "Both Sources Compared", text)
+            end
+        end
         -- The client's own word on a quest's level and on trivial (CaerdonQuestClient.lua):
         -- what it was asked to load and what came of it, this session.
         local clientState = questState.client
@@ -3501,13 +3727,15 @@ function DebugFrameMixin:BuildClipboardPayload(item)
                 addKV(1, "The Client's Quest Data", "not asked (this client lacks a function for it)")
             else
                 addKV(1, "The Client's Quest Data", string.format(
-                    "since the last refresh %d quests judged with its word, %d with what it said earlier, %d without; this session asked for %d (%d waiting their turn, %d not answered yet): %d came%s, %d refused, %d not answered, %d answered late, %d were there by their turn",
+                    "since the last refresh %d quests judged with its word, %d with what it said earlier, %d without, %d kept out by its refusal (not in the game now); this session asked for %d (%d waiting their turn, %d not answered yet): %d came%s, %d refused, %d not answered, %d answered late, %d were there by their turn; %d quests it had no word on were asked about for whether they are in the game alone",
                     clientState.withData or 0, clientState.fromMemory or 0, clientState.without or 0,
+                    questState.refusedCount or 0,
                     clientState.asked or 0, clientState.queued or 0, clientState.inFlight or 0,
                     clientState.came or 0,
                     clientState.averageWait and string.format(" (after %.2fs on average, %.2fs at the longest)",
                         clientState.averageWait, clientState.longestWait or 0) or "",
-                    clientState.refused or 0, clientState.silent or 0, clientState.late or 0, clientState.already or 0))
+                    clientState.refused or 0, clientState.silent or 0, clientState.late or 0, clientState.already or 0,
+                    questState.askedForPresence or 0))
                 -- What it costs with no window being drawn: the asking, and the judging again.
                 addKV(1, "The Client's Quest Data Cost", string.format(
                     "putting the requests took %.2fms in all over %d frames, %.2fms at the most in one; judging %d quests again when their answers came took %.2fms in all, %.2fms at the most for one run",
@@ -3533,24 +3761,113 @@ function DebugFrameMixin:BuildClipboardPayload(item)
                         levelText = levelText .. " (the item's icon waits for the answer)"
                     end
                 end
-                addLine(2, string.format("- %d %s%s (%s%s): %s%s%s%s",
+                -- Which source the quest was judged from, what of it is the other one's, and
+                -- what the other one says of the quest where both have it.
+                local sourceText = ""
+                -- The client's refusal is no source's word: it keeps the quest out whichever
+                -- of them judges.
+                if quest.refusedByClient then
+                    sourceText = "; the client refused its data, which keeps the quest out whichever source judges it"
+                end
+                -- A source's reasons where it has more than the one named: a later one may
+                -- be what puts the quest behind the toon.
+                local function allReasons(word)
+                    local reasons = word.reasons
+                    if type(reasons) == "table" and #reasons > 1 then
+                        return table.concat(reasons, "; ")
+                    end
+                    return tostring(word.reason)
+                end
+                if quest.source then
+                    sourceText = sourceText .. "; judged from " .. quest.source
+                    if type(quest.reasons) == "table" and #quest.reasons > 1 then
+                        sourceText = sourceText .. " (every reason: " .. table.concat(quest.reasons, "; ") .. ")"
+                    end
+                    if quest.levelFilled then
+                        sourceText = sourceText .. ", the level it asks for being QuestieDB's"
+                    end
+                    if quest.levelStoodIn then
+                        sourceText = sourceText .. ", its level being QuestieDB's until the client has said it"
+                    end
+                    if quest.otherQuestsFilled then
+                        sourceText = sourceText .. ", QuestieDB's ties to other quests asked last (" ..
+                            tostring(quest.otherQuestsFilled) .. ")"
+                    end
+                    local compared = sourcesCompared and sourcesCompared.quests[quest.questID]
+                    if compared then
+                        local otherName = quest.source == "QuestieDB" and "AllTheThings" or "QuestieDB"
+                        local mine, other = compared[quest.source], compared[otherName]
+                        if compared.differs then
+                            sourceText = sourceText .. string.format(
+                                "; %s says otherwise: %s (for the icon: %s by %s, %s by %s)", otherName,
+                                allReasons(other), tostring(mine.state), quest.source, tostring(other.state), otherName)
+                        elseif mine.reason ~= other.reason then
+                            sourceText = sourceText .. string.format("; %s says %s, which is the same for the icon (%s)",
+                                otherName, allReasons(other), tostring(other.state))
+                        else
+                            sourceText = sourceText .. string.format("; %s says the same", otherName)
+                        end
+                    elseif sourcesCompared then
+                        sourceText = sourceText .. "; the other source does not have the quest"
+                    end
+                end
+                -- How many of the item the quest takes, for a quest that counts.
+                local countText = ""
+                if quest.counts then
+                    countText = quest.count and string.format("; takes %d by %s%s", quest.count,
+                        tostring(quest.countSource), quest.takesForEver and ", and can be done again" or "") or
+                        (quest.countPending and "; how many it takes: the client is asked (the item's icon waits for the answer)" or
+                            (quest.countAtLeast and string.format(
+                                "; takes at least %d (AllTheThings: what the quest takes is made of it, a making taken to give one)",
+                                quest.countAtLeast) or "; how many it takes is not known"))
+                end
+                -- The standing with a faction the quest is offered from or up to, or is a
+                -- way to gain reputation up to, and the toon's, in what the mark is counted
+                -- in: points, a friendship's rank, a renown level. Which source said so where
+                -- it is not QuestieDB, or not the one the quest is judged from (that one has
+                -- no bound of the kind then), and the other source's mark where the two differ.
+                local reputationText = ""
+                local REPUTATION_UNITS = { rank = "rank ", renown = "renown " }
+                for _, mark in ipairs(quest.reputation or {}) do
+                    local unit = REPUTATION_UNITS[mark.kind] or ""
+                    local bySource = mark.source and mark.source ~= "QuestieDB" and (" by " .. mark.source) or ""
+                    if mark.source and quest.source and mark.source ~= quest.source then
+                        bySource = string.format(" by %s (%s has no bound of that kind)", mark.source, quest.source)
+                    end
+                    reputationText = reputationText .. string.format("; %s %s%d with %s (faction %d)%s, where the toon has %s%s",
+                        mark.below and "offered below" or (mark.from and "offered from" or
+                            "a way to gain reputation up to"),
+                        unit, mark.below or mark.from or mark.upTo,
+                        tostring(mark.name or "a faction the client does not name"), mark.factionID,
+                        bySource,
+                        mark.have and (unit .. tostring(mark.have)) or "no standing the client knows of",
+                        mark.other and string.format(" (%s has %d with faction %d)", tostring(mark.otherSource or "AllTheThings"),
+                            mark.other[2], mark.other[1]) or "")
+                end
+                addLine(2, string.format("- %d %s%s (%s%s): %s%s%s%s%s%s%s",
                     quest.questID,
                     tostring(quest.name or "unknown"),
                     levelText,
                     tostring(quest.role),
                     quest.startsByClient and ", by the client's word for its bag slot" or "",
                     quest.eligible and "" or "skipped, ",
-                    tostring(quest.reason) .. (quest.source and (", judged from " .. quest.source) or ""),
+                    tostring(quest.reason),
                     quest.over and " (behind the toon)" or
                         quest.setAside and " (not counted: the quest that handed the item over is behind the toon)" or
                         -- The reason is the first one found; this one is what takes the
                         -- quest icon off, whatever the first was.
+                        quest.inactiveFactions and string.format(" (done for the reputation of %s %s, set to inactive in the reputation window%s)",
+                            #quest.inactiveFactions == 1 and "faction" or "factions", table.concat(quest.inactiveFactions, ", "),
+                            quest.factionsFilled and "; the factions are QuestieDB's" or "") or
                         quest.optedOut and " (the player's options keep it out: beyond the range of levels, or trivial)" or "",
                     -- Skipped as a quest still to come, and one the item starts all the same;
                     -- behind the toon by the quest data, and named by the client for this copy.
                     quest.canStart and not quest.eligible and
                         (quest.over and " (so says the quest data; the client names the quest for this copy, which can still start it)" or
-                            " (the item can still start it)") or ""))
+                            " (the item can still start it)") or "",
+                    reputationText,
+                    countText,
+                    sourceText))
             end
         else
             addLine(1, "Quests: none")
@@ -3585,10 +3902,100 @@ function DebugFrameMixin:BuildClipboardPayload(item)
             addKV(1, "Item Level", foodDrinkInfo.itemLevel)
             addKV(1, "Outdated", foodDrinkInfo.isOutdated)
             addKV(1, "Reason", foodDrinkInfo.reason)
-            if foodDrinkInfo.betterItem then
+            if foodDrinkInfo.betterItem and foodDrinkInfo.asGood then
+                addKV(1, "As Good, And Kept In Its Place", string.format("%s x%d against x%d of this (item %d, requires %d, restores %d): %s",
+                    tostring(foodDrinkInfo.betterItem.name), foodDrinkInfo.betterCount or 0, foodDrinkInfo.count or 0,
+                    foodDrinkInfo.betterItem.itemID, foodDrinkInfo.betterItem.requiredLevel,
+                    foodDrinkInfo.betterItem.amount, tostring(foodDrinkInfo.asGoodWhy)))
+            elseif foodDrinkInfo.betterItem then
                 addKV(1, "Better Item Carried", string.format("%s (item %d, requires %d, restores %d)",
                     tostring(foodDrinkInfo.betterItem.name), foodDrinkInfo.betterItem.itemID,
                     foodDrinkInfo.betterItem.requiredLevel, foodDrinkInfo.betterItem.amount))
+            end
+            if foodDrinkInfo.keptBefore then
+                local names = {}
+                for _, other in ipairs(foodDrinkInfo.keptBefore) do
+                    names[#names + 1] = string.format("%s (item %d)", tostring(other.name), other.itemID)
+                end
+                table.sort(names)
+                addKV(1, "As Good, And This Is Kept In Their Place", string.format("%s; x%d of this carried",
+                    table.concat(names, ", "), foodDrinkInfo.count or 0))
+            end
+        end
+    end
+
+    -- Potions: how a healing or mana potion was read and how many better ones are carried. A
+    -- potion of another sort says only that it has no restore line. A bandage has the same
+    -- lines under a heading of its own.
+    if CaerdonFoodDrink and item.GetPotionInfo then
+        local potionInfo = item:GetPotionInfo()
+        local potionState = CaerdonFoodDrink.GetDebugState and CaerdonFoodDrink:GetDebugState(item:GetItemID())
+        if not potionInfo and potionState and potionState.isPotion then
+            addLine(0, "")
+            addLine(0, "[Potions]")
+            addKV(1, "Kind", "none (no tooltip line has a number and one of the words below)")
+            addKV(1, "Health Words", potionState.healthWords)
+            addKV(1, "Mana Words", potionState.manaWords)
+        end
+        if potionInfo and potionInfo.kind == "bandage" then
+            -- A bandage goes by the potions' rule; what orders it is the rank it asks for.
+            addLine(0, "")
+            addLine(0, "[Bandages]")
+            addKV(1, "Show Outgrown Bandages", CaerdonWardrobeConfig.Icon.ShowOutgrownBandages)
+            addKV(1, "Use Spell", potionInfo.spellName and
+                string.format("%s (spell %s)", potionInfo.spellName, tostring(potionInfo.spellID)) or "none named")
+            addKV(1, "Skill Asked For", potionInfo.requiredSkill and
+                string.format("%s, rank %s", potionInfo.requiredSkill, tostring(potionInfo.requiredRank)) or
+                "none read (no requirement line of the client's ITEM_MIN_SKILL format)")
+            addKV(1, "Requirement Line", potionInfo.text)
+            addKV(1, "Usable Now (the tooltip's requirement lines)", potionInfo.usableNow)
+            addKV(1, "Required Level", potionInfo.requiredLevel)
+            addKV(1, "Item Level", potionInfo.itemLevel)
+            addKV(1, "Rule", string.format("%d bandages with the same use spell are kept, the one that asks for the higher rank first: every pile of the best, then piles of the next ones, the largest first; a pile after those is outgrown",
+                potionInfo.piecesKept))
+        elseif potionInfo then
+            addLine(0, "")
+            addLine(0, "[Potions]")
+            addKV(1, "Show Outgrown Potions", CaerdonWardrobeConfig.Icon.ShowOutgrownPotions)
+            if potionState then
+                addKV(1, "Health Words", potionState.healthWords)
+                addKV(1, "Mana Words", potionState.manaWords)
+            end
+            addKV(1, "Kind", potionInfo.kind)
+            addKV(1, "Use Spell", potionInfo.spellName and
+                string.format("%s (spell %s)", potionInfo.spellName, tostring(potionInfo.spellID)) or "none named")
+            addKV(1, "Restore Amount", potionInfo.amount)
+            addKV(1, "Restore Line", potionInfo.text)
+            addKV(1, "Required Level", potionInfo.requiredLevel)
+            addKV(1, "Item Level", potionInfo.itemLevel)
+            addKV(1, "Rule", string.format("%d potions with the same kind and use spell are kept: every pile of the best, then piles of the next ones, the largest first; a pile after those is outgrown",
+                potionInfo.piecesKept))
+        end
+        if potionInfo then
+            addKV(1, "Better Pieces Carried", potionInfo.betterPieces)
+            for _, better in ipairs(potionInfo.betterItems) do
+                if better.potion.kind == "bandage" then
+                    addLine(2, string.format("%s x%d (item %d, asks for rank %d)", tostring(better.potion.name),
+                        better.count, better.potion.itemID, better.potion.amount))
+                else
+                    addLine(2, string.format("%s x%d (item %d, requires %d, restores %d)", tostring(better.potion.name),
+                        better.count, better.potion.itemID, better.potion.requiredLevel, better.potion.amount))
+                end
+            end
+            if #potionInfo.piles > 0 then
+                addKV(1, "Its Piles In The Bags", #potionInfo.piles)
+                for _, pile in ipairs(potionInfo.piles) do
+                    addLine(2, string.format("bag %d slot %d: x%d, %s%s", pile.bag, pile.slot, pile.count,
+                        pile.kept and "kept" or "outgrown", pile == potionInfo.pile and " (this copy)" or ""))
+                end
+            end
+            addKV(1, "This Copy", potionInfo.pile and "a pile in the bags" or "in no bag slot that is carried; judged as the item")
+            addKV(1, "Outdated", potionInfo.isOutdated)
+            addKV(1, "Reason", potionInfo.reason)
+            -- What the client says of the toon's mana. No verdict reads it.
+            if potionState and potionInfo.kind == "mana" then
+                addKV(1, "Toon's Mana Pool (UnitPowerMax, Mana)", potionState.manaPool)
+                addKV(1, "Toon's Power Type (UnitPowerType)", potionState.powerToken)
             end
         end
     end
@@ -3676,28 +4083,53 @@ function DebugFrameMixin:BuildClipboardPayload(item)
 
         addLine(0, "")
         addLine(0, "[Ingredients]")
-        addKV(1, "Rule", "a use while a recipe that takes it gives skill (the toon's rank is below the rank the recipe is gray from), learned or not")
-        addKV(1, "Show Ingredients For Other Toons", string.format("%s (%s)",
-            tostring(CaerdonWardrobeConfig.Icon.ShowIngredientsForOtherToons),
-            tostring(CaerdonWardrobeConfig.Icon.IngredientsForOtherToons)))
+        addKV(1, "Rule", "a use while a recipe that counts takes it; which recipes of a profession count is the toon's choice on the Toons page (auto: what would give skill, learned or not, and at the last cap what it knows that is not gray; a cap its list has recipes beyond is not the last), with its favorites and what makes an ingredient of one that counts")
+        do
+            local modes = {}
+            for name, mode in pairs(ingredientState.modes or {}) do
+                modes[#modes + 1] = string.format("%s: %s%s", tostring(name), tostring(mode),
+                    CaerdonToons and CaerdonToons:GetOwnProfessionChoice(name) == nil and " (the default)" or "")
+            end
+            table.sort(modes)
+            addKV(1, "Recipes That Count (Toons page)", #modes > 0 and table.concat(modes, ", ") or "no professions")
+        end
+        addKV(1, "Show Ingredients For Other Toons", CaerdonWardrobeConfig.Icon.ShowIngredientsForOtherToons)
         addKV(1, "Show Outgrown Ingredients", CaerdonWardrobeConfig.Icon.ShowOutgrownIngredients)
+        addKV(1, "Show Unused Trade Goods", CaerdonWardrobeConfig.Icon.ShowUnusedTradeGoods)
         addKV(1, "Auction Icon On Trade Goods", CaerdonWardrobeConfig.Icon.AuctionTradeGoods)
         if item.GetIngredientStatus then
             -- As the status logic asks it. It only stands where nothing before it gave the
             -- item a status, and a quest's item gets none (see [Quest Value]).
-            addKV(1, "Status From This Rule", (item:GetIngredientStatus()) or "none")
+            local ruleStatus, _, ruleWhy = item:GetIngredientStatus()
+            addKV(1, "Status From This Rule", (ruleStatus or "none") .. (ruleWhy and (" (" .. ruleWhy .. ")") or ""))
             addKV(1, "Kept From The Auction Icon", item:IsIngredientKeptFromAuction())
         end
-        -- Who sells it, which keeps the mail icon off what any toon buys for itself.
+        -- Who sells it, which keeps the mail icon off what any toon buys for itself: each
+        -- source's word, whichever of them the answer is made from (AllTheThings' list
+        -- first, QuestieDB's count for an item that list does not have).
         if CaerdonVendorGoods and item.GetVendorInfo then
             local vendorInfo = item:GetVendorInfo()
-            if vendorInfo then
-                addKV(1, "Vendors That Sell It", string.format("%d (%s)", vendorInfo.vendorCount, vendorInfo.source))
+            local vendorState = CaerdonVendorGoods:GetDebugState(item:GetItemID())
+            if vendorState.listed ~= nil then
+                addKV(1, "Under AllTheThings' Common Vendor Items", vendorState.listed)
+            else
+                addKV(1, "Under AllTheThings' Common Vendor Items", string.format("not known (%s)",
+                    tostring(vendorState.listedUnknownReason)))
+            end
+            if vendorState.vendorCount then
+                addKV(1, "Vendors That Sell It", string.format("%d (QuestieDB)", vendorState.vendorCount))
+            else
+                addKV(1, "Vendors That Sell It", string.format("not known (%s)", tostring(vendorState.countUnknownReason)))
+            end
+            if not vendorInfo then
+                -- Neither addon is loaded: the rule is as it is without the question.
+            elseif vendorInfo.source == "QuestieDB" then
                 addKV(1, "Common Vendor Good", string.format("%s (from %d vendors on; never one to send)",
                     tostring(vendorInfo.isCommon), vendorInfo.commonFrom))
+            elseif vendorInfo.isCommon then
+                addKV(1, "Common Vendor Good", "true (by AllTheThings' list; never one to send)")
             else
-                addKV(1, "Vendors That Sell It", string.format("not known (%s)",
-                    tostring(CaerdonVendorGoods:GetDebugState(item:GetItemID()).unknownReason)))
+                addKV(1, "Common Vendor Good", "false (not in AllTheThings' list, and nothing counts its vendors)")
             end
         end
         if not ingredientInfo or #ingredientInfo.recipes == 0 then
@@ -3708,17 +4140,56 @@ function DebugFrameMixin:BuildClipboardPayload(item)
             addKV(1, "Has A Use", string.format("not known (the client gave no difficulty for %d of its recipes)",
                 ingredientInfo.undecided))
         else
-            addKV(1, "Has A Use", "false (every recipe that takes it is gray)")
+            addKV(1, "Has A Use", "false (no recipe that takes it counts)")
+        end
+        -- The recipes the tooltip names as what the item is kept for, a line a profession in
+        -- the tooltip's order (the copy's tooltip, where the copy has the mark of a kept
+        -- ingredient or no icon); whether the mark on the item, which is the first
+        -- profession's icon, and those rows are switched on.
+        if item.GetIngredientKeptFor then
+            local keptFor = item:GetIngredientKeptFor()
+            if keptFor then
+                for _, kept in ipairs(keptFor) do
+                    addKV(1, "Kept For", string.format("%s: %s (recipe %d)%s%s%s, and %d more that count; the profession's icon %s",
+                        tostring(kept.professionName), tostring(kept.name), kept.recipeID,
+                        kept.learned and "" or ", not learned", kept.favorite and ", a favorite" or "",
+                        kept.feeds and (", for " .. tostring(kept.feeds)) or "", kept.more,
+                        tostring(CaerdonIngredients:GetProfessionIcon(kept.professionName))))
+                end
+            else
+                addKV(1, "Kept For", "nothing the tooltip would name")
+            end
+            addKV(1, "Kept For: Mark On The Item", CaerdonWardrobeConfig.Icon.ShowKeptIngredients == true and
+                (keptFor and ("switched on: the icon of " .. tostring(keptFor[1].professionName)) or "switched on") or
+                "switched off")
+            addKV(1, "Kept For: Tooltip Rows", (CaerdonWardrobeConfig.Tooltip and
+                CaerdonWardrobeConfig.Tooltip.ShowIngredientKeptFor == false) and "switched off" or "switched on")
+        end
+        -- A profession the player chose "nothing" for on the Toons page counts for nothing:
+        -- its recipes are named here and are in none of the answers above.
+        if #ingredientState.setAside > 0 then
+            addKV(1, "This Toon's Professions That Count For Nothing (Toons page)", table.concat(ingredientState.setAside, ", "))
+        end
+        if ingredientInfo and #ingredientInfo.setAside > 0 then
+            addLine(1, "Recipes Of A Profession That Counts For Nothing That Take It (not counted):")
+            for _, recipe in ipairs(ingredientInfo.setAside) do
+                addLine(2, string.format("- %s: %s (recipe %d) x%d: %s", tostring(recipe.professionName),
+                    tostring(recipe.name), recipe.recipeID, recipe.quantity or 0, tostring(recipe.reading)))
+            end
         end
         if ingredientInfo and #ingredientInfo.recipes > 0 then
             addLine(1, "Recipes That Take It:")
             for _, recipe in ipairs(ingredientInfo.recipes) do
-                addLine(2, string.format("- %s: %s (recipe %d) x%d: %s", tostring(recipe.professionName),
-                    tostring(recipe.name), recipe.recipeID, recipe.quantity or 0, tostring(recipe.reading)))
-                addLine(3, string.format("recorded: difficulty %s, canSkillUp %s, numSkillUps %s, maxTrivialLevel %s, sourceType %s, said at rank %s; read %s",
+                addLine(2, string.format("- %s: %s (recipe %d) x%d: %s: %s", tostring(recipe.professionName),
+                    tostring(recipe.name), recipe.recipeID, recipe.quantity or 0,
+                    recipe.isUse == true and "counts" or recipe.isUse == false and "does not count" or "not known",
+                    tostring(recipe.reading)))
+                addLine(3, string.format("recorded: difficulty %s, canSkillUp %s, numSkillUps %s, maxTrivialLevel %s, sourceType %s, favorite %s, said at rank %s; read %s",
                     tostring(recipe.difficulty), tostring(recipe.canSkillUp), tostring(recipe.skillUps),
-                    tostring(recipe.maxTrivialLevel), tostring(recipe.sourceType), tostring(recipe.recordedRank),
-                    recipe.rankNow and ("by the rank now, " .. tostring(recipe.rankNow)) or "by the recorded colour"))
+                    tostring(recipe.maxTrivialLevel), tostring(recipe.sourceType), tostring(recipe.favorite),
+                    tostring(recipe.recordedRank),
+                    recipe.rankNow and string.format("by the rank now, %s of %s", tostring(recipe.rankNow), tostring(recipe.maxRank))
+                        or "by the recorded colour"))
                 addLine(3, "client now: " .. tostring(ingredientState.clientNow[recipe.recipeID]))
             end
         end
@@ -3736,25 +4207,425 @@ function DebugFrameMixin:BuildClipboardPayload(item)
         if #ingredientState.notRecorded > 0 then
             addKV(1, "Not Recorded (open the profession once)", table.concat(ingredientState.notRecorded, ", "))
         end
+        -- What keeps a trade good from being called one no toon has a use for: whether a
+        -- recipe has an optional place for this one, and every profession of every toon
+        -- whose recipes are not all known here.
+        if CaerdonIngredients.GetUnusedFacts and CaerdonIngredients.GetUnreadProfessions then
+            local facts = CaerdonIngredients:GetUnusedFacts(item:GetItemID())
+            addKV(1, "In An Optional Slot Of A Recorded Recipe", facts.optional)
+            local unread = CaerdonIngredients:GetUnreadProfessions()
+            if #unread == 0 then
+                addKV(1, "Professions Still To Read (any toon)", "none")
+            else
+                addKV(1, "Professions Still To Read (any toon)", #unread)
+                for _, entry in ipairs(unread) do
+                    addLine(2, string.format("- %s: %s (%s)", entry.isPlayer and "this toon" or tostring(entry.toon),
+                        tostring(entry.professionName),
+                        entry.why == "never" and "no recording" or entry.why == "filtered" and "recorded from a filtered list" or
+                            "recorded before optional slots were written down"))
+                end
+            end
+        end
         if #ingredientState.dropped > 0 then
             addKV(1, "Recorded But No Longer A Profession", table.concat(ingredientState.dropped, ", "))
         end
         if ingredientInfo and #ingredientInfo.others > 0 then
-            local function Names(toons)
-                local names = {}
-                for _, toon in ipairs(toons) do
-                    names[#names + 1] = string.format("%s (%s %s)", toon.name, toon.professionName, tostring(toon.rank))
-                end
-                return #names > 0 and table.concat(names, ", ") or "none"
+            local names = {}
+            for _, toon in ipairs(ingredientInfo.wantedBy) do
+                names[#names + 1] = string.format("%s (%s %s, for %s%s)", toon.name, toon.professionName,
+                    tostring(toon.rank), tostring(toon.recipe), toon.givesSkill and "" or ", no skill")
             end
-            addKV(1, "Gives Skill To", Names(ingredientInfo.skillFor))
-            addKV(1, "Used By", Names(ingredientInfo.usedBy))
+            addKV(1, "Wanted By", #names > 0 and table.concat(names, ", ") or "none")
             addLine(1, "Other Toons' Recipes That Take It:")
             for _, other in ipairs(ingredientInfo.others) do
+                addLine(2, string.format("- %s, %s (rank %s, %s): %s (recipe %d) x%d: %s: %s", tostring(other.toon),
+                    tostring(other.professionName), tostring(other.toonRank), tostring(other.mode),
+                    tostring(other.name), other.recipeID, other.quantity or 0,
+                    other.isUse == true and "counts" or other.isUse == false and "does not count" or "not known",
+                    tostring(other.reading)))
+            end
+        end
+        if ingredientInfo and #ingredientInfo.othersSetAside > 0 then
+            addLine(1, "Other Toons' Recipes Of A Profession That Counts For Nothing (Toons page; not counted):")
+            for _, other in ipairs(ingredientInfo.othersSetAside) do
                 addLine(2, string.format("- %s, %s (rank %s): %s (recipe %d) x%d: %s", tostring(other.toon),
                     tostring(other.professionName), tostring(other.toonRank), tostring(other.name), other.recipeID,
                     other.quantity or 0, tostring(other.reading)))
             end
+        end
+    end
+
+    -- The player's item rules: the item's rule, what it makes of this copy (kept, to sell,
+    -- to mail, or neither where it cannot go that way), and for an amount the piles in the
+    -- bags that make it up.
+    if CaerdonItemRules and item.GetItemRuleInfo then
+        local keepInfo = item:GetItemRuleInfo()
+        local keepState = CaerdonItemRules:GetDebugState(item:GetItemID())
+        local keepLocation = item:GetItemLocation()
+        local keepInSlot = keepLocation ~= nil and keepLocation:IsBagAndSlot()
+        local keepBag, keepSlot
+        if keepInSlot then
+            keepBag, keepSlot = keepLocation:GetBagAndSlot()
+        end
+        addLine(0, "")
+        addLine(0, "[Item Rules]")
+        addKV(1, "Items On The List", keepState.listed)
+        addKV(1, "This Item", keepInfo and keepInfo.reason or "not on the list")
+        if keepInfo then
+            addKV(1, "The Rule On This Toon", keepInfo.standing)
+            addKV(1, "Kept", keepInfo.amount and (keepInfo.held and string.format("%d (the bags hold %d, the kept piles %d)",
+                keepInfo.amount, keepInfo.held, keepInfo.keptCount) or string.format("%d (not counted on this toon)",
+                keepInfo.amount)) or (keepInfo.rule == "keep" and "all of it" or "none of it"))
+            addKV(1, "This Copy Is Kept", keepInfo.isKept)
+            addKV(1, "This Copy Goes The Rule's Way", keepInfo.forced or (keepInfo.blocked and
+                string.format("no: %s", keepInfo.blocked == "bound" and "it is bound, and no mail takes it" or
+                    "no vendor buys it and the auction house does not pay for it") or "no"))
+            local heldBack = bindingResult and bindingResult.keptFrom
+            addKV(1, "The Rule Held Back For It", heldBack and string.format("%s (%s)", tostring(heldBack),
+                tostring((CaerdonItem:GetSpareRuleText(heldBack)))) or
+                (keepInfo.isKept and "none: no rule would have made it one to sell or to send" or "none: this copy is not kept"))
+            addKV(1, "Status Cache Key Part", tostring(keepInSlot and
+                CaerdonItemRules:KeyPart(item:GetItemID(), keepBag, keepSlot) or nil))
+            for _, pile in ipairs(keepState.piles or {}) do
+                addLine(2, string.format("- bag %d slot %d: x%d, %s%s", pile.bag, pile.slot, pile.count,
+                    pile.kept and "kept" or "not one of them",
+                    (pile.bag == keepBag and pile.slot == keepSlot) and " (this copy)" or ""))
+            end
+        end
+        addKV(1, "Refreshes For Kept Piles That Moved", string.format("%d%s", keepState.refreshes,
+            keepState.lastItem and string.format(" (the last for item %d)", keepState.lastItem) or ""))
+    end
+
+    -- The sell list: whether the list at a vendor would take this copy and why not, and what
+    -- the module has done this session.
+    if CaerdonSellList and item.GetSellInfo then
+        local sellState = CaerdonSellList:GetDebugState()
+        local sellInfo = item:GetSellInfo()
+        -- Money in copper: a number to compare, with no coin art in a text file.
+        local function Copper(amount)
+            return string.format("%dc", amount or 0)
+        end
+        addLine(0, "")
+        addLine(0, "[Sell List]")
+        addKV(1, "Opens By Itself At A Vendor", string.format("%s%s", tostring(sellState.enabled),
+            sellState.dismissed and " (closed by the player during this visit)" or ""))
+        addKV(1, "A Vendor's Window Is Open", string.format("%s (by its events; the game's own word: %s)",
+            tostring(sellState.open), sellState.interacting == nil and "none to ask" or tostring(sellState.interacting)))
+        addKV(1, "Piles On The List", string.format("%d, worth %s (a batch: %d of at most %d, worth %s; %d without a verdict yet)",
+            sellState.rows, Copper(sellState.total), sellState.batch, sellState.batchSize,
+            Copper(sellState.worth), sellState.waiting))
+        if not sellInfo then
+            addKV(1, "This Copy", "not one for the list: it lies in no bag the toon carries")
+        else
+            local why = CaerdonSellList:GetReasonText(sellInfo.why)
+            if sellInfo.why == "status" then
+                why = string.format("%s (its status is \"%s\")", why, tostring(sellInfo.status))
+            elseif sellInfo.why == "waiting" then
+                why = string.format("%s (it waits for %s)", why, tostring(sellInfo.waitsFor))
+            end
+            addKV(1, "This Copy", sellInfo.listed and "one the list sells" or string.format("not on the list: %s", tostring(why)))
+            if sellInfo.rule then
+                addKV(1, "One To Sell By The Rule", string.format("%s (%s)", tostring(sellInfo.rule),
+                    tostring((CaerdonItem:GetSpareRuleText(sellInfo.rule)))))
+            end
+            if sellInfo.count then
+                addKV(1, "A Vendor Pays", string.format("%s for the pile of %d (%s each)", Copper(sellInfo.worth),
+                    sellInfo.count, Copper(sellInfo.price)))
+            end
+        end
+        addKV(1, "Sold This Session", string.format("%d piles in %d batches, for %s; the list was made %d times",
+            sellState.sold, sellState.batches, Copper(sellState.earned), sellState.builds))
+        addKV(1, "Sells Automatically", string.format("%s%s; %d batches this session were",
+            tostring(sellState.automatic),
+            sellState.automaticDone and ", and this visit's automatic sale is behind it" or "", sellState.automaticBatches))
+        local back = {}
+        for itemID in pairs(sellState.boughtBack) do
+            back[#back + 1] = itemID
+        end
+        table.sort(back)
+        addKV(1, "Sold Piles Followed In The Buyback", string.format("%d now; %d were bought back, %d pushed out by later sales (the hook on BuybackItem: %s)",
+            sellState.records, sellState.back, sellState.pushedOut, sellState.backHooked and "set" or "not set yet"))
+        addKV(1, "Bought Back, So Not Sold Automatically Again", #back > 0 and ("items " .. table.concat(back, ", ")) or "none")
+        if sellState.last then
+            addKV(1, "The Last Batch Of This Visit", string.format("%s: %d of %d sold for %s, %d left out as they had changed%s",
+                tostring(sellState.last.reason), sellState.last.sold, sellState.last.asked,
+                Copper(sellState.last.earned), sellState.last.skipped,
+                sellState.last.itemID and string.format(" (item %d)", sellState.last.itemID) or ""))
+        end
+    end
+
+    -- The mail list: whether the list at a mailbox would take this copy, for which toon and
+    -- why not, and what the module has done this session.
+    if CaerdonMailList and item.GetMailInfo then
+        local mailState = CaerdonMailList:GetDebugState()
+        local mailInfo = item:GetMailInfo()
+        addLine(0, "")
+        addLine(0, "[Mail List]")
+        addKV(1, "Opens By Itself At A Mailbox", string.format("%s%s", tostring(mailState.enabled),
+            mailState.dismissed and " (closed by the player during this visit)" or ""))
+        addKV(1, "A Mailbox Is Open", string.format("%s by the events, %s by the game's own word; %d opened this session",
+            tostring(mailState.open), mailState.interacting == nil and "none to ask" or tostring(mailState.interacting),
+            mailState.visit))
+        addKV(1, "The List Is Kept Up", string.format("%s (somebody wants it: %s; a window shows it: %s)",
+            tostring(mailState.looking), tostring(mailState.wanted), tostring(mailState.watched)))
+        -- A frame's place in words: nothing of it is secret out of combat, and what is, is left out.
+        local function Whole(value)
+            if value == nil or issecretvalue(value) or type(value) ~= "number" then
+                return "?"
+            end
+            return string.format("%.0f", value)
+        end
+        local function Where(facts)
+            if not facts then
+                return "not there"
+            end
+            return string.format("%s; strata %s, level %s; left %s, top %s, %s x %s; alpha %s, scale %s",
+                facts.visible and "on screen" or (facts.shown and "shown and not on screen: something above it is hidden" or "hidden"),
+                tostring(facts.strata), tostring(facts.level), Whole(facts.left), Whole(facts.top), Whole(facts.width),
+                Whole(facts.height), type(facts.alpha) == "number" and string.format("%.2f", facts.alpha) or "?",
+                type(facts.scale) == "number" and string.format("%.2f", facts.scale) or "?")
+        end
+        local windowState = NS.MailWindow and NS.MailWindow.GetDebugState and NS.MailWindow:GetDebugState() or nil
+        if windowState then
+            local place = windowState.saved
+            addKV(1, "The Window", windowState.window and Where(windowState.window) or "not made yet")
+            addKV(1, "The Window's Place", place and string.format("the player's, kept with the settings: %s to the screen's %s, %.0f / %.0f%s",
+                tostring(place[1]), tostring(place[2]), place[3], place[4], windowState.moved and " (dragged this session)" or "") or
+                (windowState.moved and "dragged this session, and not kept" or "where the addon puts it"))
+            addKV(1, "The Game's Mail Window", Where(windowState.mailFrame))
+            addKV(1, "A Letter That Is Read", Where(windowState.letter))
+        end
+        addKV(1, "Heard Of The Mailbox", #mailState.heard > 0 and string.format("%d, the oldest first", #mailState.heard) or "nothing yet")
+        for _, entry in ipairs(mailState.heard) do
+            addKV(2, string.format("%.1f s ago", entry.ago), entry.what)
+        end
+        addKV(1, "Piles On The List", string.format("%d for %d toons (%d would be sent, to %d toons; %d without a verdict yet; %d left off as spare)",
+            mailState.rows, mailState.groups, mailState.sendable, mailState.toons, mailState.waiting, mailState.left))
+        addKV(1, "Toons No Mail Goes To", string.format("%d with no name the game takes, %d stopped after a mail that failed",
+            mailState.blocked, mailState.stopped))
+        addKV(1, "Mails Automatically", string.format("%s%s; %d mailings this session were",
+            tostring(mailState.automatic),
+            mailState.automaticDone and ", and this visit's automatic mailing is behind it" or "", mailState.automaticRuns))
+        addKV(1, "This Visit's Automatic Mailing Held Back For Its Postage", mailState.held and
+            string.format("yes: %dc for %d piles is more than %.0f%% of the toon's %dc", mailState.held.postage, mailState.held.piles,
+                mailState.held.share * 100, mailState.held.money) or
+            string.format("no (%d this session were; the postage may come to %.0f%% of the toon's money)", mailState.heldBack,
+                mailState.automaticShare * 100))
+        local autoFailed = {}
+        for toon, reason in pairs(mailState.automaticFailed) do
+            autoFailed[#autoFailed + 1] = string.format("%s (%s)", tostring(toon), tostring(reason))
+        end
+        table.sort(autoFailed)
+        addKV(1, "An Automatic Mail Failed, So None Again This Session", #autoFailed > 0 and table.concat(autoFailed, ", ") or "none")
+        local went = {}
+        for toon, record in pairs(mailState.sentToons) do
+            went[#went + 1] = string.format("%s %d", tostring(toon), #record.rows)
+        end
+        table.sort(went)
+        addKV(1, "Piles That Went During This Visit", #went > 0 and table.concat(went, ", ") or "none")
+        if not mailInfo then
+            addKV(1, "This Copy", "not one for the list: it lies in no bag the toon carries")
+        else
+            local why = CaerdonMailList:GetReasonText(mailInfo.why)
+            if mailInfo.why == "status" then
+                why = string.format("%s (its status is \"%s\")", why, tostring(mailInfo.status))
+            elseif mailInfo.why == "waiting" then
+                why = string.format("%s (it waits for %s)", why, tostring(mailInfo.waitsFor))
+            end
+            addKV(1, "This Copy", mailInfo.listed and "one the list sends" or string.format("not on the list: %s", tostring(why)))
+            if mailInfo.rule then
+                addKV(1, "One To Send By The Rule", string.format("%s (%s)", tostring(mailInfo.rule),
+                    tostring((CaerdonItem:GetSpareRuleText(mailInfo.rule)))))
+            end
+            if mailInfo.candidates then
+                local names = {}
+                for _, candidate in ipairs(mailInfo.candidates) do
+                    names[#names + 1] = candidate.fact and string.format("%s (%s)", candidate.toon, candidate.fact) or candidate.toon
+                end
+                addKV(1, "The Toons Its Rule Names, The First First", #names > 0 and table.concat(names, ", ") or "none")
+            end
+            -- What the list as it stands does with the pile: made at a mailbox alone.
+            local copyState = mailInfo.listed and mailState.open and CaerdonMailList:GetCopyState(mailInfo.bag, mailInfo.slot) or nil
+            if copyState and copyState.left then
+                addKV(1, "On The List As It Stands", string.format("left off: %s",
+                    tostring(CaerdonMailList:GetReasonText(copyState.left))))
+            elseif copyState then
+                local name
+                if copyState.recipient then
+                    name = string.format("mailed as \"%s\" (%s)", tostring(copyState.recipient),
+                        copyState.how == "client" and "as the game lists the toon among the account's characters" or
+                        string.format("the name its records have: the game lists none of that name, and it was played within %d days",
+                            mailState.seenDays))
+                else
+                    name = string.format("not sent: %s", tostring(CaerdonMailList:GetBlockedText(copyState.blocked)))
+                end
+                addKV(1, "On The List As It Stands", string.format("for %s%s; %s%s", tostring(copyState.toon),
+                    copyState.chosen and " (the player's choice)" or "", name,
+                    copyState.stopped and string.format("; stopped for this visit: %s%s", tostring(copyState.stopped.reason),
+                        copyState.stopped.text and string.format(" (the game said: %s)", copyState.stopped.text) or "") or ""))
+            end
+        end
+        addKV(1, "Sent This Session", string.format("%d piles in %d mails, postage %dc; %d mails failed, %d piles were left out; the list was made %d times",
+            mailState.piles, mailState.mails, mailState.postage, mailState.failed, mailState.skipped, mailState.builds))
+        if mailState.sending then
+            addKV(1, "Mails Are Being Sent", string.format("at the step \"%s\"", tostring(mailState.state)))
+        end
+        if mailState.last then
+            local failed = {}
+            for _, entry in ipairs(mailState.last.failed or {}) do
+                failed[#failed + 1] = string.format("%s: %s%s", tostring(entry.toon), tostring(entry.reason),
+                    entry.text and string.format(" (the game said: %s)", entry.text) or "")
+            end
+            addKV(1, "The Last Mailing Of This Visit", string.format("%s: %d of %d sent in %d mails, postage %dc, %d left out%s%s%s%s",
+                tostring(mailState.last.reason), mailState.last.sent, mailState.last.asked, mailState.last.mails,
+                mailState.last.postage, mailState.last.skipped,
+                mailState.last.skippedText and string.format(" (the game said: %s)", mailState.last.skippedText) or "",
+                #failed > 0 and ("; not sent to " .. table.concat(failed, "; ")) or "",
+                mailState.last.leftAttached and "; piles were left in the unsent mail" or "",
+                mailState.last.automatic and "; begun by itself as the mailbox opened" or ""))
+        end
+    end
+
+    -- Weapon skills: every one as the client has it, and for a weapon whether it is the one
+    -- kept to train its skill with. Printed for every item on a client with weapon skills:
+    -- what the client answers for a skill the toon has not is how that gets found out.
+    if CaerdonWeaponSkills and item.GetWeaponSkillInfo then
+        local weaponState = CaerdonWeaponSkills:GetDebugState()
+        addLine(0, "")
+        addLine(0, "[Weapon Skills]")
+        if not weaponState then
+            addKV(1, "Weapon Skills", "none on this client (no C_SkillInfo.GetSkillLineInfoByID)")
+        else
+            local weaponInfo = item:GetWeaponSkillInfo()
+            addKV(1, "A Weapon To Train With (the setting)", weaponState.setting)
+            if weaponInfo then
+                addKV(1, "Trains", string.format("skill %s %s: rank %s of %s (modifier %s)", tostring(weaponInfo.skillID),
+                    tostring(weaponInfo.skillName), tostring(weaponInfo.rank), tostring(weaponInfo.maxRank),
+                    tostring(weaponInfo.modifier)))
+                addKV(1, "The Toon Has The Skill", weaponInfo.learned)
+                addKV(1, "Below Its Cap", weaponInfo.short)
+                addKV(1, "A Weapon Of The Skill Is Worn", weaponInfo.worn)
+                addKV(1, "Of Its Level", string.format("%s (item level %s, asks for level %s)", tostring(weaponInfo.usable),
+                    tostring(weaponInfo.level), tostring(weaponInfo.minLevel)))
+                addKV(1, "This Copy Lies In A Slot Of The Toon's", weaponInfo.inSlot)
+                addKV(1, "The One To Train With", weaponInfo.isKept)
+                addKV(1, "Reason", weaponInfo.reason)
+                addKV(1, "Status Cache Key Part", tostring(item:GetItemLocation() and item:GetItemLocation():IsBagAndSlot() and
+                    CaerdonWeaponSkills:KeyPart(item:GetItemID(), item:GetItemLocation():GetBagAndSlot()) or nil))
+            else
+                addKV(1, "Trains", "no weapon skill (not a weapon of a kind that has one)")
+            end
+            addKV(1, "The Bank's Weapons", weaponState.bank)
+            addLine(1, "The Skills, As The Client Has Them:")
+            for _, text in ipairs(weaponState.skills) do
+                addLine(2, "- " .. text)
+            end
+            addKV(1, "Skills The Refresh Watcher Reads The Cap Of", #weaponState.read > 0 and
+                table.concat(weaponState.read, ", ") or "none yet (no weapon was judged by one)")
+        end
+    end
+
+    -- Waylaid Crates: the plan for the crates the toon owns, and what this item is to it (a
+    -- crate, or goods a crate keeps). Only on a client that has the crates.
+    if CaerdonCrates and item.GetCrateInfo and CaerdonCrates:IsAvailable() then
+        -- Asked first: the verdict's own questions, which make the plan where there is none.
+        local crateInfo, crateHeld = item:GetCrateInfo()
+        local crateItemID = item:GetItemID()
+        local crateLocation = item:GetItemLocation()
+        local crateInSlot = crateLocation ~= nil and crateLocation:IsBagAndSlot()
+        local crateKey = CaerdonCrates:KeyPart(crateItemID, crateInSlot)
+        local crateState = CaerdonCrates:GetDebugState(crateItemID)
+        local function ItemWords(itemID)
+            return string.format("%s (item %d)", tostring(C_Item.GetItemNameByID and C_Item.GetItemNameByID(itemID) or "?"),
+                itemID)
+        end
+        local function BundleLines(kind, indent)
+            for index, bundle in ipairs(kind.bundles) do
+                local worth = bundle.worth and string.format("%s each by %s, %s the bundle", GetMoneyString(bundle.worth),
+                    bundle.worthFrom == "auction" and "its auction price" or "what a vendor pays",
+                    GetMoneyString(bundle.value)) or "no worth known"
+                local given = bundle.crates > 0 and string.format("kept for %d of them: %d of what is owned, %d missing",
+                    bundle.crates, bundle.take, bundle.missing) or "not kept"
+                -- What the item's quests take comes off before the crates are planned.
+                local owned = (bundle.claimed or 0) > 0 and string.format("owned %d, of which its quests take %d first",
+                    bundle.owned, bundle.claimed) or string.format("owned %d", bundle.owned)
+                addLine(indent, string.format("- bundle %d: %d x %s; %s; %s; %s", index, bundle.amount,
+                    ItemWords(bundle.item), owned, worth, given))
+            end
+        end
+        -- What the item's quests take of it before the crates are planned, for goods of a
+        -- bundle of a crate the toon owns.
+        local function ClaimLine()
+            local claim = crateState.claim
+            if claim then
+                addKV(1, "Its Quests Take First", claim.need == 0 and "nothing" or string.format("%d of what is owned (%s %d)",
+                    claim.amount, claim.known and "they take" or "no number is known; at the least", claim.need))
+            end
+        end
+        addLine(0, "")
+        addLine(0, "[Crates]")
+        addKV(1, "Show Waylaid Crates", CaerdonWardrobeConfig.Icon.ShowCrates ~= false)
+        addKV(1, "Crates Known", string.format("%d, %d of them with the list of what fills them", crateState.known or 0,
+            crateState.listed or 0))
+        addKV(1, "The Plan", string.format("%s; made %d times this session, %d refreshes for a plan that came out another way%s",
+            crateState.planned and "made since the last refresh" or "none since the last refresh", crateState.builds,
+            crateState.refreshes, crateState.lastChange and (", the last: " .. crateState.lastChange) or ""))
+        if crateState.waiting then
+            addKV(1, "Waiting For", "an item's data, for its worth; the plan is made again when it comes")
+        end
+        if crateState.waitingQuests and #crateState.waitingQuests > 0 then
+            addKV(1, "Waiting For The Client's Word On", string.format("quest %s, for what it takes of a bundle's goods; the plan is made again when it comes",
+                table.concat(crateState.waitingQuests, ", ")))
+        end
+        if crateInfo then
+            addKV(1, "This Item", "a Waylaid Crate")
+            addKV(1, "Becomes", ItemWords(crateInfo.sealed))
+            addKV(1, "Wanted", string.format("%s (%s)", tostring(crateInfo.wanted), tostring(crateInfo.why)))
+            addKV(1, "Owned", crateInfo.copies)
+            addKV(1, "This Copy Lies In A Slot Of The Toon's", crateHeld)
+            if #crateInfo.bundles == 0 then
+                addKV(1, "What Fills It", "not written down yet (the quest icon alone)")
+            else
+                addKV(1, "Its List Against The Use Spell's Text", crateInfo.listHolds == nil and
+                    "the client has no text for the spell yet (gone by as written)" or crateInfo.listHolds and
+                    "its amounts are in the text, in their order" or
+                    "NOT in the text: the list is not gone by (the quest icon alone)")
+                if crateInfo.text then
+                    addKV(1, "The Use Spell's Text", (crateInfo.text:gsub("|", "||"):gsub("[\r\n]+", " / ")))
+                end
+                addKV(1, "Copies With A Whole Bundle", crateInfo.fillable)
+                addLine(1, "Its Bundles:")
+                BundleLines(crateInfo, 2)
+            end
+            addKV(1, "Status Cache Key Part", tostring(crateKey))
+        elseif crateState.material then
+            local material = crateState.material
+            addKV(1, "This Item", "goods a crate keeps")
+            addKV(1, "Kept Of What Is Owned", material.reserved)
+            addKV(1, "Still Missing", material.short)
+            ClaimLine()
+            addKV(1, "This Copy Lies In A Slot Of The Toon's", crateInSlot)
+            addKV(1, "Status Cache Key Part", tostring(crateKey))
+            addLine(1, "Kept For:")
+            for _, by in pairs(material.by) do
+                addLine(2, string.format("- %s x%d: a bundle is %d; %d of what is owned, %d missing", ItemWords(by.crateID),
+                    by.crates, by.amount, by.take, by.missing))
+            end
+        elseif crateState.claim then
+            addKV(1, "This Item", "goods of a bundle no crate keeps")
+            ClaimLine()
+        else
+            addKV(1, "This Item", "neither a crate nor goods a crate keeps")
+        end
+        if #crateState.kinds > 0 then
+            addLine(1, "The Toon's Crates:")
+            for _, kind in ipairs(crateState.kinds) do
+                addLine(2, string.format("- %s x%d: wanted %s (%s); %d with a whole bundle", ItemWords(kind.crateID), kind.copies,
+                    tostring(kind.wanted), tostring(kind.why), kind.fillable))
+                BundleLines(kind, 3)
+            end
+        elseif crateState.planned then
+            addLine(1, "The Toon's Crates: none")
         end
     end
 
@@ -3785,6 +4656,15 @@ function DebugFrameMixin:BuildClipboardPayload(item)
             if bagInfo.replacesBag then
                 addKV(1, "Would Replace Container", bagInfo.replacesBag)
             end
+            if bagInfo.bankJudged then
+                addKV(1, "The Bank's Place For It", string.format("%s (held as %s)",
+                    bagInfo.bankPlace == "free" and "a bought bag slot with no bag in it, to fill now" or
+                    bagInfo.bankPlace == "smaller" and string.format("bag slot %s, whose bag is smaller, to fill now",
+                        tostring(bagInfo.replacesBankSlot)) or
+                    bagInfo.bankPlace == "unknown" and "kept for a bought bag slot whose bag's room is not known yet" or
+                    bagInfo.bankPlace == "unbought" and "kept for a bag slot still to be bought" or "none",
+                    bagInfo.bankJudged))
+            end
             if bagInfo.hasUse ~= nil then
                 addKV(1, "Toon Has A Use For It", string.format("%s (takes %s; %s)", tostring(bagInfo.hasUse),
                     tostring(bagInfo.usedBy), tostring(bagInfo.usedByHave)))
@@ -3812,6 +4692,44 @@ function DebugFrameMixin:BuildClipboardPayload(item)
                 addLine(2, "- " .. slotText)
             end
         end
+        -- What the spare rule reads of the bank and makes of the spare bags carried.
+        local bankPlan = CaerdonBagSlots:GetBankPlanDebugState()
+        if not bankPlan then
+            addLine(1, "Bank's Bag Slots, As The Rule Reads Them: none (this client's bank takes no bags)")
+        else
+            addLine(1, string.format(
+                "Bank's Bag Slots, As The Rule Reads Them: %d bought (%d with no bag, %d with one not known yet), %d still to buy; the smallest ordinary bag worn: %s",
+                bankPlan.bought, bankPlan.free, bankPlan.unknown, bankPlan.unbought,
+                bankPlan.smallestWorn and (bankPlan.smallestWorn .. " slots") or "none worn"))
+            for _, text in ipairs(bankPlan.slots) do
+                addLine(2, "- " .. text)
+            end
+            addLine(1, "Spare Ordinary Bags Carried, The Biggest First:" .. (#bankPlan.spares == 0 and " none" or ""))
+            for _, text in ipairs(bankPlan.spares) do
+                addLine(2, "- " .. text)
+            end
+        end
+        -- The bank's bag slots (WoW Forever: the tabs that are bought and hold a bag), as the
+        -- client says them now and as it said them while the bank was last open: whether it
+        -- answers the same with the bank closed is what a rule about them has to stand on.
+        local bankState = CaerdonBagSlots:GetBankDebugState()
+        addLine(1, string.format("Bank's Bag Slots, As The Client Says Now (bank window %s; opened %d times this session):",
+            bankState.open and "open" or "closed", bankState.opens))
+        for _, text in ipairs(bankState.lines) do
+            addLine(2, text)
+        end
+        if not bankState.seenOpen then
+            addLine(1, "Bank's Bag Slots, While The Bank Was Last Open: not read (the bank was not open this session)")
+        elseif bankState.same then
+            addLine(1, string.format("Bank's Bag Slots, While The Bank Was Last Open (%.1f s ago): the same, line for line",
+                GetTime() - bankState.seenOpen.at))
+        else
+            addLine(1, string.format("Bank's Bag Slots, While The Bank Was Last Open (%.1f s ago): NOT the same:",
+                GetTime() - bankState.seenOpen.at))
+            for _, text in ipairs(bankState.seenOpen.lines) do
+                addLine(2, text)
+            end
+        end
         addKV(1, "Slot Count Format", string.format("\"%s\"%s, pattern \"%s\"", tostring(bagState.format),
             bagState.formatIsDefault and " (built-in; CONTAINER_SLOTS is not set)" or " (CONTAINER_SLOTS)",
             tostring(bagState.pattern)))
@@ -3835,11 +4753,26 @@ function DebugFrameMixin:BuildClipboardPayload(item)
         addLine(0, "[Auction Value]")
         addKV(1, "Show Auction Value", CaerdonWardrobeConfig.Icon.ShowAuctionValue)
         addKV(1, "Minimum Profit Setting", CaerdonWardrobeConfig.Icon.AuctionMinProfit)
-        addKV(1, "Price Source", auctionState.available and
-            ("Auctionator, scan updates " .. (auctionState.registered and "registered" or "not registered") ..
-                string.format(", %d this session", auctionState.updateCount or 0)) or "none (Auctionator not loaded)")
-        if auctionState.error then
-            addKV(1, "Price Source Error", auctionState.error)
+        addKV(1, "On Consumables Setting", CaerdonWardrobeConfig.Icon.AuctionConsumables)
+        addKV(1, "Kept From The Icon As A Consumable", item:IsConsumableKeptFromAuction())
+        addKV(1, "Tooltip Row", (CaerdonWardrobeConfig.Tooltip and CaerdonWardrobeConfig.Tooltip.ShowAuctionValue == false) and
+            "switched off" or "switched on")
+        -- The plain price rows (Tooltip.ShowPrices), and the addons whose own price lines are
+        -- on, which keep those rows and a crate's bundle prices off the tooltip.
+        do
+            local others = CaerdonAuctionValue.GetOtherPriceLines and CaerdonAuctionValue:GetOtherPriceLines() or {}
+            addKV(1, "Price Rows on Every Item", (CaerdonWardrobeConfig.Tooltip and CaerdonWardrobeConfig.Tooltip.ShowPrices == true) and
+                (#others > 0 and "switched on, left out for another addon's" or "switched on") or "switched off")
+            addKV(1, "Other Addons' Price Lines", #others > 0 and table.concat(others, ", ") or "none on")
+        end
+        addLine(1, "Price Sources:")
+        for _, source in ipairs(auctionState.sources) do
+            addKV(2, source.name, source.available and
+                ("price updates " .. (source.registered and "registered" or "not registered") ..
+                    string.format(", %d this session", source.updateCount or 0)) or "not loaded")
+            if source.error then
+                addKV(2, source.name .. " Error", source.error)
+            end
         end
         addKV(1, "Deposit Model", auctionState.depositRate and
             string.format("measured: %.1f%% of vendor price, minimum %s",
@@ -3856,16 +4789,33 @@ function DebugFrameMixin:BuildClipboardPayload(item)
             addKV(1, "Reason", auctionInfo.reason)
             addKV(1, "Rule", string.format("%s (margin %d%% of vendor value)", tostring(auctionInfo.rule),
                 (auctionInfo.margin or 0) * 100))
-            addKV(1, "Quantity Owned", auctionInfo.quantity)
+            addKV(1, "Quantity Judged", auctionInfo.quantityOf and
+                string.format("%s (%s)", tostring(auctionInfo.quantity), auctionInfo.quantityOf) or auctionInfo.quantity)
             addKV(1, "Vendor Price", money(auctionInfo.vendorPrice))
             addKV(1, "Vendor Value", money(auctionInfo.vendorValue))
-            addKV(1, "Last Seen Price", money(auctionInfo.lastPrice))
-            addKV(1, "Price Age (days)", auctionInfo.ageDays)
-            addKV(1, "Median Daily Low", auctionInfo.medianLow and money(auctionInfo.medianLow) or "not enough history")
-            addKV(1, "Days Seen", auctionInfo.daysSeen)
-            addKV(1, "Most Listed In A Day", auctionInfo.maxAvailable)
-            addKV(1, "Price Key", auctionInfo.dbKey)
-            addKV(1, "Random Suffix In Link", auctionInfo.randomSuffix)
+            -- What each source said of the item, then which of them the verdict is made from.
+            for _, reading in ipairs(auctionInfo.readings or {}) do
+                addLine(1, reading.source .. ":")
+                addKV(2, "Last Seen Price", money(reading.lastPrice))
+                if reading.ageSeconds then
+                    addKV(2, "Price Age", string.format("%d days (%.1f hours)", reading.ageDays, reading.ageSeconds / 3600))
+                else
+                    addKV(2, "Price Age (days)", reading.ageDays)
+                end
+                if reading.source == "Auctionator" then
+                    addKV(2, "Median Daily Low", reading.usualPrice and money(reading.usualPrice) or "not enough history")
+                    addKV(2, "Days Seen", reading.daysSeen)
+                    addKV(2, "Most Listed In A Day", reading.maxAvailable)
+                else
+                    addKV(2, "Its Price For One", reading.usualPrice and money(reading.usualPrice) or "nil")
+                    addKV(2, "Listed At That Sighting", reading.maxAvailable)
+                end
+                addKV(2, "Price Key", reading.dbKey)
+                addKV(2, "Price To Judge By", reading.price and money(reading.price) or ("none: " .. tostring(reading.reason)))
+            end
+            addKV(1, "Price Source Used", auctionInfo.source and
+                string.format("%s (%s)", auctionInfo.source, tostring(auctionInfo.sourceReason)) or "none")
+            addKV(1, "Suffix Or Bonus In Link", auctionInfo.variantLink)
             addKV(1, "Price Used", money(auctionInfo.price))
             addKV(1, "After Cut", money(auctionInfo.net))
             addKV(1, "Deposit", string.format("%s x%d (%s)", money(auctionInfo.deposit),

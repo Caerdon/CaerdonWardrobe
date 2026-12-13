@@ -117,6 +117,79 @@ T.Contract({
     end,
 })
 
+-- A faction the toon has moved to Inactive in the reputation window is one whose turn-ins are
+-- not wanted (CaerdonQuestItems.lua, InactiveReputation; CaerdonRefresh.lua reads it). The
+-- client says it of a row of the window's list alone, so what the addon knows hangs on what
+-- that list holds: a faction under a closed group is in no list, and the addon then goes by
+-- what it last read or by the click it heard. Noted here: the list's groups and which are
+-- closed, the rows the client has as inactive and the group each lies under, and the two
+-- factions the Waylaid Crates are handed in for. Checked: for every row of the list the
+-- addon's word is the client's.
+T.Contract({
+    id = "reputation.inactive",
+    version = 1,
+    title = "The addon knows which factions of the reputation list are set to inactive",
+    run = function(c)
+        local R = C_Reputation
+        c:Note("hasIsFactionActive", R ~= nil and R.IsFactionActive ~= nil)
+        c:Note("hasSetFactionActive", R ~= nil and R.SetFactionActive ~= nil)
+        if not (R and R.GetNumFactions and R.GetFactionDataByIndex and R.IsFactionActive) then
+            return "skip", "the client has no reputation list to ask"
+        end
+        local rows = R.GetNumFactions() or 0
+        c:Note("rows", rows)
+        if rows == 0 then
+            return "skip", "the reputation list is empty for now"
+        end
+        local groups, closed, inactive, differing = {}, {}, {}, {}
+        local group = "(none)"
+        local factions = 0
+        for index = 1, rows do
+            local data = R.GetFactionDataByIndex(index)
+            if type(data) == "table" then
+                local name = tostring(data.name)
+                if data.isHeader and not data.isChild then
+                    group = name
+                    groups[#groups + 1] = name
+                    if data.isCollapsed then
+                        closed[#closed + 1] = name
+                    end
+                end
+                if type(data.factionID) == "number" and data.factionID > 0 and (not data.isHeader or data.isHeaderWithRep) then
+                    factions = factions + 1
+                    local clientInactive = R.IsFactionActive(index) == false
+                    local addonInactive = CaerdonQuestItems:IsFactionInactive(data.factionID) == true
+                    if clientInactive then
+                        inactive[#inactive + 1] = string.format("%s (%d) under %s", name, data.factionID, group)
+                    end
+                    if clientInactive ~= addonInactive then
+                        differing[#differing + 1] = string.format("%s (%d): the client %s, the addon %s", name, data.factionID,
+                            clientInactive and "inactive" or "active", addonInactive and "inactive" or "active")
+                    end
+                end
+            end
+        end
+        c:Note("factions", factions)
+        c:Note("groups", Join(groups, 30))
+        c:Note("closedGroups", #closed > 0 and Join(closed, 30) or "none")
+        c:Note("inactive", #inactive > 0 and Join(inactive, 40) or "none")
+        -- The crates' two factions, by their IDs: whether the client knows them for this
+        -- toon, and whether it lets them be set to inactive.
+        for _, factionID in ipairs({ 2586, 2587 }) do
+            local data = R.GetFactionDataByID and R.GetFactionDataByID(factionID)
+            if type(data) == "table" then
+                c:Note("faction" .. factionID, string.format("%s, standing %s, canSetInactive %s, the addon has it as %s",
+                    tostring(data.name), tostring(data.reaction), tostring(data.canSetInactive),
+                    CaerdonQuestItems:IsFactionInactive(factionID) and "inactive" or "active"))
+            else
+                c:Note("faction" .. factionID, "the client has no data for it")
+            end
+        end
+        c:Check(#differing == 0, "the addon and the client differ on %s of the list's factions: %s", tostring(#differing),
+            Join(differing, 10))
+    end,
+})
+
 -- The transmog info of a piece of equipment is kept with the cached status, which is per
 -- link. So a piece in a bag slot can be drawn with the info that was made for another copy of
 -- its link, or for the bare link (the mail, a vendor, a loot window). That is right as long
@@ -1323,8 +1396,8 @@ T.Contract({
         end
 
         -- The entry a recorded list of the profession has for a recipe ID, with the toon whose
-        -- list it is: this toon's first.
-        local player = UnitName("player")
+        -- list it is: this toon's first (by what its records are filed under).
+        local player = CaerdonAPI:GetToonKey()
         local function Recorded(profession, recipeID)
             local found, of
             for toon, lists in pairs(recorded) do
@@ -1734,6 +1807,949 @@ T.Contract({
     end,
 })
 
+-- Whether a quest can be done again is the quest data's word, and QuestieDB and AllTheThings
+-- do not say the same of every quest (/cwtest questsources). The client has answers of its
+-- own for a quest ID, in the log or not: C_QuestLog.IsRepeatableQuest, and
+-- C_QuestInfoSystem.GetQuestClassification, whose Recurring is what Blizzard's quest icons
+-- go by (QuestUtils.lua). Blizzard's quest object reads the first once the quest's data has
+-- come (Blizzard_ObjectAPI, Quest.lua), so each quest is asked twice here: as the client
+-- holds it, and after its data was asked for.
+--
+-- Whether the client's word can stand for both sources', as its level for a quest does,
+-- shows in the quests the two agree on: it has to call those both have as ones to do again
+-- repeatable, and those both have as done once not. Then what it says of the quests they
+-- differ on settles those. So the quests either source has are put in groups by what each
+-- says of them, and some of each group are asked: of a group the two differ in up to
+-- REPEAT_DIFFER, of the others REPEAT_SAMPLE, spread over the group. The quests of the log
+-- are asked beside them, and not counted with the groups: a log entry says how often its
+-- quest comes back (frequency), which the client says of no other quest.
+--
+-- With one source loaded the groups are that source's two; with none there is nothing to
+-- pick the quests by.
+
+local REPEAT_DIFFER = 40
+local REPEAT_SAMPLE = 20
+local REPEAT_LOG = 40
+-- Quests asked for at a time, and how long their answers are waited for.
+local REPEAT_BATCH = 20
+local REPEAT_ANSWER_SECONDS = 5
+-- Asked whatever the groups pick: quests the two sources were seen to differ on, one both
+-- have as one to do again (4041) and one both have as done once (433).
+local REPEAT_ALWAYS = {
+    forever = { 433, 4041, 8249, 92067, 93162, 93862, 96076, 96088, 96246, 96601, 98902, 99195 },
+}
+
+-- questID -> whether its data came, for the requests of a run.
+local repeatAnswers
+
+T.RegisterEvent("QUEST_DATA_LOAD_RESULT", function(_, questID, success)
+    if repeatAnswers and type(questID) == "number" then
+        repeatAnswers[questID] = success == true
+    end
+end)
+
+local function EnumName(enum, value)
+    if type(enum) == "table" then
+        for name, number in pairs(enum) do
+            if number == value then
+                return name
+            end
+        end
+    end
+    return tostring(value)
+end
+
+-- Nothing here waits, so a protected call is safe.
+local function Answer(ask, questID)
+    local ok, value = pcall(ask, questID)
+    if not ok then
+        return "<error>"
+    end
+    return value
+end
+
+-- What the client says of a quest at this moment that could mean "it can be done again".
+local function ClientRepeatWord(questID)
+    local tag = Answer(C_QuestLog.GetQuestTagInfo, questID)
+    return {
+        haveData = HaveQuestData(questID) == true,
+        repeatable = Answer(C_QuestLog.IsRepeatableQuest, questID),
+        classification = Answer(C_QuestInfoSystem.GetQuestClassification, questID),
+        replayable = Answer(C_QuestLog.IsQuestReplayable, questID),
+        worldQuest = Answer(C_QuestLog.IsWorldQuest, questID),
+        questType = Answer(C_QuestLog.GetQuestType, questID),
+        tag = type(tag) == "table" and (tag.tagName or tag.tagID) or nil,
+    }
+end
+
+-- Asks the client about quests a batch at a time: what Word says of each as the client holds
+-- it, then its data, then what Word says with it (Word answers a table with haveData). A
+-- quest it refuses is not waited for. Answers by quest before and after, and what came of the
+-- requests. A quest whose answer came after its batch was given up on is looked at once more
+-- at the end and marked late: a client that is busy (the first seconds of a session) answers
+-- in the end, and its silence is then no word on the quest. requests.waits has the seconds
+-- each batch was waited for.
+local function AskOfQuests(picked, Word)
+    local before, after = {}, {}
+    local requests = { asked = 0, came = 0, refused = 0, noAnswer = 0, late = 0, waits = {} }
+    repeatAnswers = {}
+    for first = 1, #picked, REPEAT_BATCH do
+        local last = math.min(first + REPEAT_BATCH - 1, #picked)
+        local waitStart = GetTime()
+        for position = first, last do
+            local questID = picked[position]
+            before[questID] = Word(questID)
+            if not before[questID].haveData then
+                requests.asked = requests.asked + 1
+                C_QuestLog.RequestLoadQuestByID(questID)
+            end
+        end
+        T.WaitUntil(function()
+            for position = first, last do
+                local questID = picked[position]
+                if HaveQuestData(questID) ~= true and repeatAnswers[questID] == nil then
+                    return false
+                end
+            end
+            return true
+        end, REPEAT_ANSWER_SECONDS)
+        requests.waits[#requests.waits + 1] = math.floor((GetTime() - waitStart) * 10 + 0.5) / 10
+        for position = first, last do
+            local questID = picked[position]
+            after[questID] = Word(questID)
+            if not before[questID].haveData then
+                if after[questID].haveData then
+                    requests.came = requests.came + 1
+                elseif repeatAnswers[questID] == false then
+                    requests.refused = requests.refused + 1
+                    after[questID].noData = "refused"
+                else
+                    requests.noAnswer = requests.noAnswer + 1
+                    after[questID].noData = "no answer"
+                end
+            end
+        end
+    end
+    -- The last batches' late answers are given one more wait.
+    if requests.noAnswer > 0 then
+        T.WaitUntil(function()
+            for _, questID in ipairs(picked) do
+                if after[questID].noData == "no answer" and HaveQuestData(questID) ~= true and repeatAnswers[questID] == nil then
+                    return false
+                end
+            end
+            return true
+        end, REPEAT_ANSWER_SECONDS)
+    end
+    for _, questID in ipairs(picked) do
+        if after[questID].noData == "no answer" then
+            local refused = repeatAnswers[questID] == false
+            if HaveQuestData(questID) == true or refused then
+                after[questID] = Word(questID)
+                after[questID].late = true
+                requests.noAnswer, requests.late = requests.noAnswer - 1, requests.late + 1
+                if after[questID].haveData then
+                    requests.came = requests.came + 1
+                else
+                    requests.refused = requests.refused + 1
+                    after[questID].noData = "refused"
+                end
+            end
+        end
+    end
+    repeatAnswers = nil
+    return before, after, requests
+end
+
+local function RepeatText(word)
+    local parts = {
+        "IsRepeatableQuest " .. tostring(word.repeatable),
+        "classification " .. EnumName(Enum.QuestClassification, word.classification),
+    }
+    if word.replayable ~= false then
+        parts[#parts + 1] = "replayable " .. tostring(word.replayable)
+    end
+    if word.worldQuest ~= false then
+        parts[#parts + 1] = "world quest " .. tostring(word.worldQuest)
+    end
+    if word.questType ~= nil and word.questType ~= 0 then
+        parts[#parts + 1] = "type " .. tostring(word.questType)
+    end
+    if word.tag ~= nil then
+        parts[#parts + 1] = "tag " .. tostring(word.tag)
+    end
+    return table.concat(parts, ", ")
+end
+
+-- A source's word for the name of a group, and for a quest's line.
+local function SourceSays(word)
+    if word == nil then
+        return "has it not"
+    end
+    return word and "again" or "once"
+end
+
+local function SourceText(word)
+    if word == nil then
+        return "has it not"
+    end
+    return word and tostring(word) or "once"
+end
+
+local function AddonVersion(addon)
+    return C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(addon, "Version") or nil
+end
+
+T.Contract({
+    id = "quest.repeatable",
+    version = 1,
+    title = "Does the client say of a quest that is not in the log whether it can be done again",
+    run = function(c)
+        local Q = CaerdonQuestItems
+        if not (Q and Q.GetSourceQuestIDs and Q.GetRepeatingBySource) then
+            return "skip", "this CaerdonWardrobe does not say what its quest sources have as repeatable"
+        end
+
+        -- QuestieDB's index is built over the first seconds of a session, and AllTheThings'
+        -- data comes at login. A source that is not installed is not waited for.
+        local deadline = GetTime() + 30
+        local questIDs, states = Q:GetSourceQuestIDs()
+        while (states.QuestieDB == "unchecked" or states.QuestieDB == "building" or states.AllTheThings == "not ready")
+            and GetTime() < deadline do
+            T.Sleep(1)
+            questIDs, states = Q:GetSourceQuestIDs()
+        end
+        c:Note("sources", states)
+        c:Note("versions", { QuestieDB = AddonVersion("QuestieDB"), AllTheThings = AddonVersion("AllTheThings") })
+        if #questIDs == 0 then
+            return "skip", ("needs QuestieDB or AllTheThings for the quests to ask of (QuestieDB is %s, AllTheThings is %s)")
+                :format(tostring(states.QuestieDB), tostring(states.AllTheThings))
+        end
+
+        local sliceStart = T.Milliseconds()
+        local function Breathe()
+            if T.Milliseconds() - sliceStart > 8 then
+                T.Yield()
+                sliceStart = T.Milliseconds()
+            end
+        end
+
+        local groups = {}
+        local function GroupOf(words)
+            local key = ("QuestieDB %s, AllTheThings %s"):format(SourceSays(words.QuestieDB), SourceSays(words.AllTheThings))
+            local group = groups[key]
+            if not group then
+                group = {
+                    ids = {},
+                    -- Both have the quest, and one of them alone as one to do again.
+                    differ = words.QuestieDB ~= nil and words.AllTheThings ~= nil and
+                        (words.QuestieDB ~= false) ~= (words.AllTheThings ~= false),
+                    tally = { asked = 0, held = 0, repeatable = 0, recurring = 0, neither = 0, changedWithData = 0, quests = {} },
+                }
+                groups[key] = group
+            end
+            return group, key
+        end
+
+        local picked, groupOfPicked = {}, {}
+        local function Pick(questID, key)
+            if groupOfPicked[questID] == nil then
+                groupOfPicked[questID] = key
+                picked[#picked + 1] = questID
+            end
+        end
+
+        -- The log's quests first: they are no part of a group.
+        local inLog, logCount = {}, 0
+        for index = 1, C_QuestLog.GetNumQuestLogEntries() do
+            local info = C_QuestLog.GetInfo(index)
+            if info and not info.isHeader and not info.isHidden and type(info.questID) == "number" and info.questID > 0
+                and logCount < REPEAT_LOG then
+                logCount = logCount + 1
+                inLog[info.questID] = { frequency = info.frequency, isTask = info.isTask == true }
+                Pick(info.questID, false)
+            end
+        end
+
+        for _, questID in ipairs(questIDs) do
+            if not inLog[questID] then
+                local words = Q:GetRepeatingBySource(questID)
+                if words.QuestieDB ~= nil or words.AllTheThings ~= nil then
+                    local group = GroupOf(words)
+                    group.ids[#group.ids + 1] = questID
+                end
+            end
+            Breathe()
+        end
+
+        for _, questID in ipairs(REPEAT_ALWAYS[T.GetClient().flavor] or {}) do
+            if not inLog[questID] then
+                local _, key = GroupOf(Q:GetRepeatingBySource(questID))
+                Pick(questID, key)
+            end
+        end
+        for _, key in ipairs(T.SortedKeys(groups)) do
+            local group = groups[key]
+            local count, limit = #group.ids, group.differ and REPEAT_DIFFER or REPEAT_SAMPLE
+            group.tally.inData = count
+            if count <= limit then
+                for _, questID in ipairs(group.ids) do
+                    Pick(questID, key)
+                end
+            else
+                for position = 1, limit do
+                    Pick(group.ids[math.floor((position - 0.5) * count / limit) + 1], key)
+                end
+            end
+        end
+
+        local before, after, requests = AskOfQuests(picked, ClientRepeatWord)
+
+        local recurring = Enum.QuestClassification and Enum.QuestClassification.Recurring
+        local logLines, logRepeatable, logRecurring, logComesBack = {}, 0, 0, 0
+        table.sort(picked)
+        for _, questID in ipairs(picked) do
+            local was, now = before[questID], after[questID]
+            local words = Q:GetRepeatingBySource(questID)
+            local title = C_QuestLog.GetTitleForQuestID(questID)
+            local line = ("%d %s: QuestieDB %s, AllTheThings %s; the client: %s%s"):format(questID,
+                type(title) == "string" and title or "?", SourceText(words.QuestieDB), SourceText(words.AllTheThings),
+                now.haveData and "" or ("no data (" .. tostring(now.noData) .. "), "), RepeatText(now))
+            if not was.haveData and now.haveData and RepeatText(was) ~= RepeatText(now) then
+                line = line .. "; before its data: " .. RepeatText(was)
+            end
+            if C_QuestLog.IsQuestFlaggedCompleted(questID) then
+                line = line .. "; done"
+            end
+
+            local entry = inLog[questID]
+            if entry then
+                line = line .. ("; in the log, frequency %s%s"):format(EnumName(Enum.QuestFrequency, entry.frequency),
+                    entry.isTask and ", a task" or "")
+                logLines[#logLines + 1] = line
+                if now.repeatable == true then
+                    logRepeatable = logRepeatable + 1
+                end
+                if recurring ~= nil and now.classification == recurring then
+                    logRecurring = logRecurring + 1
+                end
+                if entry.frequency ~= nil and entry.frequency ~= Enum.QuestFrequency.Default then
+                    logComesBack = logComesBack + 1
+                end
+            else
+                local tally = groups[groupOfPicked[questID]].tally
+                tally.asked = tally.asked + 1
+                tally.quests[#tally.quests + 1] = line
+                -- Counted where the client holds the quest's data: without it its answer is
+                -- the one it has for a quest ID that does not exist.
+                if now.haveData then
+                    tally.held = tally.held + 1
+                    local isRepeatable = now.repeatable == true
+                    local isRecurring = recurring ~= nil and now.classification == recurring
+                    if isRepeatable then
+                        tally.repeatable = tally.repeatable + 1
+                    end
+                    if isRecurring then
+                        tally.recurring = tally.recurring + 1
+                    end
+                    if not isRepeatable and not isRecurring then
+                        tally.neither = tally.neither + 1
+                    end
+                    if not was.haveData and RepeatText(was) ~= RepeatText(now) then
+                        tally.changedWithData = tally.changedWithData + 1
+                    end
+                end
+            end
+        end
+
+        local tallies, summary = {}, {}
+        for _, key in ipairs(T.SortedKeys(groups)) do
+            local tally = groups[key].tally
+            tallies[key] = tally
+            summary[#summary + 1] = ("%s: %d of %d repeatable, %d recurring"):format(key, tally.repeatable, tally.held,
+                tally.recurring)
+        end
+        c:Note("groups", tallies)
+        c:Note("log", { quests = logLines, repeatable = logRepeatable, recurring = logRecurring, comesBackByFrequency = logComesBack })
+        c:Note("requests", requests)
+        return "info", ("%d quests asked. By what the sources say, the client calls: %s. Of %d in the log, %d repeatable, %d recurring, %d that come back by their frequency")
+            :format(#picked, table.concat(summary, "; "), #logLines, logRepeatable, logRecurring, logComesBack)
+    end,
+})
+
+-- Who a quest is for is the quest data's word too, and QuestieDB and AllTheThings do not say
+-- the same of every quest: one has a quest as one faction's that the other has as anyone's.
+-- The client has GetQuestFactionGroup, which Blizzard's own code asks for the legend of an
+-- account quest (QuestUtils.lua, GetAccountQuestText): a faction for a quest of one faction,
+-- nothing for any other. It is asked here as quest.repeatable asks its questions: of quests
+-- picked by what the two sources say, each as the client holds it and again with its data.
+--
+-- The reading it is built for: the client names the Alliance for the quests both sources have
+-- as the Alliance's, the Horde for the Horde's, and no faction for those both have as
+-- anyone's. Then its word on the quests the two differ on settles those. A client that names
+-- no faction for any quest has no word.
+--
+-- A source's word is put to a side for the groups: the faction it names, or the one every race
+-- of its list belongs to by the client (C_CreatureInfo.GetFactionInfo), so a quest for dwarves
+-- alone is in the Alliance's group, and its line has the races. Of a group the two differ in
+-- up to FACTION_DIFFER are asked, of the others FACTION_SAMPLE, spread over the group; the
+-- log's quests are beside the groups, being quests this toon could take.
+
+local FACTION_DIFFER = 40
+local FACTION_SAMPLE = 20
+
+local function ClientFactionWord(questID)
+    return {
+        haveData = HaveQuestData(questID) == true,
+        faction = Answer(GetQuestFactionGroup, questID),
+    }
+end
+
+local function FactionText(word)
+    local faction = word.faction
+    if faction == nil then
+        return "no faction"
+    elseif faction == LE_QUEST_FACTION_ALLIANCE then
+        return "Alliance"
+    elseif faction == LE_QUEST_FACTION_HORDE then
+        return "Horde"
+    end
+    return "faction " .. tostring(faction)
+end
+
+-- raceID -> the faction the client has the race in, false for a race it has none for.
+local raceFactions = {}
+
+local function FactionOfRace(raceID)
+    local faction = raceFactions[raceID]
+    if faction == nil then
+        local info = Answer(C_CreatureInfo.GetFactionInfo, raceID)
+        faction = type(info) == "table" and info.groupTag or false
+        raceFactions[raceID] = faction
+    end
+    return faction or nil
+end
+
+-- The side a source has a quest on: "anyone", a faction, "races of both" for a list with
+-- races of the two, "has it not".
+local function TakerSide(word)
+    if word == nil then
+        return "has it not"
+    elseif word == false then
+        return "anyone"
+    end
+    local side = word.faction
+    for _, raceID in ipairs(word.races or {}) do
+        local faction = FactionOfRace(raceID)
+        if faction == "Alliance" or faction == "Horde" then
+            if side and side ~= faction then
+                return "races of both"
+            end
+            side = faction
+        end
+    end
+    return side or "races unknown"
+end
+
+local function TakerText(word)
+    local side = TakerSide(word)
+    if type(word) == "table" and word.races then
+        return ("%s (races %s)"):format(side, table.concat(word.races, ", "))
+    end
+    return side
+end
+
+T.Contract({
+    id = "quest.faction",
+    version = 1,
+    title = "Does the client say of a quest that is not in the log which faction it is for",
+    run = function(c)
+        local Q = CaerdonQuestItems
+        if not (Q and Q.GetSourceQuestIDs and Q.GetTakersBySource) then
+            return "skip", "this CaerdonWardrobe does not say who its quest sources have a quest as being for"
+        end
+        if type(GetQuestFactionGroup) ~= "function" then
+            return "skip", "this client has no GetQuestFactionGroup"
+        end
+
+        local deadline = GetTime() + 30
+        local questIDs, states = Q:GetSourceQuestIDs()
+        while (states.QuestieDB == "unchecked" or states.QuestieDB == "building" or states.AllTheThings == "not ready")
+            and GetTime() < deadline do
+            T.Sleep(1)
+            questIDs, states = Q:GetSourceQuestIDs()
+        end
+        local _, _, raceID = UnitRace("player")
+        c:Note("sources", states)
+        c:Note("versions", { QuestieDB = AddonVersion("QuestieDB"), AllTheThings = AddonVersion("AllTheThings") })
+        c:Note("toon", { faction = UnitFactionGroup("player"), raceID = raceID })
+        if #questIDs == 0 then
+            return "skip", ("needs QuestieDB or AllTheThings for the quests to ask of (QuestieDB is %s, AllTheThings is %s)")
+                :format(tostring(states.QuestieDB), tostring(states.AllTheThings))
+        end
+
+        local sliceStart = T.Milliseconds()
+        local function Breathe()
+            if T.Milliseconds() - sliceStart > 8 then
+                T.Yield()
+                sliceStart = T.Milliseconds()
+            end
+        end
+
+        local groups = {}
+        local function GroupOf(words)
+            local first, second = TakerSide(words.QuestieDB), TakerSide(words.AllTheThings)
+            local key = ("QuestieDB %s, AllTheThings %s"):format(first, second)
+            local group = groups[key]
+            if not group then
+                group = {
+                    ids = {},
+                    differ = words.QuestieDB ~= nil and words.AllTheThings ~= nil and first ~= second,
+                    tally = { asked = 0, held = 0, alliance = 0, horde = 0, none = 0, other = 0, changedWithData = 0, quests = {} },
+                }
+                groups[key] = group
+            end
+            return group, key
+        end
+
+        local picked, groupOfPicked = {}, {}
+        local function Pick(questID, key)
+            if groupOfPicked[questID] == nil then
+                groupOfPicked[questID] = key
+                picked[#picked + 1] = questID
+            end
+        end
+
+        local inLog, logCount = {}, 0
+        for index = 1, C_QuestLog.GetNumQuestLogEntries() do
+            local info = C_QuestLog.GetInfo(index)
+            if info and not info.isHeader and not info.isHidden and type(info.questID) == "number" and info.questID > 0
+                and logCount < REPEAT_LOG then
+                logCount = logCount + 1
+                inLog[info.questID] = true
+                Pick(info.questID, false)
+            end
+        end
+
+        for _, questID in ipairs(questIDs) do
+            if not inLog[questID] then
+                local words = Q:GetTakersBySource(questID)
+                if words.QuestieDB ~= nil or words.AllTheThings ~= nil then
+                    local group = GroupOf(words)
+                    group.ids[#group.ids + 1] = questID
+                end
+            end
+            Breathe()
+        end
+
+        for _, key in ipairs(T.SortedKeys(groups)) do
+            local group = groups[key]
+            local count, limit = #group.ids, group.differ and FACTION_DIFFER or FACTION_SAMPLE
+            group.tally.inData = count
+            if count <= limit then
+                for _, questID in ipairs(group.ids) do
+                    Pick(questID, key)
+                end
+            else
+                for position = 1, limit do
+                    Pick(group.ids[math.floor((position - 0.5) * count / limit) + 1], key)
+                end
+            end
+        end
+
+        local before, after, requests = AskOfQuests(picked, ClientFactionWord)
+
+        local function Count(tally, word)
+            if word.faction == LE_QUEST_FACTION_ALLIANCE then
+                tally.alliance = tally.alliance + 1
+            elseif word.faction == LE_QUEST_FACTION_HORDE then
+                tally.horde = tally.horde + 1
+            elseif word.faction == nil or word.faction == 0 then
+                tally.none = tally.none + 1
+            else
+                tally.other = tally.other + 1
+            end
+        end
+
+        local logTally = { alliance = 0, horde = 0, none = 0, other = 0, quests = {} }
+        table.sort(picked)
+        for _, questID in ipairs(picked) do
+            local was, now = before[questID], after[questID]
+            local words = Q:GetTakersBySource(questID)
+            local title = C_QuestLog.GetTitleForQuestID(questID)
+            local line = ("%d %s: QuestieDB %s, AllTheThings %s; the client: %s%s"):format(questID,
+                type(title) == "string" and title or "?", TakerText(words.QuestieDB), TakerText(words.AllTheThings),
+                now.haveData and "" or ("no data (" .. tostring(now.noData) .. "), "), FactionText(now))
+            if not was.haveData and now.haveData and FactionText(was) ~= FactionText(now) then
+                line = line .. "; before its data: " .. FactionText(was)
+            end
+            if C_QuestLog.IsQuestFlaggedCompleted(questID) then
+                line = line .. "; done"
+            end
+
+            if inLog[questID] then
+                logTally.quests[#logTally.quests + 1] = line .. "; in the log"
+                Count(logTally, now)
+            else
+                local tally = groups[groupOfPicked[questID]].tally
+                tally.asked = tally.asked + 1
+                tally.quests[#tally.quests + 1] = line
+                -- Counted where the client holds the quest's data: without it its answer is
+                -- the one it has for a quest ID that does not exist.
+                if now.haveData then
+                    tally.held = tally.held + 1
+                    Count(tally, now)
+                    if not was.haveData and FactionText(was) ~= FactionText(now) then
+                        tally.changedWithData = tally.changedWithData + 1
+                    end
+                end
+            end
+        end
+
+        local tallies, summary = {}, {}
+        for _, key in ipairs(T.SortedKeys(groups)) do
+            local tally = groups[key].tally
+            tallies[key] = tally
+            summary[#summary + 1] = ("%s: %d Alliance, %d Horde, %d no faction of %d"):format(key, tally.alliance, tally.horde,
+                tally.none, tally.held)
+        end
+        c:Note("groups", tallies)
+        c:Note("log", logTally)
+        c:Note("requests", requests)
+        return "info", ("%d quests asked. By what the sources say, the client names: %s. Of %d in the log: %d Alliance, %d Horde, %d no faction")
+            :format(#picked, table.concat(summary, "; "), #logTally.quests, logTally.alliance, logTally.horde, logTally.none)
+    end,
+})
+
+-- Whether a quest is in the game at all is not in every source's data. Questie keeps lists of
+-- quests it hides (a duplicate, a quest that was removed, the quests of a content phase that
+-- has not come), and QuestieDB's own rows have no word on it; AllTheThings marks a quest as
+-- removed, as never implemented or as an event's. The two do not agree on every quest: one
+-- hides a quest the other has as one to take.
+--
+-- The client is asked for a quest's data to learn its level (CaerdonQuestClient.lua), and it
+-- refuses some quests: QUEST_DATA_LOAD_RESULT comes with false. Asked here is whether that
+-- refusal is the game's word on a quest that is not in it. Quests are picked by what the
+-- sources say, as quest.faction picks them, and the client is asked for the data of each.
+--
+-- The reading it is built for: the client hands over every quest this toon has done and the
+-- quests both sources have as there, and refuses the ones both keep out. Then a refusal of a
+-- quest the two differ on says which is right, and a client that refuses none, or refuses
+-- quests the toon has done, has no word.
+--
+-- A quest whose data the client already held is not asked for and says nothing: its data may
+-- be from an earlier session. Of a group the sources differ in up to THERE_DIFFER are asked,
+-- of the others THERE_SAMPLE, spread over the group, and THERE_DONE of the quests the toon
+-- has done beside them, each in its own group; the log's quests are beside the groups.
+
+local THERE_DIFFER = 60
+local THERE_SAMPLE = 20
+local THERE_DONE = 40
+
+local THERE_ALLTHETHINGS = {
+    there = "there",
+    event = "an event's",
+    removed = "removed",
+    ["never implemented"] = "never implemented",
+    ["hidden trigger"] = "a hidden trigger",
+    unsorted = "unsorted",
+}
+
+-- What a side says of a quest for the name of its group, and whether it has it as in the
+-- game ("there"), an event's ("event") or kept out ("out"); nil for a side with no word.
+local function QuestieSide(words)
+    if words.Questie == "hidden" then
+        return words.QuestieDB and "hides it" or "hides it (QuestieDB has it not)", "out"
+    elseif not words.QuestieDB then
+        return "has it not", nil
+    elseif words.Questie == "event" then
+        return "an event's", "event"
+    elseif words.Questie == nil then
+        return "there (no Questie)", "there"
+    end
+    return "there", "there"
+end
+
+local function AllTheThingsSide(words)
+    local word = words.AllTheThings
+    if word == nil then
+        return "has it not", nil
+    end
+    return THERE_ALLTHETHINGS[word] or tostring(word), (word == "there" or word == "event") and word or "out"
+end
+
+local function ClientDataWord(questID)
+    return { haveData = HaveQuestData(questID) == true }
+end
+
+T.Contract({
+    id = "quest.there",
+    version = 1,
+    title = "Does the client refuse the data of a quest that is not in the game",
+    run = function(c)
+        local Q = CaerdonQuestItems
+        if not (Q and Q.GetSourceQuestIDs and Q.GetPresenceBySource) then
+            return "skip", "this CaerdonWardrobe does not say what its quest sources have as being in the game"
+        end
+
+        -- Questie fills its list of hidden quests while it starts: it is waited for as the
+        -- two sources are.
+        local deadline = GetTime() + 30
+        local questIDs, states = Q:GetSourceQuestIDs()
+        while (states.QuestieDB == "unchecked" or states.QuestieDB == "building" or states.AllTheThings == "not ready"
+            or states.Questie == "starting") and GetTime() < deadline do
+            T.Sleep(1)
+            questIDs, states = Q:GetSourceQuestIDs()
+        end
+        c:Note("sources", states)
+        c:Note("versions", { QuestieDB = AddonVersion("QuestieDB"), AllTheThings = AddonVersion("AllTheThings"),
+            Questie = AddonVersion("Questie") })
+        if #questIDs == 0 then
+            return "skip", ("needs QuestieDB or AllTheThings for the quests to ask of (QuestieDB is %s, AllTheThings is %s)")
+                :format(tostring(states.QuestieDB), tostring(states.AllTheThings))
+        end
+
+        local sliceStart = T.Milliseconds()
+        local function Breathe()
+            if T.Milliseconds() - sliceStart > 8 then
+                T.Yield()
+                sliceStart = T.Milliseconds()
+            end
+        end
+
+        local function NewTally()
+            return { asked = 0, held = 0, came = 0, refused = 0, noAnswer = 0, late = 0, quests = {} }
+        end
+
+        local groups = {}
+        local function GroupOf(words)
+            local first, firstSide = QuestieSide(words)
+            local second, secondSide = AllTheThingsSide(words)
+            local key = ("Questie %s, AllTheThings %s"):format(first, second)
+            local group = groups[key]
+            if not group then
+                group = {
+                    ids = {},
+                    differ = firstSide ~= nil and secondSide ~= nil and firstSide ~= secondSide,
+                    tally = NewTally(),
+                }
+                groups[key] = group
+            end
+            return group, key
+        end
+
+        local picked, groupOfPicked = {}, {}
+        local function Pick(questID, key)
+            if groupOfPicked[questID] == nil then
+                groupOfPicked[questID] = key
+                picked[#picked + 1] = questID
+            end
+        end
+        local function PickSpread(ids, limit, key)
+            local count = #ids
+            if count <= limit then
+                for _, questID in ipairs(ids) do
+                    Pick(questID, key)
+                end
+            else
+                for position = 1, limit do
+                    Pick(ids[math.floor((position - 0.5) * count / limit) + 1], key)
+                end
+            end
+        end
+
+        local inLog, logCount = {}, 0
+        for index = 1, C_QuestLog.GetNumQuestLogEntries() do
+            local info = C_QuestLog.GetInfo(index)
+            if info and not info.isHeader and not info.isHidden and type(info.questID) == "number" and info.questID > 0
+                and logCount < REPEAT_LOG then
+                logCount = logCount + 1
+                inLog[info.questID] = true
+                Pick(info.questID, false)
+            end
+        end
+
+        -- A quest the toon has done was in the game when it did it: those are the ones a
+        -- client with a word on this hands over. The ones it does not hold yet are the ones
+        -- to ask, where there are any.
+        local done, doneNotHeld, keyOf = {}, {}, {}
+        for _, questID in ipairs(questIDs) do
+            if not inLog[questID] then
+                local words = Q:GetPresenceBySource(questID)
+                if words.QuestieDB or words.Questie == "hidden" or words.AllTheThings ~= nil then
+                    local group, key = GroupOf(words)
+                    group.ids[#group.ids + 1] = questID
+                    keyOf[questID] = key
+                    if C_QuestLog.IsQuestFlaggedCompleted(questID) then
+                        done[#done + 1] = questID
+                        if HaveQuestData(questID) ~= true then
+                            doneNotHeld[#doneNotHeld + 1] = questID
+                        end
+                    end
+                end
+            end
+            Breathe()
+        end
+
+        for _, key in ipairs(T.SortedKeys(groups)) do
+            local group = groups[key]
+            group.tally.inData = #group.ids
+            PickSpread(group.ids, group.differ and THERE_DIFFER or THERE_SAMPLE, key)
+        end
+        local doneBefore = #picked
+        local doneAsked = {}
+        local doneToAsk = #doneNotHeld > 0 and doneNotHeld or done
+        for position = 1, math.min(THERE_DONE, #doneToAsk) do
+            local questID = #doneToAsk <= THERE_DONE and doneToAsk[position] or
+                doneToAsk[math.floor((position - 0.5) * #doneToAsk / THERE_DONE) + 1]
+            doneAsked[questID] = true
+            Pick(questID, keyOf[questID])
+        end
+
+        local before, after, requests = AskOfQuests(picked, ClientDataWord)
+
+        local function Count(tally, was, now)
+            tally.asked = tally.asked + 1
+            if was.haveData then
+                tally.held = tally.held + 1
+                return "held its data"
+            end
+            -- Answered after its batch was given up on: counted as what it answered.
+            local late = now.late and " (late)" or ""
+            if now.late then
+                tally.late = tally.late + 1
+            end
+            if now.haveData then
+                tally.came = tally.came + 1
+                return "its data came" .. late
+            elseif now.noData == "refused" then
+                tally.refused = tally.refused + 1
+                return "refused" .. late
+            end
+            tally.noAnswer = tally.noAnswer + 1
+            return "no answer"
+        end
+
+        local logTally, doneTally = NewTally(), NewTally()
+        doneTally.inData, doneTally.notHeld = #done, #doneNotHeld
+        table.sort(picked)
+        for _, questID in ipairs(picked) do
+            local was, now = before[questID], after[questID]
+            local words = Q:GetPresenceBySource(questID)
+            local title = C_QuestLog.GetTitleForQuestID(questID)
+            local isDone = C_QuestLog.IsQuestFlaggedCompleted(questID) == true
+            local tally = inLog[questID] and logTally or groups[groupOfPicked[questID]].tally
+            local came = Count(tally, was, now)
+            local event = words.AllTheThings == "event" and words.event ~= nil and (" " .. tostring(words.event)) or ""
+            local line = ("%d %s: Questie %s, AllTheThings %s%s; the client: %s"):format(questID,
+                type(title) == "string" and title or "?", (QuestieSide(words)), (AllTheThingsSide(words)), event, came)
+            if isDone then
+                line = line .. "; done"
+            end
+            if inLog[questID] then
+                line = line .. "; in the log"
+            end
+            tally.quests[#tally.quests + 1] = line
+            -- Every done quest that was asked, the ones a group's own sample held too.
+            if isDone and not inLog[questID] then
+                Count(doneTally, was, now)
+                if not now.haveData or doneAsked[questID] then
+                    doneTally.quests[#doneTally.quests + 1] = line
+                end
+            end
+        end
+
+        local tallies, summary = {}, {}
+        for _, key in ipairs(T.SortedKeys(groups)) do
+            local tally = groups[key].tally
+            tallies[key] = tally
+            summary[#summary + 1] = ("%s: %d of %d"):format(key, tally.refused, tally.refused + tally.came)
+        end
+        c:Note("groups", tallies)
+        c:Note("done", doneTally)
+        c:Note("log", logTally)
+        c:Note("requests", requests)
+        c:Note("picked", { byGroup = doneBefore, doneBeside = #picked - doneBefore })
+        return "info", ("%d quests asked. Refused, of those the client did not hold: %s. Of %d done quests it did not hold, %d refused; of %d in the log, %d refused")
+            :format(#picked, table.concat(summary, "; "), doneTally.refused + doneTally.came, doneTally.refused,
+                #logTally.quests, logTally.refused)
+    end,
+})
+
+-- What vendors everywhere sell is AllTheThings' list where it is loaded: the items under its
+-- Common Vendor Items header, the one right under Outdoor Zones (CaerdonQuestSourceATT.lua,
+-- IsCommonVendorItem). That reading rests on the shape of its tree as the client holds it:
+-- both headers' numbers among its constants, a header's number a raw field of its group,
+-- every group with its parent. Read offline, its retail data and WoW Forever's have each of
+-- the items below where it is expected here:
+--   * "world": supplies under that header (thread, flux, a vial, spices, a dye, wood);
+--   * "holiday": what a holiday's vendors have in common, under a header of the same number
+--     that is not the world's (Winter Veil's spices and spirits, a perfume bottle);
+--   * "elsewhere": a material it lists in other places only.
+-- With QuestieDB loaded, its count of vendors and the answer the two make are kept beside
+-- each. Without AllTheThings there is nothing to ask.
+local VENDOR_SAMPLES = {
+    { id = 2320, kind = "world", listed = true },
+    { id = 2880, kind = "world", listed = true },
+    { id = 3371, kind = "world", listed = true },
+    { id = 2678, kind = "world", listed = true },
+    { id = 4340, kind = "world", listed = true },
+    { id = 11291, kind = "world", listed = true },
+    { id = 17194, kind = "holiday", listed = false },
+    { id = 17196, kind = "holiday", listed = false },
+    { id = 21829, kind = "holiday", listed = false },
+    { id = 2589, kind = "elsewhere", listed = false },
+}
+
+T.Contract({
+    id = "vendor.common",
+    version = 1,
+    title = "Is AllTheThings' list of what vendors everywhere sell read as its data has it",
+    run = function(c)
+        local V, Q = CaerdonVendorGoods, CaerdonQuestItems
+        if not (V and V.IsListedAsCommon and V.GetVendorCount and V.GetItemInfo and Q and Q.GetSourceQuestIDs) then
+            return "skip", "this CaerdonWardrobe has no vendor goods to ask of"
+        end
+
+        -- AllTheThings builds its data after the login.
+        local deadline = GetTime() + 30
+        local _, states = Q:GetSourceQuestIDs()
+        while states.AllTheThings == "not ready" and GetTime() < deadline do
+            T.Sleep(1)
+            _, states = Q:GetSourceQuestIDs()
+        end
+        c:Note("sources", states)
+        c:Note("versions", { QuestieDB = AddonVersion("QuestieDB"), AllTheThings = AddonVersion("AllTheThings") })
+        local first, why = V:IsListedAsCommon(VENDOR_SAMPLES[1].id)
+        if first == nil then
+            return "skip", ("needs AllTheThings' list (%s)"):format(tostring(why))
+        end
+
+        local rows, asExpected = {}, 0
+        for _, sample in ipairs(VENDOR_SAMPLES) do
+            local listed, reason = V:IsListedAsCommon(sample.id)
+            local count = V:GetVendorCount(sample.id)
+            local info = V:GetItemInfo(sample.id)
+            rows[#rows + 1] = {
+                id = sample.id,
+                kind = sample.kind,
+                name = C_Item.GetItemNameByID(sample.id),
+                listed = listed,
+                reason = reason,
+                vendorCount = count,
+                isCommon = info and info.isCommon,
+                source = info and info.source,
+            }
+            if c:Check(listed == sample.listed, "item %d (%s): listed %s, expected %s", sample.id, sample.kind,
+                tostring(listed), tostring(sample.listed)) then
+                asExpected = asExpected + 1
+            end
+        end
+        c:Note("items", rows)
+        return nil, ("%d of %d items as AllTheThings' data has them"):format(asExpected, #VENDOR_SAMPLES)
+    end,
+})
+
 -- Some facts are on a tooltip as a line of text and nowhere else, and the addon reads the
 -- line back through the client's own format string (CaerdonFormatPattern.lua): the skill and
 -- rank an item asks for, a bag's size, the durability. That rests on the client writing the
@@ -1746,18 +2762,22 @@ T.Contract({
 --     with the client's two numbers.
 -- A food's restore line has no format string behind it; what the food code made of each food
 -- carried is kept beside its line (kind, amount), and a food it could not read is listed.
+-- A healing or mana potion's line is read the same way: what was made of each one carried is
+-- kept with its use spell's name, which is what says two potions are of one kind. Most
+-- potions restore neither, so one that was not read is nothing to list.
 -- Added to over the runs. A toon that carries none of these answers nothing, and says so.
 
 local READ_BACK_EXAMPLES = 6
 
 local function MergeReadBack(old, new)
     local merged = old
-    for _, key in ipairs({ "items", "skillLines", "bags", "durabilityLines", "foods", "foodsNotRead" }) do
+    for _, key in ipairs({ "items", "skillLines", "bags", "durabilityLines", "foods", "foodsNotRead", "potions" }) do
         merged[key] = (old[key] or 0) + (new[key] or 0)
     end
     merged.locale = new.locale or old.locale
     merged.formats = new.formats or old.formats
-    for _, key in ipairs({ "skillExamples", "bagExamples", "durabilityExamples", "foodExamples", "notReadExamples" }) do
+    for _, key in ipairs({ "skillExamples", "bagExamples", "durabilityExamples", "foodExamples", "notReadExamples",
+        "potionExamples" }) do
         merged[key] = merged[key] or {}
         for _, example in ipairs(new[key] or {}) do
             if #merged[key] < READ_BACK_EXAMPLES and not HasExample(merged[key], example) then
@@ -1770,7 +2790,7 @@ end
 
 T.Contract({
     id = "text.readBack",
-    version = 1,
+    version = 2,
     title = "Tooltip lines the addon reads through the client's format strings are written from them",
     accumulate = true,
     merge = MergeReadBack,
@@ -1779,8 +2799,8 @@ T.Contract({
         if #slots == 0 then
             return "skip", "needs items in the bags"
         end
-        local counts = { skillLines = 0, bags = 0, durabilityLines = 0, foods = 0, foodsNotRead = 0 }
-        local examples = { skill = {}, bag = {}, durability = {}, food = {}, notRead = {} }
+        local counts = { skillLines = 0, bags = 0, durabilityLines = 0, foods = 0, foodsNotRead = 0, potions = 0 }
+        local examples = { skill = {}, bag = {}, durability = {}, food = {}, notRead = {}, potion = {} }
         local function Example(kind, text)
             local list = examples[kind]
             if #list < READ_BACK_EXAMPLES and not HasExample(list, text) then
@@ -1790,8 +2810,15 @@ T.Contract({
         local SKILL = Enum.TooltipDataUsageRequirementType and Enum.TooltipDataUsageRequirementType.Skill
         local REQUIREMENT = Enum.TooltipDataLineType.UsageRequirement
         local FOOD_DRINK = Enum.ItemConsumableSubclass and Enum.ItemConsumableSubclass.Fooddrink or 5
+        local POTION = Enum.ItemConsumableSubclass and Enum.ItemConsumableSubclass.Potion or 1
 
+        -- The item's data first: the size is read off the link's tooltip, which has no slot line
+        -- before the client has the item (version 1 asked at once and failed on every worn bag
+        -- of a retail session, whose export of the same bag then read it by the format).
         local function ReadBag(itemID, link, where)
+            if not T.LoadItem(link or itemID, 5) then
+                return
+            end
             local info = CaerdonBagSlots:GetItemInfo(itemID, link)
             if not info then
                 return
@@ -1799,8 +2826,21 @@ T.Contract({
             counts.bags = counts.bags + 1
             Example("bag", ("%s: \"%s\" is %s, read by %s"):format(where, tostring(info.sizeText), tostring(info.size),
                 tostring(info.sizeMatchedBy)))
-            c:Check(info.sizeMatchedBy == "format", "item %d (%s): its size was read by %s, not by CONTAINER_SLOTS (\"%s\"), from \"%s\"",
-                itemID, where, tostring(info.sizeMatchedBy), tostring(CONTAINER_SLOTS), tostring(info.sizeText))
+            if info.sizeMatchedBy ~= "format" then
+                -- What the tooltip held, for a failure: its lines, the first three.
+                local data = C_TooltipInfo.GetHyperlink(link or ("item:" .. itemID))
+                local lines = {}
+                for index, line in ipairs(type(data) == "table" and data.lines or {}) do
+                    if index > 3 then
+                        break
+                    end
+                    local text = line.leftText
+                    lines[#lines + 1] = issecretvalue(text) and "(secret)" or ("\"" .. tostring(text) .. "\"")
+                end
+                c:Check(false, "item %d (%s): its size was read by %s, not by CONTAINER_SLOTS (\"%s\"), from \"%s\"; the tooltip has %s lines: %s",
+                    itemID, where, tostring(info.sizeMatchedBy), tostring(CONTAINER_SLOTS), tostring(info.sizeText),
+                    tostring(type(data) == "table" and data.lines and #data.lines or "no"), table.concat(lines, ", "))
+            end
         end
 
         for index, where in ipairs(slots) do
@@ -1841,6 +2881,15 @@ T.Contract({
                 else
                     counts.foodsNotRead = counts.foodsNotRead + 1
                     Example("notRead", ("item %d, %s"):format(itemID, tostring(C_Item.GetItemNameByID(itemID))))
+                end
+            end
+
+            if classID == Enum.ItemClass.Consumable and subClassID == POTION and link and CaerdonFoodDrink.ClassifyPotion then
+                local potion = CaerdonFoodDrink:ClassifyPotion(itemID, link)
+                if potion then
+                    counts.potions = counts.potions + 1
+                    Example("potion", ("\"%s\" is %s, %s, by the use spell \"%s\""):format(tostring(potion.text),
+                        tostring(potion.kind), tostring(potion.amount), tostring(potion.spellName)))
                 end
             end
 
@@ -1892,6 +2941,7 @@ T.Contract({
         c:Note("durabilityExamples", examples.durability)
         c:Note("foodExamples", examples.food)
         c:Note("notReadExamples", examples.notRead)
+        c:Note("potionExamples", examples.potion)
         if counts.skillLines + counts.bags + counts.durabilityLines == 0 then
             return "info", "nothing here is written from a format string the addon reads back"
         end

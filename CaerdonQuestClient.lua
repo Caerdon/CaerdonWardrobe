@@ -11,6 +11,15 @@
 -- QUEST_DATA_LOAD_RESULT with the quest's ID. Until then the caller judges from the quest
 -- data, and when the answers are in it is told which quests they were for (OnAnswers).
 --
+-- With the data it also has the quest's objectives, and with them how many of an item the
+-- quest takes (GetObjectives).
+--
+-- A request the client refuses (QUEST_DATA_LOAD_RESULT with false) is its word too: it hands
+-- over no data of a quest that is not in the game now (docs/dev-notes.md, Quest Value: it
+-- refused the raids' quests while the raids were shut, and none of the quests a toon had
+-- done). GetFacts says so with its fourth value, and a refusal is handed on as the data is
+-- (OnAnswers), so that the quest is judged again. It is kept for the session and no longer.
+--
 -- What the client does not say, with or without the data: the level a quest asks for. That
 -- stays the quest data's.
 --
@@ -22,9 +31,12 @@
 local ADDON_NAME, NS = ...
 
 local Client = {
-    -- function(questIDs): the quests whose data has come since the last call, set by the
-    -- quest module, which judges those again.
+    -- function(questIDs): the quests the client has answered for since the last call, with
+    -- their data or with a refusal, set by the quest module, which judges those again.
     OnAnswers = nil,
+    -- function(questID): one quest's answer is in, called at once and before the buttons that
+    -- wait for it are asked again, so that those are not drawn from what was judged without it.
+    BeforeRetry = nil,
 }
 NS.QuestClient = Client
 
@@ -64,7 +76,7 @@ local watchdog = false
 -- names are kept the same way, for the same reason.)
 local kept = {}
 
-local arrived = {}      -- quest IDs whose data came and were not handed on yet
+local arrived = {}      -- quest IDs that were answered for and not handed on yet
 local firstArrival = nil
 local answersTimer = false
 
@@ -104,9 +116,14 @@ local function IsSupported()
 end
 
 -- A quest has its answer, of whatever kind: the buttons whose verdict was put off for it are
--- asked again, and no others (CaerdonWardrobe:RetryWaitingFor).
+-- asked again, and no others (CaerdonWardrobe:RetryWaitingFor). Before them the plan for the
+-- Waylaid Crates, where it was made without this answer (CaerdonCrates.lua): what the quest
+-- takes of a bundle's goods comes off before the crates, and the buttons read the plan.
 local function TellWaiting(questID)
     queuedAt[questID] = nil
+    if CaerdonCrates and CaerdonCrates.OnQuestAnswered then
+        CaerdonCrates:OnQuestAnswered(questID)
+    end
     if CaerdonWardrobe and CaerdonWardrobe.RetryWaitingFor then
         CaerdonWardrobe:RetryWaitingFor("quest:" .. questID)
     end
@@ -141,6 +158,22 @@ local function HandOnAnswers()
     end
 end
 
+-- An answer is in, of either kind: the quest module is told at once, the answer joins the run
+-- that is handed on, and the buttons that wait for it are asked again.
+local function Answered(questID)
+    if Client.BeforeRetry then
+        -- One failure stays alone: the buttons that wait are asked again all the same.
+        xpcall(Client.BeforeRetry, geterrorhandler(), questID)
+    end
+    arrived[#arrived + 1] = questID
+    firstArrival = firstArrival or GetTime()
+    if not answersTimer then
+        answersTimer = true
+        C_Timer.After(ANSWERS_DELAY, HandOnAnswers)
+    end
+    TellWaiting(questID)
+end
+
 local function OnAnswer(questID, success)
     local state = requests[questID]
     if state == "sent" then
@@ -164,17 +197,11 @@ local function OnAnswer(questID, success)
     if success then
         requests[questID] = nil
         stats.came = stats.came + 1
-        arrived[#arrived + 1] = questID
-        firstArrival = firstArrival or GetTime()
-        if not answersTimer then
-            answersTimer = true
-            C_Timer.After(ANSWERS_DELAY, HandOnAnswers)
-        end
     else
         requests[questID] = "refused"
         stats.refused = stats.refused + 1
     end
-    TellWaiting(questID)
+    Answered(questID)
 
     if #queue > 0 then
         SchedulePump()
@@ -217,13 +244,7 @@ function Client:Pump()
                 -- Somebody else's request brought it meanwhile.
                 requests[questID] = nil
                 stats.already = stats.already + 1
-                TellWaiting(questID)
-                arrived[#arrived + 1] = questID
-                firstArrival = firstArrival or GetTime()
-                if not answersTimer then
-                    answersTimer = true
-                    C_Timer.After(ANSWERS_DELAY, HandOnAnswers)
-                end
+                Answered(questID)
             else
                 requests[questID] = "sent"
                 sentAt[questID] = GetTime()
@@ -257,16 +278,51 @@ local WORDS = {
     silent = "the client did not answer",
 }
 
+-- Asks the client for a quest's data, once. Returns why there is no word yet, and whether the
+-- answer is on its way and may be waited for.
+local function Ask(questID)
+    if not requests[questID] then
+        requests[questID] = "queued"
+        queuedAt[questID] = GetTime()
+        queue[#queue + 1] = questID
+        SchedulePump()
+    end
+    local state = requests[questID]
+    local waiting = (state == "queued" or state == "sent") and queuedAt[questID] ~= nil and
+        GetTime() - queuedAt[questID] < MAX_WAIT
+    return WORDS[state], waiting
+end
+
 -- What the client says of a quest that is not in the log: { level, trivial }, the level 0
 -- where it names none. nil while it has no word, and why as the second value; the quest is
 -- then asked for, once. Third value: the answer is on its way and may be waited for (for
 -- MAX_WAIT at most); false once the client has refused, was given up on, or took too long.
-function Client:GetFacts(questID)
+-- Fourth value: the client has refused the quest's data this session, which is its word that
+-- the quest is not in the game now. A request it never answered is no such word.
+--
+-- quiet: only what the client holds or said earlier, with nothing asked for, kept or counted.
+-- For a quest judged beside the verdict the icons are made from (CaerdonQuestItems.lua, the
+-- two sources compared): such a question must leave no request behind.
+function Client:GetFacts(questID, quiet)
     if type(questID) ~= "number" or questID <= 0 or not IsSupported() then
         return nil, "the client is not asked"
     end
 
     local toonLevel = UnitLevel("player") or 0
+    if quiet then
+        if HaveQuestData(questID) == true then
+            local level = C_QuestLog.GetQuestDifficultyLevel(questID)
+            return { level = type(level) == "number" and level or 0,
+                trivial = C_QuestLog.IsQuestTrivial(questID) == true, toonLevel = toonLevel }
+        end
+        local said = kept[questID]
+        if said and said.toonLevel == toonLevel then
+            return said
+        end
+        return nil, WORDS[requests[questID]] or "the client does not hold its data", false,
+            requests[questID] == "refused"
+    end
+
     if HaveQuestData(questID) == true then
         local facts = kept[questID]
         if not facts then
@@ -288,16 +344,44 @@ function Client:GetFacts(questID)
     end
 
     stats.without = stats.without + 1
-    if not requests[questID] then
-        requests[questID] = "queued"
-        queuedAt[questID] = GetTime()
-        queue[#queue + 1] = questID
-        SchedulePump()
+    local why, waiting = Ask(questID)
+    return nil, why, waiting, requests[questID] == "refused"
+end
+
+-- The level of a quest whose data the client holds, for showing it (the tooltip's quest
+-- lines): nothing is asked for, kept or counted. A quest in the log always has its data. nil
+-- where the client holds none.
+function Client:GetLevelHeld(questID)
+    if type(questID) ~= "number" or questID <= 0 or not IsSupported() or HaveQuestData(questID) ~= true then
+        return nil
     end
-    local state = requests[questID]
-    local waiting = (state == "queued" or state == "sent") and queuedAt[questID] ~= nil and
-        GetTime() - queuedAt[questID] < MAX_WAIT
-    return nil, WORDS[state], waiting
+    local level = C_QuestLog.GetQuestDifficultyLevel(questID)
+    return type(level) == "number" and level > 0 and level or nil
+end
+
+-- The objectives the client has for a quest, in the log or not: the list
+-- C_QuestLog.GetQuestObjectives gives, each with its type, its text and how many it asks for
+-- (numRequired). Both clients give it for a quest that is not in the log once they hold the
+-- quest's data (retail 12.1.5.70961, WoW Forever 1.60.1.71309: "0/2 Elixir of Minor Defense",
+-- 2, for quest 1581). nil while the client does not hold the data, and why as the second
+-- value; with mayAsk the quest is then asked for, once, and the third value says whether the
+-- answer is on its way and may be waited for, as for GetFacts.
+function Client:GetObjectives(questID, mayAsk)
+    if type(questID) ~= "number" or questID <= 0 or not IsSupported() or
+        type(C_QuestLog.GetQuestObjectives) ~= "function" then
+        return nil, "the client is not asked"
+    end
+    if HaveQuestData(questID) == true then
+        local objectives = C_QuestLog.GetQuestObjectives(questID)
+        if type(objectives) == "table" then
+            return objectives
+        end
+        return nil, "the client names no objectives for it"
+    end
+    if not mayAsk then
+        return nil, WORDS[requests[questID]] or "the client does not hold its data"
+    end
+    return nil, Ask(questID)
 end
 
 -- With the quest module's caches: the counts of one refresh start over. What the client said
@@ -306,11 +390,17 @@ function Client:InvalidateCaches()
     stats.withData, stats.fromMemory, stats.without = 0, 0, 0
 end
 
--- Forgets what the client said this session. Nothing in play calls it; the test addon's
+-- Forgets what the client said this session, its refusals included: a quest it refused is
+-- asked for again. Nothing in play calls it; the test addon's
 -- recorder does, since a replay starts a session of its own (docs/dev-notes.md, Offline
 -- Harness).
 function Client:Forget()
     wipe(kept)
+    for questID, state in pairs(requests) do
+        if state == "refused" then
+            requests[questID] = nil
+        end
+    end
 end
 
 -- For the Debug Frame export.

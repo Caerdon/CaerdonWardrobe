@@ -100,7 +100,12 @@ return function(H, S)
         game:Set("GetSpecializationInfoForClassID", function(_, index)
             return 100 + index, SPECS[index], "", 9000 + index
         end)
-        game:Set("C_SpecializationInfo.GetNumSpecializationsForClassID", function() return #SPECS end)
+        game:Set("C_SpecializationInfo.GetNumSpecializationsForClassID", function()
+            if world.specCount == "none" then
+                return nil
+            end
+            return world.specCount or #SPECS
+        end)
         game:Set("Settings.RegisterCanvasLayoutSubcategory", function() return {}, {} end)
         game:Set("SettingsRegistrar.AddRegistrant", function(_, registrant)
             world.registrants[#world.registrants + 1] = registrant
@@ -143,6 +148,29 @@ return function(H, S)
         client:LoadAddonFile("CaerdonWardrobe", H.addonDir, "config/Config.lua", namespace)
         client:LoadAddonFile("CaerdonWardrobe", H.addonDir, "config/ConfigPanel.lua", namespace)
         client:LoadAddonFile("CaerdonWardrobe", H.addonDir, "config/Icons.lua", namespace)
+        -- The arrows for other gear, out of the box: by the class's number of specs, whatever
+        -- tree functions the client has (retail has those since 12.1.7). A class with one is
+        -- WoW Forever's (a Forever client answers 1); no number leaves it to the functions.
+        local traits = client.env.C_Traits
+        local hadTraits = traits ~= nil
+        if not traits then
+            traits = {}
+            rawset(client.env, "C_Traits", traits)
+        end
+        local treeGroups = traits.GetGroupDisplayInfoByTreeID
+        rawset(traits, "GetGroupDisplayInfoByTreeID", function() return nil end)
+        Equal(namespace:GetDefaultConfig().Icon.ShowOtherSpecUpgrades, false, "default: off for a class with specs")
+        world.specCount = 1
+        Equal(namespace:GetDefaultConfig().Icon.ShowOtherSpecUpgrades, true, "default: on for a class with one")
+        world.specCount = "none"
+        Equal(namespace:GetDefaultConfig().Icon.ShowOtherSpecUpgrades, true, "default: no number, by the tree functions")
+        rawset(traits, "GetGroupDisplayInfoByTreeID", nil)
+        Equal(namespace:GetDefaultConfig().Icon.ShowOtherSpecUpgrades, false, "default: no number and no trees, off")
+        rawset(traits, "GetGroupDisplayInfoByTreeID", treeGroups)
+        if not hadTraits then
+            rawset(client.env, "C_Traits", nil)
+        end
+        world.specCount = nil
         rawset(client.env, "CaerdonWardrobeConfig", H.DeepCopy(namespace:GetDefaultConfig()))
         client:Fire("ADDON_LOADED", "CaerdonWardrobe")
         client:Fire("VARIABLES_LOADED")
@@ -377,6 +405,32 @@ return function(H, S)
     -- of the icon its line explains, and each writes to the tooltip's own settings. The upgrade
     -- lines' switch is its own: it can be changed while the arrow is off.
     do
+        -- The mail icon on a quest's item of a faction the toon is not working on: a switch
+        -- of its own in the mail icon's block, on as the settings start, and given to
+        -- settings saved before it was there.
+        local sendQuestItems = env.CaerdonWardrobeshowQuestItemsForOtherToons
+        Check(sendQuestItems ~= nil and sendQuestItems:GetChecked() == true and sendQuestItems:IsEnabled() == true,
+            "quest items for other toons: the switch is on the Icons page, on and usable")
+        Equal(env.CaerdonWardrobeConfig.Icon.ShowQuestItemsForOtherToons, true,
+            "quest items for other toons: on in the settings as they start")
+    end
+    do
+        -- The plain price rows: off as the settings start, and not to be changed while
+        -- another addon's own price lines are on, asked each time the page opens.
+        local prices = env.CaerdonWardrobeshowPricesInTooltip
+        Check(prices ~= nil and prices:GetChecked() == false and prices:IsEnabled() == true,
+            "price rows: the switch is on the Icons page, off and usable")
+        Equal(env.CaerdonWardrobeConfig.Tooltip.ShowPrices, false, "price rows: off in the settings as they start")
+        rawset(env, "DaylightUI", { API = { major = 1 }, AuctionPrices = {
+            Item = function() return nil end,
+            Shown = function() return nil, nil, true end,
+        } })
+        world.page.OnRefresh()
+        Equal(prices:IsEnabled(), false, "price rows: with Daylight UI's own price lines on the switch cannot be changed")
+        rawset(env, "DaylightUI", nil)
+        world.page.OnRefresh()
+        Equal(prices:IsEnabled(), true, "price rows: and can again once they are off")
+
         local lines, learners = env.CaerdonWardrobeshowLoadoutUpgrades, env.CaerdonWardrobeshowRecipeLearners
         Check(lines ~= nil and learners ~= nil, "tooltip lines: both switches are on the Icons page")
         Equal(lines and lines:GetChecked(), true, "tooltip lines: the upgrade lines are on as the settings start")
@@ -541,7 +595,7 @@ return function(H, S)
     Equal(RowsShown(), 2, "choice: the spec whose scale the set was given is no longer listed by itself")
     Equal(scrollChild:GetHeight(), emptyHeight + 2 * ROW, "choice: and the page is a row shorter")
     Check(Tick("Arena"):IsEnabled() == true and Ticked("Arena") == true, "its own switch: a set with a scale of its own has one, on")
-    Check(Says(Hover(world, Tick("Arena")), "Show upgrades for this gear set, in red, while you wear another.") and
+    Check(Says(Hover(world, Tick("Arena")), "Show upgrades for this gear set while you wear another, with the arrow for another spec or gear set.") and
         Says(Hover(world, Tick("Arena")), "Kept for this character only."), "its own switch: which says what it does")
     Equal(equipment:IsGearSetWanted(41), true, "its own switch: and the equipment code takes the set as wanted")
     Click(world, Tick("Arena"), false)

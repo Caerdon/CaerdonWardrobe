@@ -442,6 +442,13 @@ end
 -- classic-era content. It reports WOW_PROJECT_ID 18 and interface 16001.
 local WOW_PROJECT_FOREVER_ID = WOW_PROJECT_CAMELOT or 18
 
+-- Whether a sale to a vendor teaches a piece's look, whatever the toon's class. A rule of
+-- the game server's that no API tells: seen on WoW Forever (notes: Transmog on Forever), and
+-- taken for true nowhere else.
+function CaerdonAPIMixin:IsLookLearnedBySale()
+    return self:IsForeverClient()
+end
+
 function CaerdonAPIMixin:IsForeverClient()
     if WOW_PROJECT_ID == WOW_PROJECT_FOREVER_ID then
         return true
@@ -516,7 +523,9 @@ end
 -- Not safe against one case: a toon made since, with the name of an older toon on another
 -- realm that is the only one of that name in the saved data. That realm's records are then
 -- taken for this server's.
-local function TakeOverRealmData(key, toon)
+-- toon: the name the old records are under, which is the first; full: what the toon is filed
+-- under now where that is more (both names), for what was filed under "" since.
+local function TakeOverRealmData(key, toon, full)
     local report = { toons = 0, fromEmpty = false, candidates = 0 }
     local oldKeys = {}
     for _, name in ipairs(REALM_TABLES) do
@@ -539,6 +548,14 @@ local function TakeOverRealmData(key, toon)
                 Adopt(saved, key, toon, unnamed[toon])
                 unnamed[toon] = nil
                 if next(unnamed) == nil then
+                    saved[""] = nil
+                end
+                report.fromEmpty = true
+            end
+            if full and full ~= toon and type(saved[""]) == "table" and type(saved[""][full]) == "table" then
+                Adopt(saved, key, full, saved[""][full])
+                saved[""][full] = nil
+                if next(saved[""]) == nil then
                     saved[""] = nil
                 end
                 report.fromEmpty = true
@@ -581,11 +598,12 @@ function CaerdonAPIMixin:GetRealmKey()
     end
     local key = "server " .. server
     local from = "the server number in the toon's GUID (the client gives no realm name)"
-    local toon = UnitName("player")
+    local toon, second = UnitName("player")
     if toon and toon ~= UNKNOWNOBJECT then
         -- Kept from here on, and what was saved before is taken over, once.
         realmKey, realmKeyFrom = key, from
-        local ok, report = pcall(TakeOverRealmData, key, toon)
+        local full = type(second) == "string" and second ~= "" and (toon .. " " .. second) or nil
+        local ok, report = pcall(TakeOverRealmData, key, toon, full)
         realmTakeOver = ok and report or { problem = tostring(report) }
     end
     return key, from
@@ -594,6 +612,96 @@ end
 -- For the export: what the realm key's first use took over this session, or nil.
 function CaerdonAPIMixin:GetRealmTakeOver()
     return realmTakeOver
+end
+
+-- The name a toon's saved data is filed under, below the realm's key.
+--
+-- On WoW Forever a toon has two names, and UnitName returns both (on retail the second value
+-- is a realm, and nil for the toon that is played). The first alone names no toon there: two
+-- toons of an account may share it, and the game refuses it as a mail's recipient. So where
+-- the client gives the played toon a second name the key is both, with a space between; with
+-- one name it is that name, as it always was. The space is written here and not read from
+-- the client's separator: a key must not change with a constant.
+--
+-- Everything was filed under the first name alone before. What a toon finds under its first
+-- name the first time it is filed under both is taken over (TakeOverToonName): of two toons
+-- of one first name, the first to be played keeps what both had written there.
+local TOON_TABLES = {
+    "CaerdonProfessionData",
+    "CaerdonRecipeData",
+    "CaerdonRefreshData",
+    "CaerdonLearnerData",
+    "CaerdonLedgerData",
+    "CaerdonToonData",
+}
+local TOON_KEY_SEPARATOR = " " -- GetRealmKey above writes the same
+local toonTakeOver, toonTakeOverFor
+
+-- Every saved table that is filed by realm and toon. A new table of that kind belongs in the
+-- list: forgetting a toon walks it, and so does the take-over of a toon's name.
+function CaerdonAPIMixin:GetToonTables()
+    return TOON_TABLES
+end
+
+-- A toon's key in its two parts: the first name, and the second or nil.
+function CaerdonAPIMixin:SplitToonKey(key)
+    if type(key) ~= "string" then
+        return nil, nil
+    end
+    local first, second = key:match("^(%S+)%s+(.+)$")
+    if first then
+        return first, second
+    end
+    return key, nil
+end
+
+local function TakeOverToonName(realm, first, key)
+    local report = { from = first, tables = 0 }
+    for _, name in ipairs(TOON_TABLES) do
+        local saved = _G[name]
+        local records = type(saved) == "table" and saved[realm] or nil
+        if type(records) == "table" and type(records[first]) == "table" then
+            Adopt(saved, realm, key, records[first])
+            records[first] = nil
+            report.tables = report.tables + 1
+        end
+    end
+    return report
+end
+
+-- Returns the key and where it is from; nil while the client has no name for the toon.
+function CaerdonAPIMixin:GetToonKey()
+    local first, second = UnitName("player")
+    if type(first) ~= "string" or first == "" or first == UNKNOWNOBJECT then
+        return nil, "the client has no name for the toon yet"
+    end
+    if type(second) ~= "string" or second == "" then
+        return first, "the toon's name"
+    end
+    local key = first .. TOON_KEY_SEPARATOR .. second
+    if toonTakeOverFor ~= key then
+        -- Under the realm's key, which has by then taken in what was filed elsewhere under
+        -- the first name. Once a session from the login on; before it on every call, since
+        -- the saved tables may not be in yet (it is cheap, and moves nothing twice).
+        local realm = self:GetRealmKey()
+        if realm then
+            local ok, report = pcall(TakeOverToonName, realm, first, key)
+            if not ok then
+                toonTakeOver = { problem = tostring(report) }
+            elseif report.tables > 0 or not toonTakeOver then
+                toonTakeOver = report
+            end
+            if not IsLoggedIn or IsLoggedIn() then
+                toonTakeOverFor = key
+            end
+        end
+    end
+    return key, "the toon's two names"
+end
+
+-- For the export: what the toon key's first use took over this session, or nil.
+function CaerdonAPIMixin:GetToonTakeOver()
+    return toonTakeOver
 end
 
 function CaerdonAPIMixin:GetClientFlavor()
@@ -618,6 +726,19 @@ local function ResolveSpecFunction(name)
     if type(globalFunc) == "function" then
         return globalFunc
     end
+end
+
+-- How many specializations the toon's class has: retail's three or four, and on WoW Forever 1
+-- (a Forever client, 1.60.1: its one is the class itself, with the class's name). nil where
+-- the client does not say.
+function CaerdonAPIMixin:GetNumClassSpecializations()
+    local countSpecs = ResolveSpecFunction("GetNumSpecializationsForClassID")
+    local classID = select(3, UnitClass("player"))
+    if not countSpecs or type(classID) ~= "number" then
+        return nil
+    end
+    local count = countSpecs(classID)
+    return type(count) == "number" and count or nil
 end
 
 -- Returns the player's active specialization index, or nil when the client has no
@@ -682,8 +803,9 @@ end
 -- into three groups (hunter: Beast Mastery / Marksmanship / Survival), which Blizzard's
 -- talent pane draws left to right with the points spent in each (Camelot
 -- ClassTalentsFrameMixin:RefreshTreeHeaders). The tree holding the most points is the
--- closest thing the toon has to a spec. Retail has neither C_Traits.GetGroupDisplayInfoByTreeID
--- nor GetGroupCurrencyInfo, so everything here returns nil there.
+-- closest thing the toon has to a spec. Retail has had C_Traits.GetGroupDisplayInfoByTreeID and
+-- GetGroupCurrencyInfo since 12.1.7, but its trees are not split into groups that way (a
+-- retail export: "talent tree has no groups"), so everything here returns nil there too.
 local TALENT_TREE_RETRY_SECONDS = 5
 local talentTreeCache        -- { trees = {...} or nil, reason = string or nil, time = number }
 

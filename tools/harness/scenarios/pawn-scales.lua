@@ -242,6 +242,7 @@ return function(H, S)
     local function Tip()
         local tip = { lines = {}, shows = 0, scripts = {}, shown = false }
         function tip:AddLine(line) self.lines[#self.lines + 1] = line end
+        function tip:AddDoubleLine(left, right) self.lines[#self.lines + 1] = left .. " >> " .. right end
         function tip:NumLines() return #self.lines end
         function tip:Show()
             self.shows = self.shows + 1
@@ -297,6 +298,11 @@ return function(H, S)
                 world.onItemData()
             end
             local id = tonumber(link:match("item:(%d+)"))
+            -- world.noData: item ID -> true for a piece Pawn keeps nothing for, as it does for
+            -- one whose tooltip it read no stat from.
+            if world.noData and world.noData[id] then
+                return nil
+            end
             return { Link = link, UnenchantedStats = not (world.unread and world.unread[id]) and {} or nil }
         end)
         -- Pawn's armor rule (world.wrongArmor: item ID -> true for armor that is not the class's).
@@ -350,6 +356,9 @@ return function(H, S)
                 worn and worn[1] or nil, worn and worn[2] or nil
         end)
         game:Set("PawnGetItemDataForInventorySlot", function(slot)
+            if world.worn[slot] and world.noData and world.noData[world.worn[slot]] then
+                return nil, true
+            end
             if world.worn[slot] then
                 return { Link = game.Link(world.worn[slot]) }, true
             end
@@ -507,6 +516,12 @@ return function(H, S)
             self.lines[#self.lines + 1] = line
             self.colour = string.format("%.2f %.2f %.2f", r, g, b)
         end
+        -- A row with two sides, written here as "left >> right".
+        function tooltip:AddDoubleLine(left, right, r, g, b, rightR, rightG, rightB)
+            self.lines[#self.lines + 1] = left .. " >> " .. right
+            self.colour = string.format("%.2f %.2f %.2f", r, g, b)
+            self.rightColour = string.format("%.2f %.2f %.2f", rightR, rightG, rightB)
+        end
         world.namespace.Tooltip:AddLoadoutUpgrades(tooltip, world.env.CaerdonItem:CreateFromItemID(itemID or 940001))
         return table.concat(tooltip.lines, " | "), tooltip.colour
     end
@@ -515,7 +530,7 @@ return function(H, S)
     -- worn: the line for what is worn, in the yellow of its arrow.
     local function Line(colour, icon, name, gain, worn)
         return "|cff" .. colour .. (icon and ("|T" .. icon .. ":0|t ") or "") .. name ..
-            ":|r  |TInterface\\Buttons\\JumpUpArrow:0:0:0:0:32:32:0:32:0:32:" ..
+            "|r >> |TInterface\\Buttons\\JumpUpArrow:0:0:0:0:32:32:0:32:0:32:" ..
             (worn and "255:255:0|t|cffffff00" or "255:89:89|t|cffff5959") .. gain .. "|r"
     end
 
@@ -1203,9 +1218,9 @@ return function(H, S)
     world.scales[FERAL].Color = "ff7d0a"
     info = Info(world, { FERAL, GUARDIAN }, { FERAL })
     local lines, colour = TooltipLines(world)
-    Equal(lines, "|cffff7d0a|T132117:0|t Cat:|r  " ..
+    Equal(lines, "|cffff7d0a|T132117:0|t Cat|r >> " ..
         "|TInterface\\Buttons\\JumpUpArrow:0:0:0:0:32:32:0:32:0:32:255:89:89|t|cffff5959+50% upgrade|r",
-        "tooltip: the set's icon and name, the button's arrow and the gain")
+        "tooltip: a row with two sides: the set's icon and name, and the button's arrow and the gain")
     Equal(colour, "1.00 1.00 1.00", "tooltip: the colours are in the line's own text")
     Equal(TooltipLines(world, 940003), "", "tooltip: nothing on the set's own piece")
     -- A set the client names no icon for, and a scale with no colour of its own in Pawn.
@@ -1278,6 +1293,7 @@ return function(H, S)
     -- (Guardian here). Another class's scale is Pawn's alone.
     local shown = { lines = {} }
     function shown:AddLine(line) self.lines[#self.lines + 1] = line end
+    function shown:AddDoubleLine(left, right) self.lines[#self.lines + 1] = left .. " >> " .. right end
     local tooltipFeature = world.namespace.Tooltip
     local piece = world.env.CaerdonItem:CreateFromItemID(940001)
     local pawnInfo = { { ScaleName = FERAL, PercentUpgrade = 5 }, { ScaleName = GUARDIAN, PercentUpgrade = 0.1 },
@@ -1329,6 +1345,7 @@ return function(H, S)
         local reward = { lines = {} }
         holder.Tooltip = reward
         function reward:AddLine(line) self.lines[#self.lines + 1] = line end
+        function reward:AddDoubleLine(left, right) self.lines[#self.lines + 1] = left .. " >> " .. right end
         function reward:GetParent() return holder end
         function reward:GetName() return "SomeAddonTooltipTooltip" end
         tooltipFeature:OweUpgradeLines(reward, piece)
@@ -1347,6 +1364,7 @@ return function(H, S)
         -- A tooltip that is set into nothing is left for Pawn however often Pawn stays away.
         local plain = { lines = {} }
         function plain:AddLine(line) self.lines[#self.lines + 1] = line end
+        function plain:AddDoubleLine(left, right) self.lines[#self.lines + 1] = left .. " >> " .. right end
         function plain:GetName() return "SomeOtherTooltip" end
         tooltipFeature:OweUpgradeLines(plain, piece)
         tooltipFeature:OweUpgradeLines(plain, piece)
@@ -1423,6 +1441,7 @@ return function(H, S)
     -- like any other. Nothing is added to it and nothing started from it.
     local private = { lines = {} }
     function private:AddLine(line) self.lines[#self.lines + 1] = line end
+    function private:AddDoubleLine(left, right) self.lines[#self.lines + 1] = left .. " >> " .. right end
     local reads = 0
     world.onItemData = function()
         reads = reads + 1
@@ -1469,7 +1488,7 @@ return function(H, S)
         Equal(shown.lines[4], Line("8ec3e6", 134400, "Cat", "+50% upgrade"), "kept notes: the addon's line is added after them as ever")
         -- Pawn names an upgrade on the worn gear's scale and the addon calls the piece none:
         -- the addon's number stands under Pawn's note, in grey.
-        Equal(shown.lines[5], "|cff8ec3e6Guardian:|r  |cff808080-17%|r", "kept notes: the addon's number for what is worn, in grey, where Pawn says upgrade")
+        Equal(shown.lines[5], "|cff8ec3e6Guardian|r >> |cff808080-17%|r", "kept notes: the addon's number for what is worn, in grey, where Pawn says upgrade")
         -- Pawn names no upgrade on that scale: nothing to set a number against.
         tooltipFeature:OweUpgradeLines(shown, piece)
         step = PawnStep(shown, { pawnInfo[1], pawnInfo[3] })
@@ -1481,13 +1500,13 @@ return function(H, S)
         info = Info(world, { FERAL, GUARDIAN }, { FERAL })
         tooltipFeature:OweUpgradeLines(shown, piece)
         step = PawnStep(shown, pawnInfo)
-        Equal(table.concat(shown.lines, " || ", 4), "|cff8ec3e6Guardian:|r  |cff808080-17%|r || |cff8ec3e6|T134400:0|t Cat:|r  |cff808080-25%|r",
+        Equal(table.concat(shown.lines, " || ", 4), "|cff8ec3e6Guardian|r >> |cff808080-17%|r || |cff8ec3e6|T134400:0|t Cat|r >> |cff808080-25%|r",
             "kept notes: the addon's numbers for what is worn and for the gear set, in grey")
         -- With the arrows for other gear off, the gear set is not asked.
         icon.ShowOtherSpecUpgrades = false
         tooltipFeature:OweUpgradeLines(shown, piece)
         step = PawnStep(shown, pawnInfo)
-        Equal(table.concat(shown.lines, " || ", 4), "|cff8ec3e6Guardian:|r  |cff808080-17%|r", "kept notes: with the arrows for other gear off, the worn gear's number alone")
+        Equal(table.concat(shown.lines, " || ", 4), "|cff8ec3e6Guardian|r >> |cff808080-17%|r", "kept notes: with the arrows for other gear off, the worn gear's number alone")
         icon.ShowOtherSpecUpgrades = true
         world.scaleValues[FERAL][940003] = 20
         PawnChanged(world)
@@ -1725,6 +1744,7 @@ return function(H, S)
     do
         local shown = { lines = {} }
         function shown:AddLine(line) self.lines[#self.lines + 1] = line end
+        function shown:AddDoubleLine(left, right) self.lines[#self.lines + 1] = left .. " >> " .. right end
         local piece = world.env.CaerdonItem:CreateFromItemID(940001)
         local pawnInfo = { { ScaleName = FERAL, PercentUpgrade = 5 } }
         world.env.PawnCommon.ShowUpgradesOnTooltips = true
@@ -2107,6 +2127,7 @@ return function(H, S)
             do
                 local shown = { lines = {} }
                 function shown:AddLine(line) self.lines[#self.lines + 1] = line end
+                function shown:AddDoubleLine(left, right) self.lines[#self.lines + 1] = left .. " >> " .. right end
                 world.pawnStep = nil
                 feature:OweUpgradeLines(shown, Piece(CARRIED_MACE))
                 world.env.PawnAddValuesToTooltip(shown, "values", { { ScaleName = OFFHAND, PercentUpgrade = 0.3 },
@@ -2131,6 +2152,7 @@ return function(H, S)
             do
                 local shown = { lines = {} }
                 function shown:AddLine(line) self.lines[#self.lines + 1] = line end
+                function shown:AddDoubleLine(left, right) self.lines[#self.lines + 1] = left .. " >> " .. right end
                 local best, second = { [OFFHAND] = true, [OWN] = true }, { [OFFHAND] = true, [OWN] = true }
                 local function Marks(visible, id)
                     info, item = Info(world, visible, {}, id)
@@ -2403,6 +2425,7 @@ return function(H, S)
         local function PawnTold(id, names)
             local shown, given = { lines = {} }, {}
             function shown:AddLine(line) self.lines[#self.lines + 1] = line end
+            function shown:AddDoubleLine(left, right) self.lines[#self.lines + 1] = left .. " >> " .. right end
             for _, name in ipairs(names) do
                 given[#given + 1] = { ScaleName = name, PercentUpgrade = 0.4 }
             end
@@ -2610,6 +2633,7 @@ return function(H, S)
     do
         local shown = { lines = {} }
         function shown:AddLine(line) self.lines[#self.lines + 1] = line end
+        function shown:AddDoubleLine(left, right) self.lines[#self.lines + 1] = left .. " >> " .. right end
         local feature = world.namespace.Tooltip
         local piece = world.env.CaerdonItem:CreateFromItemID(940001)
         local pawnInfo = { { ScaleName = GUARDIAN, PercentUpgrade = 1.5 } }
@@ -2692,6 +2716,49 @@ return function(H, S)
         PawnChanged(world)
         step = Shown({ GUARDIAN }, { GUARDIAN })
         Equal(shown.lines[1], Line("8ec3e6", nil, "Guardian", "+150% upgrade", true), "empty: and with its value back the line is too")
+        -- A worn piece with no stats: Pawn keeps no data for it, and the client names no stat
+        -- for it. It is there and counts for nothing, so the piece is the upgrade, by the
+        -- addon's own comparison and whatever Pawn says, with no percentage to give.
+        world.noData = { [940002] = true }
+        PawnChanged(world)
+        step = Shown({ GUARDIAN }, {})
+        Equal(info.pawnIdentifiedUpgrade, true, "no stats: a piece over a worn one with no stats has the yellow arrow")
+        Equal(info.isUpgrade, true, "no stats: and is an upgrade")
+        Check(#shown.lines == 1 and shown.lines[1] == Line("8ec3e6", nil, "Guardian", "upgrade", true) and step.scales == "",
+            "no stats: its line says so, with no percentage: " .. table.concat(shown.lines, " | "))
+        local noStatsList = world.env.CaerdonEquipment:GetLoadoutUpgradeList(piece)
+        Check(noStatsList ~= nil and noStatsList[1].emptySlot ~= true and noStatsList[1].percent == nil and
+            noStatsList[1].worn == true, "no stats: the entry is not one for an empty slot")
+        local noStatsSaid = tostring(world.env.CaerdonEquipment:GetWornVerdictDescription(piece))
+        Check(noStatsSaid:find("an upgrade, Druid: Guardian: 30.00 vs 0.00 equipped", 1, true) ~= nil and
+            noStatsSaid:find("the piece in slot 5 has no stats", 1, true) ~= nil, "no stats: the export says why: " .. noStatsSaid)
+        local noStatsGains = world.env.CaerdonEquipment:GetReplacementGains(piece, world.env.CaerdonItem:CreateFromItemID(940002))
+        Check(noStatsGains ~= nil and noStatsGains[1].upgrade == true and noStatsGains[1].percent == nil,
+            "no stats: the comparison has its line too")
+        -- A piece the scale gives nothing is no upgrade over it either.
+        world.scaleValues[GUARDIAN][940001] = 0
+        PawnChanged(world)
+        step = Shown({ GUARDIAN }, {})
+        Equal(info.pawnIdentifiedUpgrade, false, "no stats: a piece the scale gives nothing is no upgrade over it")
+        world.scaleValues[GUARDIAN][940001] = 30
+        -- The client names a stat for the worn piece and Pawn has no data for it: not read
+        -- yet, which is no verdict, and Pawn's note stays.
+        local statsOf = world.env.C_Item.GetItemStats
+        world.env.C_Item.GetItemStats = function(link)
+            if tonumber(tostring(link):match("item:(%d+)")) == 940002 then
+                return { ITEM_MOD_STAMINA_SHORT = 11 }
+            end
+            return statsOf(link)
+        end
+        PawnChanged(world)
+        step = Shown({ GUARDIAN }, { GUARDIAN })
+        Check(#shown.lines == 1 and shown.lines[1] == "pawn: " .. GUARDIAN and step.scales == GUARDIAN,
+            "no stats: a worn piece with stats that Pawn has not read has no verdict (" .. tostring(shown.lines[1]) .. ")")
+        world.env.C_Item.GetItemStats = statsOf
+        world.noData = nil
+        PawnChanged(world)
+        step = Shown({ GUARDIAN }, { GUARDIAN })
+        Equal(shown.lines[1], Line("8ec3e6", nil, "Guardian", "+150% upgrade", true), "no stats: with Pawn's data back the line is as it was")
         -- The same link standing for a piece of another level (an auction row by item key):
         -- nothing is scored off it.
         Check(world.env.CaerdonEquipment:GetLoadoutUpgradeList(piece) ~= nil, "row: the piece itself has its line")
@@ -3379,6 +3446,7 @@ return function(H, S)
                     local function Told(id, pawnInfo)
                         local shown = { lines = {} }
                         function shown:AddLine(line) self.lines[#self.lines + 1] = line end
+                        function shown:AddDoubleLine(left, right) self.lines[#self.lines + 1] = left .. " >> " .. right end
                         world.pawnStep = nil
                         tooltips:OweUpgradeLines(shown, world.env.CaerdonItem:CreateFromItemID(id))
                         world.env.PawnAddValuesToTooltip(shown, "values", pawnInfo)
@@ -3397,7 +3465,7 @@ return function(H, S)
                     world.env.CaerdonWardrobeConfig.Tooltip.KeepPawnUpgradeNotes = true
                     told, lines = Told(940212, { { ScaleName = FERAL, PercentUpgrade = 0.52 }, { ScaleName = MAGE, PercentUpgrade = 0.1 } })
                     Equal(told, FERAL .. " " .. MAGE, "pvp note, kept: Pawn is told of both")
-                    Equal(lines[3], "|cff8ec3e6|T134400:0|t Arena:|r  |cff808080-11%|r  |cff808080(at PvP levels)|r",
+                    Equal(lines[3], "|cff8ec3e6|T134400:0|t Arena|r >> |cff808080-11%|r  |cff808080(at PvP levels)|r",
                         "pvp note, kept: the addon's number at PVP levels, in grey, and it says so")
                     Equal(#lines, 3, "pvp note, kept: and nothing else")
                     world.env.CaerdonWardrobeConfig.Tooltip.KeepPawnUpgradeNotes = false
@@ -3422,6 +3490,7 @@ return function(H, S)
                     local function Lines(id, pawnInfo)
                         local shown = { lines = {} }
                         function shown:AddLine(line) self.lines[#self.lines + 1] = line end
+                        function shown:AddDoubleLine(left, right) self.lines[#self.lines + 1] = left .. " >> " .. right end
                         world.pawnStep = nil
                         tooltips:OweUpgradeLines(shown, world.env.CaerdonItem:CreateFromItemID(id))
                         world.env.PawnAddValuesToTooltip(shown, "values", pawnInfo)
@@ -3441,7 +3510,7 @@ return function(H, S)
                     local YELLOW = "|TInterface\\Buttons\\JumpUpArrow:0:0:0:0:32:32:0:32:0:32:255:255:0|t|cffffff00"
                     local RED = "|TInterface\\Buttons\\JumpUpArrow:0:0:0:0:32:32:0:32:0:32:255:89:89|t|cffff5959"
                     local AT_PVP = "  |cff808080(at PvP levels)|r"
-                    local BEAR, ARENA = "|cff8ec3e6|T132276:0|t Bear:|r  ", "|cff8ec3e6|T134400:0|t Arena:|r  "
+                    local BEAR, ARENA = "|cff8ec3e6|T132276:0|t Bear|r >> ", "|cff8ec3e6|T134400:0|t Arena|r >> "
                     local PAWN = { { ScaleName = GUARDIAN, PercentUpgrade = 0.52 } }
                     -- A piece for the open world (76): none over the worn piece at its floor,
                     -- one for Bear's own piece at its own level.
@@ -3480,6 +3549,7 @@ return function(H, S)
                             "one scale, the marked set worn: the scale the worn gear is judged on is one the addon judges")
                         local shown = { lines = {} }
                         function shown:AddLine(line) self.lines[#self.lines + 1] = line end
+                        function shown:AddDoubleLine(left, right) self.lines[#self.lines + 1] = left .. " >> " .. right end
                         world.pawnStep = nil
                         tooltips:OweUpgradeLines(shown, world.env.CaerdonItem:CreateFromItemID(940211))
                         world.env.PawnAddValuesToTooltip(shown, "values", nil, { [GUARDIAN] = true, [MAGE] = true }, { [GUARDIAN] = true })
@@ -3621,6 +3691,84 @@ return function(H, S)
                 named = named or (entry.name == "Arena" and entry.worn == nil and entry.percent == 500)
             end
             Equal(named, true, "tied, trees: a tied set that is not worn is a loadout of its own")
+
+            -- Two sets saved with the same pieces are both on in full, one for each of two
+            -- trees. The gear cannot tell them apart: the leading tree's is the one worn, and a
+            -- change of tree that changes no piece changes which.
+            local TREE3 = "\"MrRobot\":DRUID4"
+            world.scales[TREE3] = { ClassID = CLASS_ID, SpecID = 4, Provider = "MrRobot", LocalizedName = "Druid: Restoration" }
+            world.scaleValues[TREE3] = { [940001] = 40, [940002] = 10 }
+            world.setWorn = { [31] = { 10, 10 }, [41] = { 10, 10 } }
+            world.setLocations[41] = {}
+            Tie({ [31] = GUARDIAN, [41] = TREE3 })
+            PawnChanged(world)
+            local function WornAs()
+                world.env.CaerdonWardrobe:RefreshItems("test")
+                local gains = equipment:GetReplacementGains(piece, wornJerkin)
+                return gains and gains[1] and (tostring(gains[1].name) .. " " .. tostring(gains[1].percent)) or "none"
+            end
+            local function PutOn(setID)
+                world.client:Fire("EQUIPMENT_SWAP_FINISHED", true, setID)
+                world.client:Tick(10)
+            end
+            Equal(WornAs(), "Bear 150", "two sets on, trees: with no set seen put on, the leading tree's is the one worn, not the first listed")
+            -- The other tree's set is scored on its scale by a tie, which is no spec's by a
+            -- number: Pawn's note and its marks for that scale, which are against the worn
+            -- gear, give way to the set all the same.
+            do
+                local hadVisible, hadOthers = world.visible, icon.ShowOtherSpecUpgrades
+                world.visible, icon.ShowOtherSpecUpgrades = { [GUARDIAN] = true, [TREE3] = true }, true
+                world.env.CaerdonWardrobe:RefreshItems("test")
+                Equal((equipment:GetPawnScalesGivenToSets() or {})[TREE3], true,
+                    "tied, trees: Pawn's note for the scale of a tied set kept beside what is worn gives way to the set")
+                Equal((equipment:GetPawnScalesGivenToSets() or {})[GUARDIAN], nil, "tied, trees: (not the worn set's own scale by this rule)")
+                Equal((equipment:GetPawnScalesJudged() or {})[TREE3], true, "tied, trees: and so do Pawn's marks for it")
+                icon.ShowOtherSpecUpgrades = false
+                world.env.CaerdonWardrobe:RefreshItems("test")
+                Equal((equipment:GetPawnScalesGivenToSets() or {})[TREE3], nil, "tied, trees: with the arrows for other gear off the note is Pawn's")
+                Equal((equipment:GetPawnScalesJudged() or {})[TREE3], nil, "tied, trees: and the marks")
+                world.visible, icon.ShowOtherSpecUpgrades = hadVisible, hadOthers
+            end
+            PutOn(31)
+            Equal(WornAs(), "Bear 150", "two sets on, trees: and it is the one put on")
+            api.GetPrimaryTalentTree = function() return 3, "Restoration", 11, 3 end
+            Equal(WornAs(), "Arena 300", "two sets on, trees: the tree changes and no piece does: the new tree's set is the one worn")
+            Check(tostring(equipment:GetActiveSetDescription()):find("\"Arena\" (on in full as the set last put on is, " ..
+                "which was put on for something else than is played now; the set last put on: 31, put on while spec or " ..
+                "tree 2 was played, now 3)", 1, true) ~= nil,
+                "two sets on, trees: with the reason in the export: " .. tostring(equipment:GetActiveSetDescription()))
+            -- The gear comes first: the new tree's set with a piece off is not the one worn.
+            world.setWorn[41] = { 10, 9 }
+            Equal(WornAs(), "Bear 150", "two sets on, trees: a set that is not on in full does not take the place of the one put on")
+            -- A piece changed by hand that neither set was saved with: as much of each is on
+            -- as of the other, and the tree still says which.
+            world.setWorn[31] = { 10, 9 }
+            Equal(WornAs(), "Arena 300", "two sets on, trees: with the same piece of both off, the leading tree's set is the one worn")
+            Check(tostring(equipment:GetActiveSetDescription()):find("\"Arena\" (as much of it is on as of the set last put on, " ..
+                "which was put on for something else than is played now; the set last put on: 31, put on while spec or " ..
+                "tree 2 was played, now 3)", 1, true) ~= nil,
+                "two sets on, trees: with the reason in the export: " .. tostring(equipment:GetActiveSetDescription()))
+            world.setWorn[41] = { 10, 8 }
+            Equal(WornAs(), "Bear 150", "two sets on, trees: with less of it on than of the one put on, it is not")
+            world.setWorn[31], world.setWorn[41] = { 10, 10 }, { 10, 10 }
+            -- A set put on while the tree leads is the player's choice, beside the tree's own.
+            PutOn(31)
+            Equal(WornAs(), "Bear 150", "two sets on, trees: a set put on while the tree leads stands beside the tree's own")
+            Check(tostring(equipment:GetActiveSetDescription()):find("\"Bear\" (the set last put on; the set last put on: 31)", 1, true) ~= nil,
+                "two sets on, trees: and the export says no more than that: " .. tostring(equipment:GetActiveSetDescription()))
+            api.GetPrimaryTalentTree = function() return 2, "Feral Combat", 11, 3 end
+            Equal(WornAs(), "Bear 150", "two sets on, trees: and back on its own tree it is that tree's")
+            -- The other tree's set put on by hand there, and then the tree changes to its own.
+            PutOn(41)
+            Equal(WornAs(), "Arena 300", "two sets on, trees: the other tree's set, put on, is the one worn")
+            api.GetPrimaryTalentTree = function() return 3, "Restoration", 11, 3 end
+            Equal(WornAs(), "Arena 300", "two sets on, trees: and stays so as its own tree leads")
+            api.GetPrimaryTalentTree = function() return 2, "Feral Combat", 11, 3 end
+            do
+                local kept = world.env.CaerdonRefreshData[TOON.realm][TOON.name]
+                kept.chosenGearSet, kept.chosenGearSetFor = nil, nil
+            end
+            world.scales[TREE3], world.scaleValues[TREE3] = nil, nil
             api.GetTalentTrees, api.GetPrimaryTalentTree = hadTrees, hadPrimary
 
             Tie(nil)
@@ -3674,6 +3822,47 @@ return function(H, S)
         world.client:Tick(10)
         step = Shown({ GUARDIAN }, { GUARDIAN })
         Equal(table.concat(shown.lines, " | "), "pawn: " .. GUARDIAN, "chosen set: the set put on stands, on in full, beside the played spec's own")
+        -- A set put on for one spec does not speak for the next. Feral is played now and its
+        -- own set is on in full beside the one put on while Guardian was: Feral's is worn.
+        world.setWorn[21] = { 10, 10 }
+        world.spec = 2
+        world.env.CaerdonWardrobe:RefreshItems("test")
+        Check(tostring(equipment:GetActiveSetDescription()):find("\"Cat\" (on in full as the set last put on is, which " ..
+            "was put on for something else than is played now; the set last put on: 41, put on while spec or tree 3 " ..
+            "was played, now 2)", 1, true) ~= nil,
+            "chosen set: put on for another spec, it gives way to the played spec's own on in full: " ..
+            tostring(equipment:GetActiveSetDescription()))
+        -- With a piece of Feral's set off, the gear says which: the set put on.
+        world.setWorn[21] = { 10, 9 }
+        world.env.CaerdonWardrobe:RefreshItems("test")
+        Check(tostring(equipment:GetActiveSetDescription()):find("\"Arena\" (the set last put on;", 1, true) ~= nil,
+            "chosen set: and stands where that spec's own is not on in full: " .. tostring(equipment:GetActiveSetDescription()))
+        -- The same piece of both changed by hand: as much of each is on, and the spec says which.
+        world.setWorn[41], world.setWorn[31] = { 10, 9 }, { 10, 8 }
+        world.env.CaerdonWardrobe:RefreshItems("test")
+        Check(tostring(equipment:GetActiveSetDescription()):find("\"Cat\" (as much of it is on as of the set last put on, which " ..
+            "was put on for something else than is played now;", 1, true) ~= nil,
+            "chosen set: with as much of the played spec's own on, that one is worn: " .. tostring(equipment:GetActiveSetDescription()))
+        -- A third set on in full is the gear's own word, before either.
+        world.setWorn[31] = { 10, 10 }
+        world.env.CaerdonWardrobe:RefreshItems("test")
+        Check(tostring(equipment:GetActiveSetDescription()):find("\"Bear\" (on in full, where the set last put on is not;", 1, true) ~= nil,
+            "chosen set: and a set on in full comes before both: " .. tostring(equipment:GetActiveSetDescription()))
+        world.setWorn[41] = { 10, 10 }
+        world.setWorn[21] = { 10, 10 }
+        world.spec = 3
+        world.env.CaerdonWardrobe:RefreshItems("test")
+        Check(tostring(equipment:GetActiveSetDescription()):find("\"Arena\" (the set last put on; the set last put on: 41)", 1, true) ~= nil,
+            "chosen set: back on the spec it was put on for, it stands again: " .. tostring(equipment:GetActiveSetDescription()))
+        -- A choice kept before what was played was kept with it: not known to be for this spec.
+        saved[TOON.realm][TOON.name].chosenGearSetFor = nil
+        world.env.CaerdonWardrobe:RefreshItems("test")
+        Check(tostring(equipment:GetActiveSetDescription()):find("\"Bear\" (on in full as the set last put on is, which " ..
+            "was put on for something else than is played now; the set last put on: 41, put on before it was noted " ..
+            "what was played, now 3)", 1, true) ~= nil,
+            "chosen set: one noted without what was played gives way to the played spec's own: " ..
+            tostring(equipment:GetActiveSetDescription()))
+        world.setWorn[21] = { 10, 9 }
         world.client:Fire("EQUIPMENT_SWAP_FINISHED", true, 31)
         world.client:Tick(10)
         world.setWorn[41], world.setWorn[31] = { 10, 2 }, { 10, 8 }
@@ -3812,7 +4001,7 @@ return function(H, S)
     -- 12 and the ring looked at 15: better than one of them, worse than the other.
     do
         local function Loss(colour, icon, name, change)
-            return "|cff" .. colour .. (icon and ("|T" .. icon .. ":0|t ") or "") .. name .. ":|r  |cff808080" .. change .. "|r"
+            return "|cff" .. colour .. (icon and ("|T" .. icon .. ":0|t ") or "") .. name .. "|r >> |cff808080" .. change .. "|r"
         end
         local feature = world.namespace.Tooltip
         local primary, beside1, beside2 = Tip(), Tip(), Tip()
@@ -4721,11 +4910,14 @@ return function(H, S)
         -- For a host addon that has a form of its own for the line: the gain behind a line as
         -- it was written, and a gain in plain words.
         do
-            local written = feature:GetReplacementGainOfLine(beside2.lines[3])
+            local left, right = beside2.lines[3]:match("^(.-) >> (.*)$")
+            local written = feature:GetReplacementGainOfLine(left, right)
             Check(type(written) == "table" and written.percent == 25 and written.upgrade == true and written.name == "Guardian",
                 "plain gain: the gain of a line, by its text as it was written")
             Equal(feature:GetReplacementGainOfLine("+5 Stamina"), nil, "plain gain: none for a line that is not the addon's")
-            Equal(feature:GetReplacementGainOfLine(beside2.lines[3] .. " "), nil, "plain gain: none for a text that is nearly one")
+            Equal(feature:GetReplacementGainOfLine(left, right .. " "), nil, "plain gain: none for a text that is nearly one")
+            Equal(feature:GetReplacementGainOfLine(left), nil, "plain gain: none for a left side alone")
+            Equal(feature:GetReplacementGainOfLine(left .. "\n" .. right), nil, "plain gain: nor for both sides as one text")
             Equal(feature:GetReplacementGainOfLine(nil), nil, "plain gain: none for no text")
             Equal(feature:GetReplacementGainOfLine({}), nil, "plain gain: none for what is no text")
             local function Plain(gain)
@@ -4856,7 +5048,7 @@ return function(H, S)
         other.BuildComparison(clientTooltip, private, other.env.CaerdonItem:CreateFromItemID(940002))
         Equal(#private.lines, 2, "no tooltip step: nothing is added while the client builds")
         clientTooltip:Update()
-        Equal(private.lines[3], "|cff8ec3e6Guardian:|r  |cff808080-17%|r", "no tooltip step: a comparison tooltip still says what the piece would do in the worn one's place")
+        Equal(private.lines[3], "|cff8ec3e6Guardian|r >> |cff808080-17%|r", "no tooltip step: a comparison tooltip still says what the piece would do in the worn one's place")
         Equal(#private.lines, 3, "no tooltip step: and nothing for the other spec, which goes by the worn gear and is not the one played")
         Equal(#other.client.errors, 0, "no tooltip step: no error reached the error handler")
     end

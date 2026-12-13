@@ -11,6 +11,10 @@
 --           (RestoreWords). The amount is the number before that word.
 --   buff:   food with an extra effect ("well fed") is only ever compared with other buff food.
 --   better: a higher required level, or the same required level and a larger restore amount.
+--   as good: the same required level and amount. Of those one is kept and the others are
+--           outdated as by a better one: the one there is most of in the bags, then one kept
+--           for the pet, then the lower item ID. Not among buff food, whose effects may
+--           differ, and not with food a vendor pays nothing for (conjured).
 --
 -- Hunters feed food to their pet. Where the client says what the pet eats (WoW Forever), the
 -- food kept for it is chosen from everything carried that it eats, raw meat included: the
@@ -30,6 +34,39 @@
 --
 -- CaerdonItemMixin:GetFoodDrinkInfo() is the entry point for callers; the Debug Frame export
 -- prints the classification and the comparison ("[Food and Drink]").
+--
+-- Healing and mana potions the toon has outgrown get the sellable icon by a rule of their own
+-- (CaerdonItemMixin:GetPotionInfo(), "[Potions]" in the export). A potion is read as food is,
+-- by its restore line, and judged against what is carried as well, with two differences:
+--
+--   kind:    only potions whose use is the same spell by name are of one kind ("Healing
+--            Potion" for every healing potion of WoW Forever, "Restore Mana" for its mana
+--            potions). Anything else in the Potions subclass whose line happens to name
+--            health or mana is of no kind any other potion is, and is left alone.
+--   pieces:  one better potion does not make a potion outgrown. Potions come a few at a time
+--            and the best are soon drunk, so a stack of a kind is kept (`pieces`), the best first:
+--            every pile of the best potion carried, then piles of the next ones, the largest
+--            first, until that many are kept. A pile after those is outgrown, so the verdict
+--            belongs to a pile in its bag slot and not to the item (two Major Healing Potions,
+--            a stack of five Superior and one more Superior: the one is outgrown). With that
+--            many better ones carried every pile of a potion is, and so is a copy that lies
+--            in no bag slot.
+--
+-- Bandages go by the potions' rule (the same entry point and the same piles), with what a
+-- bandage is in place of what a potion is:
+--
+--   kind:    the Bandages subclass, and of one kind those whose use is the same spell by name
+--            ("First Aid" on WoW Forever). One that binds to the toon is of no kind: a
+--            battleground's bandage is used in one place only, and is neither marked nor
+--            counted as a better one. Neither is one that asks for no rank of a skill:
+--            nothing then says which of two is the better.
+--   better:  the one that asks for the higher rank of its skill ("Requires First Aid (50)",
+--            read back through the client's ITEM_MIN_SKILL). Not the item level: a Wool Bandage
+--            is of item level 1 on WoW Forever, as every bandage below Runecloth is. Not the
+--            amount healed either: "Heals 161 damage over 7 sec." has no word that marks it.
+--   usable:  what the client says of the tooltip's requirement lines (`usable`), asked again
+--            after each refresh, since a rank is gained in play.
+--   pieces:  a stack of them, as for a potion.
 
 local ADDON_NAME, NS = ...
 
@@ -40,13 +77,40 @@ local HUNTER_FOOD_LEVEL_GAP = 20
 -- kind, so it is also the number below which a second kind is kept beside it.
 local PET_FOOD_PIECES = 4
 
+-- How many potions or bandages of a kind are kept, the best first: a stack, by the item's own
+-- stack size, so that a client whose stacks are larger keeps as much (WoW Forever's potions
+-- stack by 5, its bandages by 20; retail's are larger). These two are only for an item whose
+-- stack size the client does not give.
+local POTION_PIECES = 5
+local BANDAGE_PIECES = 20
+
+-- The item's stack size where the client gives one, `fallback` otherwise.
+local function StackPieces(stackCount, fallback)
+    stackCount = tonumber(stackCount)
+    if stackCount and stackCount >= 1 then
+        return stackCount
+    end
+    return fallback
+end
+
 local FOOD_DRINK_SUBCLASS = Enum.ItemConsumableSubclass and Enum.ItemConsumableSubclass.Fooddrink or 5
+local POTION_SUBCLASS = Enum.ItemConsumableSubclass and Enum.ItemConsumableSubclass.Potion or 1
+local BANDAGE_SUBCLASS = Enum.ItemConsumableSubclass and Enum.ItemConsumableSubclass.Bandage or 7
 
 -- itemID -> classification (only stored once the tooltip gave a restore line)
 local classifications = {}
--- Carried food and drink: { items = { [itemID] = classification }, signature = "...",
+-- itemID -> classification of a potion, likewise; and of a bandage
+local potionClassifications = {}
+-- itemID -> whether the toon can use a bandage now, by its tooltip. Dropped with the carried
+-- set at every refresh: a rank of the skill is gained in play.
+local usableNow = {}
+-- Carried food and drink: { items = { [itemID] = classification }, counts = { [itemID] =
+-- pieces in the bags }, signature = "...",
 -- petFood = nil or { candidates = { { itemID, count, level, bag, slot, forAnotherToon } },
--- kept = { [itemID] = true } } }
+-- kept = { [itemID] = true } },
+-- potions = { [itemID] = { potion = classification, count = pieces carried, better = pieces
+-- of better potions of its kind carried, piles = { { bag, slot, count, kept } } } },
+-- spare = { [slot key] = true } for the potion piles that are outgrown }
 local carried
 -- itemID -> true / false: what the client said the pet eats, asked while a pet was out. nil
 -- until one was. Kept while the pet is away (dismissed, dead, or the toon is mounted), so
@@ -126,9 +190,40 @@ local function FindWord(lower, words)
     return first
 end
 
-local function IsFoodDrinkItem(itemID)
+-- The item's subclass where it is a consumable, nil for anything else.
+local function ConsumableSubclass(itemID)
     local _, _, _, _, _, classID, subClassID = C_Item.GetItemInfoInstant(itemID)
-    return classID == Enum.ItemClass.Consumable and subClassID == FOOD_DRINK_SUBCLASS
+    if classID == Enum.ItemClass.Consumable then
+        return subClassID
+    end
+    return nil
+end
+
+local function IsFoodDrinkItem(itemID)
+    return ConsumableSubclass(itemID) == FOOD_DRINK_SUBCLASS
+end
+
+local function IsPotionItem(itemID)
+    return ConsumableSubclass(itemID) == POTION_SUBCLASS
+end
+
+local function IsBandageItem(itemID)
+    return ConsumableSubclass(itemID) == BANDAGE_SUBCLASS
+end
+
+-- Whether the rule for the item's sort is switched on: potions and bandages have an option
+-- each.
+local function PileRuleOn(subclass)
+    local iconConfig = CaerdonWardrobeConfig and CaerdonWardrobeConfig.Icon
+    if not iconConfig then
+        return false
+    end
+    if subclass == POTION_SUBCLASS then
+        return iconConfig.ShowOutgrownPotions and true or false
+    elseif subclass == BANDAGE_SUBCLASS then
+        return iconConfig.ShowOutgrownBandages and true or false
+    end
+    return false
 end
 
 -- Reads the restore line out of the tooltip. Returns nil while the tooltip has no such line
@@ -180,6 +275,38 @@ local function ReadRestoreLine(itemLink)
     return nil
 end
 
+-- What the item's restore line and its item info say, and the link they were asked by; nil
+-- while either is not available, and for an item whose tooltip has no restore line.
+local function ReadItem(itemID, itemLink)
+    itemLink = itemLink or select(2, C_Item.GetItemInfo(itemID))
+    if not itemLink then
+        return nil
+    end
+    local name, _, _, itemLevel, requiredLevel, _, _, _, _, _, sellPrice, _, _, _, _, _, isCraftingReagent =
+        C_Item.GetItemInfo(itemLink)
+    if not name then
+        return nil
+    end
+
+    local restore = ReadRestoreLine(itemLink)
+    if not restore then
+        return nil
+    end
+
+    return {
+        itemID = itemID,
+        name = name,
+        kind = restore.kind,
+        amount = restore.amount,
+        isBuff = restore.isBuff,
+        text = restore.text,
+        requiredLevel = requiredLevel or 0,
+        itemLevel = itemLevel or 0,
+        sellPrice = tonumber(sellPrice) or 0,
+        isCraftingReagent = isCraftingReagent == true
+    }, itemLink
+end
+
 -- kind / amount / isBuff / requiredLevel / itemLevel for a food or drink item; nil for anything
 -- else or while its tooltip is not available.
 function CaerdonFoodDrink:Classify(itemID, itemLink)
@@ -194,34 +321,304 @@ function CaerdonFoodDrink:Classify(itemID, itemLink)
         return nil
     end
 
+    local classification = ReadItem(itemID, itemLink)
+    if not classification then
+        return nil
+    end
+    classifications[itemID] = classification
+    return classification
+end
+
+-- The rank of a skill a requirement line asks for, "Requires First Aid (50)": the line read
+-- back through the client's own ITEM_MIN_SKILL (NS.FormatPattern). The skill's name and the
+-- rank, nil for a line of another format.
+local skillMatcher
+local function ReadSkillRank(text)
+    if skillMatcher == nil then
+        skillMatcher = NS.FormatPattern and NS.FormatPattern.Compile(ITEM_MIN_SKILL, { anywhere = true }) or false
+    end
+    if not skillMatcher or type(text) ~= "string" then
+        return nil
+    end
+    local name, rank = skillMatcher:Match(text)
+    return name, tonumber(rank)
+end
+
+-- A bandage: kind "bandage", the rank of the skill it asks for as its amount (what orders
+-- one bandage against another), its use spell's name and the family it is compared within.
+-- nil while its item info or its tooltip is not there. One that binds to the toon has no
+-- family and is compared with nothing, and neither has one whose tooltip asks for no rank.
+local function ReadBandage(itemID, itemLink)
     itemLink = itemLink or select(2, C_Item.GetItemInfo(itemID))
     if not itemLink then
         return nil
     end
-    local name, _, _, itemLevel, requiredLevel, _, _, _, _, _, _, _, _, _, _, _, isCraftingReagent =
+    local name, _, _, itemLevel, requiredLevel, _, _, stackCount, _, _, _, _, _, bindType, _, _, isCraftingReagent =
         C_Item.GetItemInfo(itemLink)
     if not name then
         return nil
     end
-
-    local restore = ReadRestoreLine(itemLink)
-    if not restore then
+    local data = C_TooltipInfo and C_TooltipInfo.GetHyperlink(itemLink)
+    if not data or not data.lines or #data.lines < 2 then
         return nil
     end
 
-    local classification = {
+    local skillName, rank, text
+    local requirementTypes = Enum.TooltipDataUsageRequirementType
+    for _, line in ipairs(data.lines) do
+        if line.type == Enum.TooltipDataLineType.UsageRequirement and requirementTypes and
+            line.requirementType == requirementTypes.Skill and line.leftText then
+            local readName, readRank = ReadSkillRank(tostring(line.leftText))
+            if readName and readRank then
+                skillName, rank, text = readName, readRank, tostring(line.leftText)
+            end
+        end
+    end
+    if skillName and NS.Refresh and NS.Refresh.NoteSkillRequirement then
+        -- Its rank is one to watch: a refresh comes when it is gained.
+        NS.Refresh:NoteSkillRequirement(skillName)
+    end
+
+    local bandage = {
         itemID = itemID,
         name = name,
-        kind = restore.kind,
-        amount = restore.amount,
-        isBuff = restore.isBuff,
-        text = restore.text,
+        kind = "bandage",
+        amount = rank or 0,
+        requiredSkill = skillName,
+        requiredRank = rank,
+        isBuff = false,
+        text = text,
         requiredLevel = requiredLevel or 0,
         itemLevel = itemLevel or 0,
-        isCraftingReagent = isCraftingReagent == true
+        isCraftingReagent = isCraftingReagent == true,
+        bound = type(bindType) == "number" and bindType ~= 0,
+        pieces = StackPieces(stackCount, BANDAGE_PIECES),
+        link = itemLink,
     }
-    classifications[itemID] = classification
+    local spellName, spellID = C_Item.GetItemSpell(itemLink)
+    if type(spellName) == "string" and spellName ~= "" then
+        bandage.spellName, bandage.spellID = spellName, spellID
+        if not bandage.bound and rank then
+            bandage.family = "bandage:" .. spellName
+        end
+    end
+    return bandage
+end
+
+-- Whether the toon can use the potion or bandage now. A potion by its level. A bandage also
+-- by what the client says of its tooltip's requirement lines: `usable`, or a line in red on a
+-- client that has no such field.
+local function CanUseNow(item, playerLevel)
+    if item.requiredLevel > playerLevel then
+        return false
+    end
+    if item.kind ~= "bandage" then
+        return true
+    end
+    local known = usableNow[item.itemID]
+    if known ~= nil then
+        return known
+    end
+    local usable = true
+    local data = C_TooltipInfo and C_TooltipInfo.GetHyperlink(item.link)
+    if not data or not data.lines then
+        -- Not there just now: no answer is kept, and none is held against the bandage.
+        return true
+    end
+    for _, line in ipairs(data.lines) do
+        if line.type == Enum.TooltipDataLineType.UsageRequirement then
+            local colour = line.leftColor
+            if line.usable == false or (line.usable == nil and colour and colour.r and colour.r > 0.9 and
+                    colour.g < 0.2 and colour.b < 0.2) then
+                usable = false
+            end
+        end
+    end
+    usableNow[item.itemID] = usable
+    return usable
+end
+
+-- The same for a potion that restores health or mana, with kind "healing", "mana" or "both"
+-- and, beside it, the use spell's name and ID and the family the potion is compared within:
+-- the kind and that name. nil for anything else in the Potions subclass (its tooltip has no
+-- line with a number and the word for health or mana) and while the tooltip is not available.
+--
+-- The spell's name is what says two potions are tiers of one thing. The restore line alone
+-- cannot: any use that names health with a number reads as one. A potion whose use has no
+-- name has no family, and is compared with nothing.
+function CaerdonFoodDrink:ClassifyPotion(itemID, itemLink)
+    if not itemID then
+        return nil
+    end
+    local known = potionClassifications[itemID]
+    if known then
+        return known
+    end
+    if IsBandageItem(itemID) then
+        local bandage = ReadBandage(itemID, itemLink)
+        if bandage then
+            potionClassifications[itemID] = bandage
+        end
+        return bandage
+    end
+    if not IsPotionItem(itemID) then
+        return nil
+    end
+
+    local classification, link = ReadItem(itemID, itemLink)
+    if not classification then
+        return nil
+    end
+    classification.pieces = StackPieces(select(8, C_Item.GetItemInfo(link)), POTION_PIECES)
+    classification.kind = classification.kind == "food" and "healing" or classification.kind == "drink" and "mana" or "both"
+    local spellName, spellID = C_Item.GetItemSpell(link)
+    if type(spellName) == "string" and spellName ~= "" then
+        classification.spellName, classification.spellID = spellName, spellID
+        if classification.kind ~= "both" then
+            classification.family = classification.kind .. ":" .. spellName
+        end
+    end
+    potionClassifications[itemID] = classification
     return classification
+end
+
+local function IsBetter(candidate, item)
+    if candidate.requiredLevel ~= item.requiredLevel then
+        return candidate.requiredLevel > item.requiredLevel
+    end
+    return candidate.amount > item.amount
+end
+
+-- Whether two foods or two drinks are as good as each other: the same kind, required level
+-- and amount. Not food with an extra effect: two of those may differ in the effect, which is
+-- not read. Not one a vendor pays nothing for either: conjured food is gone at the next
+-- login, and should neither be marked for sale nor mark what was bought.
+local function IsAsGood(candidate, item)
+    return candidate.kind == item.kind and not candidate.isBuff and not item.isBuff and
+        candidate.requiredLevel == item.requiredLevel and candidate.amount == item.amount and
+        candidate.sellPrice > 0 and item.sellPrice > 0
+end
+
+-- Of two that are as good as each other, whether `candidate` is kept before `item`, and why:
+-- the one there is more of in the bags, then one kept for the pet, then the lower item ID.
+-- set: the carried set (counts, petFood).
+local function KeptBefore(candidate, item, set)
+    local candidateCount, itemCount = set.counts[candidate.itemID] or 0, set.counts[item.itemID] or 0
+    if candidateCount ~= itemCount then
+        return candidateCount > itemCount, "more of it is carried"
+    end
+    local kept = set.petFood and set.petFood.kept
+    local candidateKept = kept ~= nil and kept[candidate.itemID] == true
+    local itemKept = kept ~= nil and kept[item.itemID] == true
+    if candidateKept ~= itemKept then
+        return candidateKept, "as much of it is carried, and it is kept for the pet"
+    end
+    return candidate.itemID < item.itemID, "as much of it is carried, and the lower item ID decides"
+end
+
+-- Whether carrying `candidate` makes `item` one to sell: it is better, or as good and the one
+-- kept of the two. Second: true where it is only as good; third: why it is the one kept then.
+local function Outdoes(candidate, item, set)
+    if IsBetter(candidate, item) then
+        return true, false
+    end
+    if IsAsGood(candidate, item) then
+        local before, why = KeptBefore(candidate, item, set)
+        return before, true, why
+    end
+    return false, false
+end
+
+local function SlotKey(bag, slot)
+    return bag * 1000 + slot
+end
+
+local function LargestFirst(left, right)
+    if left.count ~= right.count then
+        return left.count > right.count
+    end
+    if left.bag ~= right.bag then
+        return left.bag < right.bag
+    end
+    return left.slot < right.slot
+end
+
+-- Which piles of the carried potions are kept. Per potion: `better`, the pieces of better
+-- potions of its family that the toon carries and can drink. With none better every pile is
+-- kept: the best potion is never outgrown, however much of it there is, and neither is one the
+-- toon cannot drink yet. With a stack (`pieces`) better none is. Between the two its piles are kept,
+-- the largest first, until they and the better ones make up that stack. Returns the slot
+-- keys of the piles that are not kept.
+local function PlanPotions(potions)
+    local playerLevel = UnitLevel("player") or 1
+    local spare = {}
+    for itemID, entry in pairs(potions) do
+        local potion = entry.potion
+        local better = 0
+        if CanUseNow(potion, playerLevel) then
+            for otherID, other in pairs(potions) do
+                if otherID ~= itemID and other.potion.family == potion.family and
+                    CanUseNow(other.potion, playerLevel) and IsBetter(other.potion, potion) then
+                    better = better + other.count
+                end
+            end
+        end
+        entry.better = better
+        table.sort(entry.piles, LargestFirst)
+        local kept = 0
+        for _, pile in ipairs(entry.piles) do
+            pile.kept = better == 0 or better + kept < potion.pieces
+            if pile.kept then
+                kept = kept + pile.count
+            else
+                spare[SlotKey(pile.bag, pile.slot)] = true
+            end
+        end
+    end
+    return spare
+end
+
+-- Per family of carried potions the toon can drink, the one at which the pieces, counted from
+-- the best down, reach a stack of it (`pieces`). Every potion of the family below that one has that many
+-- better ones above it, carried or not, and none at or above it has: with the piles that are
+-- not kept (PlanPotions) the bars are all a verdict depends on, so the two are what the
+-- carried signature holds of the potions. Sorted item IDs.
+local function PotionBars(potions)
+    local playerLevel = UnitLevel("player") or 1
+    local families = {}
+    for _, entry in pairs(potions) do
+        local potion = entry.potion
+        if CanUseNow(potion, playerLevel) then
+            local list = families[potion.family]
+            if not list then
+                list = {}
+                families[potion.family] = list
+            end
+            list[#list + 1] = entry
+        end
+    end
+
+    local bars = {}
+    for _, list in pairs(families) do
+        table.sort(list, function(a, b)
+            if IsBetter(a.potion, b.potion) then
+                return true
+            elseif IsBetter(b.potion, a.potion) then
+                return false
+            end
+            return a.potion.itemID < b.potion.itemID
+        end)
+        local pieces = 0
+        for _, entry in ipairs(list) do
+            pieces = pieces + entry.count
+            if pieces >= entry.potion.pieces then
+                bars[#bars + 1] = entry.potion.itemID
+                break
+            end
+        end
+    end
+    table.sort(bars)
+    return bars
 end
 
 -- The client's pet functions, for a hunter on a client that has them; nil otherwise.
@@ -301,6 +698,7 @@ end
 
 local function BuildCarried()
     local items = {}
+    local counts = {}
     local parts = {}
     local seen = {}
     local lastBag = NUM_TOTAL_EQUIPPED_BAG_SLOTS or NUM_BAG_SLOTS or 4
@@ -311,17 +709,47 @@ local function BuildCarried()
         petEats = petEats or {}
     end
     local candidates = {}
+    local potions = {}
+    local subclasses = {}
 
     for bag = 0, lastBag do
         local slots = C_Container.GetContainerNumSlots(bag) or 0
         for slot = 1, slots do
             local itemID = C_Container.GetContainerItemID(bag, slot)
+            local subclass
+            if itemID then
+                subclass = subclasses[itemID]
+                if subclass == nil then
+                    subclass = ConsumableSubclass(itemID) or false
+                    subclasses[itemID] = subclass
+                end
+            end
+            -- A potion's verdict is its pile's, so every pile of one is noted, with its size.
+            -- A bandage's likewise.
+            if subclass == POTION_SUBCLASS or subclass == BANDAGE_SUBCLASS then
+                local entry = potions[itemID]
+                if not entry then
+                    local potion = CaerdonFoodDrink:ClassifyPotion(itemID, C_Container.GetContainerItemLink(bag, slot))
+                    if potion and potion.family then
+                        entry = { potion = potion, count = 0, better = 0, piles = {} }
+                        potions[itemID] = entry
+                    end
+                end
+                if entry then
+                    local info = C_Container.GetContainerItemInfo(bag, slot)
+                    local count = info and tonumber(info.stackCount) or 1
+                    count = count > 0 and count or 1
+                    entry.count = entry.count + count
+                    entry.piles[#entry.piles + 1] = { bag = bag, slot = slot, count = count }
+                end
+            end
             if itemID and not seen[itemID] then
                 seen[itemID] = true
-                if IsFoodDrinkItem(itemID) then
+                if subclass == FOOD_DRINK_SUBCLASS then
                     local classification = CaerdonFoodDrink:Classify(itemID, C_Container.GetContainerItemLink(bag, slot))
                     if classification then
                         items[itemID] = classification
+                        counts[itemID] = C_Item.GetItemCount(itemID) or 0
                         parts[#parts + 1] = itemID
                     end
                 end
@@ -357,7 +785,43 @@ local function BuildCarried()
         signature = signature .. "|pet:" .. table.concat(keptIDs, ",")
     end
 
-    return { items = items, signature = signature, petFood = petFood }
+    -- Of food as good as each other one is kept, and which one goes by the counts: every
+    -- carried food that is kept before another as good and has none kept before it.
+    local set = { items = items, counts = counts, petFood = petFood }
+    local first = {}
+    for itemID, item in pairs(items) do
+        local before, behind = false, false
+        for otherID, other in pairs(items) do
+            if otherID ~= itemID and IsAsGood(other, item) then
+                if KeptBefore(other, item, set) then
+                    behind = true
+                    break
+                end
+                before = true
+            end
+        end
+        if before and not behind then
+            first[#first + 1] = itemID
+        end
+    end
+    if #first > 0 then
+        table.sort(first)
+        signature = signature .. "|first:" .. table.concat(first, ",")
+    end
+
+    local spare = PlanPotions(potions)
+    if next(potions) then
+        local spareKeys = {}
+        for key in pairs(spare) do
+            spareKeys[#spareKeys + 1] = key
+        end
+        table.sort(spareKeys)
+        signature = signature .. "|potions:" .. table.concat(PotionBars(potions), ",") ..
+            "|spare:" .. table.concat(spareKeys, ",")
+    end
+
+    set.signature, set.potions, set.spare = signature, potions, spare
+    return set
 end
 
 local function GetCarried()
@@ -369,6 +833,7 @@ end
 
 function CaerdonFoodDrink:InvalidateCaches()
     carried = nil
+    wipe(usableNow)
 end
 
 -- Drops what was learned about each food and drink this session as well. Nothing in play
@@ -377,33 +842,38 @@ end
 -- Offline Harness).
 function CaerdonFoodDrink:ForgetClassifications()
     wipe(classifications)
+    wipe(potionClassifications)
+    wipe(usableNow)
     carried = nil
     petEats = nil
 end
 
-local function IsBetter(candidate, item)
-    if candidate.requiredLevel ~= item.requiredLevel then
-        return candidate.requiredLevel > item.requiredLevel
-    end
-    return candidate.amount > item.amount
-end
-
--- For the export: whether the item is of the food and drink class at all, and the words a
--- restore line is known by in this client. A food that was not read is one whose tooltip has
--- no line with a number and one of these words.
+-- For the export: whether the item is of the food and drink class at all, or a potion by its
+-- class, and the words a restore line is known by in this client. A food that was not read is
+-- one whose tooltip has no line with a number and one of these words; most potions have none.
+-- With them what the client says of the toon's mana, which no verdict reads: it is there to
+-- show what a toon without mana answers, for a rule about its mana potions that is not written.
 function CaerdonFoodDrink:GetDebugState(itemID)
     local words = RestoreWords()
+    local _, powerToken = UnitPowerType("player")
     return {
         isFoodDrink = itemID ~= nil and IsFoodDrinkItem(itemID) or false,
+        isPotion = itemID ~= nil and IsPotionItem(itemID) or false,
+        isBandage = itemID ~= nil and IsBandageItem(itemID) or false,
         healthWords = table.concat(words.health, " / "),
         manaWords = table.concat(words.mana, " / "),
+        manaPool = UnitPowerMax("player", Enum.PowerType.Mana),
+        powerToken = powerToken,
     }
 end
 
 -- The verdict for one item, or nil when it is not food or drink (or not readable yet).
 --   isOutdated: mark it sellable
 --   reason: why, in words
---   betterItem: the carried item that beats it, when there is one
+--   betterItem: the carried item that beats it, when there is one; asGood: true where that
+--   one is only as good and kept in its place, with asGoodWhy and both counts (count,
+--   betterCount)
+--   keptBefore: the carried ones as good that this one is kept in the place of
 function CaerdonFoodDrink:GetItemInfo(itemID, itemLink)
     local item = self:Classify(itemID, itemLink)
     if not item then
@@ -434,45 +904,208 @@ function CaerdonFoodDrink:GetItemInfo(itemID, itemLink)
         return info
     end
 
-    local better
-    for otherID, other in pairs(GetCarried().items) do
+    -- The carried one that is better, or as good and kept in this one's place; and those as
+    -- good that this one is kept in the place of.
+    local set = GetCarried()
+    local better, asGood, why
+    for otherID, other in pairs(set.items) do
         if otherID ~= itemID and other.kind == item.kind and other.isBuff == item.isBuff and
-            other.requiredLevel <= playerLevel and IsBetter(other, item) then
-            if not better or IsBetter(other, better) then
-                better = other
+            other.requiredLevel <= playerLevel then
+            local outdoes, equal, reason = Outdoes(other, item, set)
+            if outdoes then
+                if not better or Outdoes(other, better, set) then
+                    better, asGood, why = other, equal, reason
+                end
+            elseif IsAsGood(other, item) then
+                info.keptBefore = info.keptBefore or {}
+                info.keptBefore[#info.keptBefore + 1] = other
             end
         end
     end
+    info.count = set.counts[itemID] or 0
 
     if not better then
-        info.reason = "nothing better of this kind in the bags"
+        info.reason = info.keptBefore and "nothing better of this kind in the bags, and of those as good this is the one kept" or
+            "nothing better of this kind in the bags"
         return info
     end
     info.betterItem = better
+    info.betterCount = set.counts[better.itemID] or 0
+    info.asGood = asGood
+    info.asGoodWhy = asGood and why or nil
+    local one = asGood and "one as good carried" or "better one carried"
+    local food = asGood and "food as good carried" or "better food carried"
 
     local _, classFile = UnitClass("player")
-    local petFood = GetCarried().petFood
+    local petFood = set.petFood
     if classFile == "HUNTER" and item.kind == "food" and petFood then
         if petFood.kept[itemID] then
-            info.reason = "better food carried, but this is kept for the pet"
+            info.reason = food .. ", but this is kept for the pet"
             return info
         end
         info.isOutdated = true
-        info.reason = petEats[itemID] and "better one carried, and the pet has better food" or
-            "better one carried, and the pet does not eat it"
+        info.reason = one .. (petEats[itemID] and ", and the pet has better food" or ", and the pet does not eat it")
         return info
     elseif classFile == "HUNTER" and item.kind == "food" then
         info.hunterLevelGap = HUNTER_FOOD_LEVEL_GAP
         if item.itemLevel >= playerLevel - HUNTER_FOOD_LEVEL_GAP then
-            info.reason = string.format("better food carried, but a hunter's pet still eats this (item level %d, cut-off below %d)",
-                item.itemLevel, playerLevel - HUNTER_FOOD_LEVEL_GAP)
+            info.reason = string.format("%s, but a hunter's pet still eats this (item level %d, cut-off below %d)",
+                food, item.itemLevel, playerLevel - HUNTER_FOOD_LEVEL_GAP)
             return info
         end
     end
 
     info.isOutdated = true
-    info.reason = "better one carried"
+    info.reason = one
     return info
+end
+
+-- The verdict for one potion or bandage, or nil when it is neither a potion that restores
+-- health or mana nor a bandage (or not readable yet). bag, slot: where the copy lies, for one
+-- in a bag slot; its pile is then what is judged. Without them, and for a slot that is not
+-- carried (the bank), the item is.
+--   isOutdated: mark it sellable (where ruleOn: its sort's option is switched on)
+--   reason: why, in words
+--   betterPieces / piecesKept: how many better potions of its kind are carried, and how many
+--   of a kind are kept, the best first
+--   betterItems: { { potion = classification, count = pieces } }, the best first
+--   piles: { { bag, slot, count, kept } } of the item in the bags, the largest first
+--   pile: the one of them this copy is, nil for a copy that is none
+function CaerdonFoodDrink:GetPotionInfo(itemID, itemLink, bag, slot)
+    local item = self:ClassifyPotion(itemID, itemLink)
+    if not item then
+        return nil
+    end
+
+    local info = {
+        isOutdated = false,
+        kind = item.kind,
+        amount = item.amount,
+        spellName = item.spellName,
+        spellID = item.spellID,
+        requiredLevel = item.requiredLevel,
+        itemLevel = item.itemLevel,
+        text = item.text,
+        requiredSkill = item.requiredSkill,
+        requiredRank = item.requiredRank,
+        piecesKept = item.pieces,
+        ruleOn = PileRuleOn(item.kind == "bandage" and BANDAGE_SUBCLASS or POTION_SUBCLASS),
+        betterPieces = 0,
+        betterItems = {},
+        piles = {}
+    }
+
+    local playerLevel = UnitLevel("player") or 1
+    if item.kind == "both" then
+        info.reason = "restores health and mana; left alone"
+        return info
+    end
+    if item.bound then
+        info.reason = "binds to the toon (a bandage for one place); left alone, and not counted as a better one"
+        return info
+    end
+    if item.kind == "bandage" and not item.requiredRank then
+        info.reason = "asks for no rank of a skill, so nothing says which bandage is the better; left alone"
+        return info
+    end
+    if not item.family then
+        info.reason = "its use names no spell, so nothing says which potions are of its kind; left alone"
+        return info
+    end
+    if item.isCraftingReagent then
+        info.reason = "crafting reagent"
+        return info
+    end
+    info.usableNow = CanUseNow(item, playerLevel)
+    if not info.usableNow then
+        info.reason = "not usable yet"
+        return info
+    end
+
+    local potions = GetCarried().potions
+    for otherID, entry in pairs(potions) do
+        local other = entry.potion
+        if otherID ~= itemID and other.family == item.family and CanUseNow(other, playerLevel) and
+            IsBetter(other, item) then
+            info.betterPieces = info.betterPieces + entry.count
+            info.betterItems[#info.betterItems + 1] = entry
+        end
+    end
+    table.sort(info.betterItems, function(a, b)
+        if IsBetter(a.potion, b.potion) then
+            return true
+        elseif IsBetter(b.potion, a.potion) then
+            return false
+        end
+        return a.potion.itemID < b.potion.itemID
+    end)
+
+    local own = potions[itemID]
+    if own then
+        info.piles = own.piles
+        if bag ~= nil and slot ~= nil then
+            for _, pile in ipairs(own.piles) do
+                if pile.bag == bag and pile.slot == slot then
+                    info.pile = pile
+                    break
+                end
+            end
+        end
+    end
+
+    if info.betterPieces == 0 then
+        info.reason = "nothing better of this kind in the bags"
+    elseif info.betterPieces >= item.pieces then
+        info.isOutdated = true
+        info.reason = string.format("%d better of this kind in the bags", info.betterPieces)
+    elseif info.pile and not info.pile.kept then
+        info.isOutdated = true
+        info.reason = string.format("%d better of this kind in the bags, and larger piles of its own make up the %d kept",
+            info.betterPieces, item.pieces)
+    elseif info.pile then
+        info.reason = string.format("%d better of this kind in the bags; this pile is one that makes up the %d kept",
+            info.betterPieces, item.pieces)
+    else
+        info.reason = string.format("%d better of this kind in the bags, and it takes %d", info.betterPieces, item.pieces)
+    end
+    return info
+end
+
+-- For the status cache's key: "|o" for a bag slot whose potion pile is outgrown while other
+-- piles of the same potion are kept, nil for any other. Two piles of one potion share a link,
+-- and such a pile does not share its verdict with the ones kept.
+function CaerdonFoodDrink:PotionPileKeyPart(itemID, bag, slot)
+    if not itemID or bag == nil or slot == nil or not PileRuleOn(ConsumableSubclass(itemID)) then
+        return nil
+    end
+    return GetCarried().spare[SlotKey(bag, slot)] and "|o" or nil
+end
+
+-- The carried piles of a potion or bandage that are outgrown while other piles of it are
+-- kept: { { bag, slot, count } }, the largest first. nil where the item has no such piles:
+-- every pile of it is kept, or none is (then the item is outgrown, wherever it lies). They are
+-- what such a pile is judged for the auction house on (CaerdonItemMixin:GetAuctionQuantity);
+-- the piles that are kept are not for sale.
+function CaerdonFoodDrink:GetSparePotionPiles(itemID)
+    if not itemID or not PileRuleOn(ConsumableSubclass(itemID)) then
+        return nil
+    end
+    local entry = GetCarried().potions[itemID]
+    if not entry then
+        return nil
+    end
+    local spare, kept = {}, false
+    for _, pile in ipairs(entry.piles) do
+        if pile.kept then
+            kept = true
+        else
+            spare[#spare + 1] = pile
+        end
+    end
+    if not kept or #spare == 0 then
+        return nil
+    end
+    return spare
 end
 
 -- Whether the item is one of the kinds kept for a hunter's pet (ChoosePetFood). Raw meat is no
@@ -534,14 +1167,16 @@ end
 -- Buying or looting a better stack changes the verdict for the stacks already in the bags, and
 -- only the slot that changed is redrawn. Refresh everything when the carried set changes. The
 -- kinds kept for the pet are part of that set: they change with the counts, and with the pet
--- (another one, or the first one seen this session).
+-- (another one, or the first one seen this session). So is, per kind of potion, the one below
+-- which the potions are outgrown (PotionBars), which changes with the counts too.
 local eventFrame = CreateFrame("Frame")
 eventFrame:RegisterEvent("BAG_UPDATE_DELAYED")
 eventFrame:RegisterUnitEvent("UNIT_PET", "player")
 eventFrame:SetScript("OnEvent", function()
     -- The ingredient rule reads the kinds kept for the pet as well (IsKeptForPet).
     local iconConfig = CaerdonWardrobeConfig and CaerdonWardrobeConfig.Icon
-    if not (iconConfig and (iconConfig.ShowOutdatedFood or iconConfig.ShowOutgrownIngredients or
+    if not (iconConfig and (iconConfig.ShowOutdatedFood or iconConfig.ShowOutgrownPotions or iconConfig.ShowOutgrownBandages or
+            iconConfig.ShowOutgrownIngredients or iconConfig.ShowUnusedTradeGoods or
             iconConfig.ShowIngredientsForOtherToons)) then
         return
     end

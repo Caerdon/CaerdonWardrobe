@@ -8,4 +8,7 @@
  <Binding name="CAERDONDEBUGHOVER" category="Caerdon Wardrobe">
     CaerdonAPI:OpenDebugForHoveredItem()
  </Binding>
+ <Binding name="CAERDONITEMRULE" category="Caerdon Wardrobe">
+    CaerdonItemRules:ChooseHovered()
+ </Binding>
 </Bindings>

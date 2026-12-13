@@ -272,6 +272,7 @@ return function(H, S)
         function world.TooltipLines(itemID)
             local tooltip = { lines = {} }
             function tooltip:AddLine(text) self.lines[#self.lines + 1] = text end
+            function tooltip:AddDoubleLine(left, right) self.lines[#self.lines + 1] = left .. " >> " .. right end
             namespace.Tooltip:AddSetBonusChanges(tooltip, env.CaerdonItem:CreateFromItemID(itemID))
             return tooltip.lines
         end
@@ -535,18 +536,18 @@ return function(H, S)
         world.Wear({ [1] = ARENA_HEAD, [10] = ARENA_HANDS, [5] = BLOOM_CHEST })
         local lines = world.TooltipLines(BLOOM_HANDS)
         Equal(#lines, 2, flavor .. ": a line for the bonus gained and one for the bonus lost")
-        Equal(lines[1], "|cffffd100" .. BLOOM .. ":|r  |cff00ff00gains the 2-piece set bonus|r", flavor .. ": the gain, in green")
-        Equal(lines[2], "|cffffd100" .. ARENA .. ":|r  |cffff2020loses the 2-piece set bonus|r", flavor .. ": the loss, in red")
+        Equal(lines[1], "|cffffd100" .. BLOOM .. "|r >> |cff00ff00gains the 2-piece set bonus|r", flavor .. ": the gain, in green")
+        Equal(lines[2], "|cffffd100" .. ARENA .. "|r >> |cffff2020loses the 2-piece set bonus|r", flavor .. ": the loss, in red")
         world.Forget()
         lines = world.TooltipLines(BLOOM_HANDS)
-        Equal(lines[2], "|cffffd100" .. ARENA .. ":|r  |cffff2020may lose a set bonus|r", flavor .. ": a loss that is not certain")
+        Equal(lines[2], "|cffffd100" .. ARENA .. "|r >> |cffff2020may lose a set bonus|r", flavor .. ": a loss that is not certain")
         world.Wear({ [11] = RING_A, [12] = PLAIN_RING })
         lines = world.TooltipLines(RING_B)
-        Equal(lines[1], "|cffffd100" .. SETS.rings.name .. ":|r  |cff00ff00gains the 2-piece set bonus|r  |cff808080(in place of Plain Band)|r",
+        Equal(lines[1], "|cffffd100" .. SETS.rings.name .. "|r >> |cff00ff00gains the 2-piece set bonus|r  |cff808080(in place of Plain Band)|r",
             flavor .. ": which of two places a line is about")
         world.Wear({ [11] = RING_A })
         lines = world.TooltipLines(RING_B)
-        Equal(lines[1], "|cffffd100" .. SETS.rings.name .. ":|r  |cff00ff00gains the 2-piece set bonus|r  |cff808080(in the empty slot)|r",
+        Equal(lines[1], "|cffffd100" .. SETS.rings.name .. "|r >> |cff00ff00gains the 2-piece set bonus|r  |cff808080(in the empty slot)|r",
             flavor .. ": or that it is the empty one")
         Equal(#world.TooltipLines(PLAIN_WAIST), 0, flavor .. ": no line for a piece that changes nothing")
         Equal(#world.TooltipLines(POTION), 0, flavor .. ": none for a potion")
@@ -562,6 +563,7 @@ return function(H, S)
             local function Tip()
                 local tip = { lines = {} }
                 function tip:AddLine(text) self.lines[#self.lines + 1] = text end
+                function tip:AddDoubleLine(left, right) self.lines[#self.lines + 1] = left .. " >> " .. right end
                 function tip:HookScript() end
                 return tip
             end

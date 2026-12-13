@@ -31,6 +31,21 @@ function CaerdonWardrobeConfigDisplay:Register()
     end, { tooltip = "Closes the settings and opens the layout editor next to your bags, where you can move and resize each part on an example slot." })
 
     self:AddSection("Icons")
+    -- The pictures the icons are. What each theme looks like is shown, not told: the slots
+    -- under the choice are drawn by the code that draws a bag slot.
+    local themes = {}
+    for _, theme in ipairs(NS.IconThemes:GetList()) do
+        themes[#themes + 1] = { title = theme.name, value = theme.key, tooltip = theme.tooltip }
+    end
+    self:AddDropdown({ key = "iconTheme", text = "Theme:", tooltip = "Which pictures the icons are. Classic is the game's own art; the others are this addon's own. The slots below show the theme you pick.", configSection = "Icon", configValue = "Theme",
+        onChange = function(value)
+            NS.IconThemes:Changed()
+            CaerdonWardrobe:RefreshItems("settings", "Icon.Theme = " .. tostring(value))
+            CaerdonWardrobeLayoutEditor:RedrawSamples()
+        end }, themes)
+    local gallery, galleryHeight = CaerdonWardrobeLayoutEditor:CreateIconGallery(self.scrollChild,
+        { "own", "ownPlus", "other", "lowSkill", "upgrade", "quest", "send", "sellable", "auction", "ingredient", "train", "openable" })
+    self:AddFrame(gallery, galleryHeight)
     self:AddCheckbox({ key = "enableIconAnimation", text = "Animate icons", tooltip = "Turns the icon animation on or off, mostly seen on unlearned and openable items.", configSection = "Icon", configValue = "EnableAnimation" })
 
     self:AddSection("Vendor window")

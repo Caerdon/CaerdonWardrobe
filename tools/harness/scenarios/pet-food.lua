@@ -33,13 +33,29 @@ return function(H, S)
             stack = 20, price = 10, classID = 7, subClassID = 8 }
     end
 
+    -- Food with an extra effect: more numbers on its line than an amount and a duration.
+    local function BuffFood(name, level, minLevel, amount, effect)
+        local food = Food(name, level, minLevel, amount)
+        food.tooltip[1].text = ("Use: Restores %d health over 27 sec.  Must remain seated while eating.  If you spend at least 10 seconds eating you will become well fed and gain %s for 15 min.")
+            :format(amount, effect)
+        return food
+    end
+
     local BREAD, OLD_BREAD, KABOB = 960001, 960002, 960003
+    local PIE, ROLL, QUAIL, CONJURED, STEW, SOUP = 960004, 960005, 960006, 960007, 960008, 960009
     local LEG, CROC, BEAR, BOAR = 960011, 960012, 960013, 960014
     local TIGER, WOLF, SPIDER, CLAM = 960015, 960016, 960017, 960018
     local ITEMS = {
         [BREAD] = Food("Spice Bread", 35, 25, 841),
         [OLD_BREAD] = Food("Old Bread", 15, 5, 243),
         [KABOB] = Food("Rat Kabob", 15, 5, 234),
+        -- As good as each other: the same required level and amount.
+        [PIE] = Food("Cherry Pie", 35, 25, 841),
+        [ROLL] = Food("Sweet Roll", 35, 25, 841),
+        [QUAIL] = Food("Roast Quail", 35, 25, 841),
+        [CONJURED] = Food("Conjured Roll", 35, 25, 841),
+        [STEW] = BuffFood("Hearty Stew", 35, 25, 841, "6 Stamina"),
+        [SOUP] = BuffFood("Clear Soup", 35, 25, 841, "6 Spirit"),
         [LEG] = Meat("Spider Leg", 25),
         [CROC] = Meat("Crocolisk Meat", 23),
         [BEAR] = Meat("Bear Meat", 21),
@@ -50,14 +66,15 @@ return function(H, S)
         [CLAM] = Meat("Clam Meat", 14),
     }
     -- The pet eats meat: the kabob and the raw meats, not bread.
-    local EATS = { [KABOB] = true, [LEG] = true, [CROC] = true, [BEAR] = true, [BOAR] = true, [TIGER] = true,
+    ITEMS[CONJURED].price = 0
+    local EATS = { [KABOB] = true, [QUAIL] = true, [LEG] = true, [CROC] = true, [BEAR] = true, [BOAR] = true, [TIGER] = true,
         [WOLF] = true, [SPIDER] = true, [CLAM] = true }
 
     -- saved, professions: another toon's recordings and ranks from its own sessions
     -- (CaerdonRecipeData, CaerdonProfessionData).
-    local function Start(flavor, saved, professions)
+    local function Start(flavor, saved, professions, toon)
         local bags, petOut, asked = {}, false, 0
-        local game = H.StockGame(TOON, ITEMS)
+        local game = H.StockGame(toon or TOON, ITEMS)
         -- A stack in its bag slot, for the item the food module makes of a kind it asks about.
         local function Place(location)
             if type(location) == "table" and location.IsBagAndSlot and location:IsBagAndSlot() then
@@ -325,6 +342,85 @@ return function(H, S)
     end
 
     ------------------------------------------------------------------------------------
+    -- Food as good as each other: one is kept, the one there is most of
+    ------------------------------------------------------------------------------------
+    do
+        -- A Forever hunter's bags: three foods of one level and amount, and the pet eats one.
+        local world = Start("forever")
+        world.Carry({ { QUAIL, 19 }, { PIE, 2 }, { ROLL, 1 } })
+        world.Pet(true)
+        local status, info = world.Status(PIE)
+        Equal(status, "sellable", "as good: two pieces beside nineteen as good are outdated")
+        Equal(info.reason, "one as good carried, and the pet does not eat it", "as good: and say why")
+        Equal(info.betterItem and info.betterItem.itemID, QUAIL, "as good: the one kept in their place is named")
+        Equal(info.asGoodWhy, "more of it is carried", "as good: with why it is that one")
+        Equal((world.Status(ROLL)), "sellable", "as good: so is the single piece")
+        status, info = world.Status(QUAIL)
+        Equal(status, "collected", "as good: the one there is most of is kept")
+        Equal(info.reason, "nothing better of this kind in the bags, and of those as good this is the one kept",
+            "as good: and says so")
+        Equal(info.keptBefore and #info.keptBefore, 2, "as good: with the two it is kept in the place of")
+
+        -- A piece eaten leaves the same one first: nothing is judged again.
+        local before = world.refreshes
+        world.Carry({ { QUAIL, 18 }, { PIE, 2 }, { ROLL, 1 } })
+        Equal(world.refreshes, before, "a piece eaten: the same one is kept, nothing is judged again")
+
+        -- More of another: that one is the toon's, and the pet's food stays the pet's.
+        world.Carry({ { QUAIL, 3 }, { PIE, 20 }, { ROLL, 1 } })
+        Check(world.refreshes > before, "more of another: the one kept changed, so the items are judged again")
+        Equal((world.Status(PIE)), "collected", "more of another: the stack is kept")
+        status, info = world.Status(QUAIL)
+        Equal(status, "collected", "more of another: the pet's food is kept beside it")
+        Equal(info.reason, "food as good carried, but this is kept for the pet", "more of another: and says why")
+        Equal((world.Status(ROLL)), "sellable", "more of another: the single piece is outdated still")
+
+        -- As much of each: the one kept for the pet, then the lower item ID.
+        world.Carry({ { QUAIL, 5 }, { PIE, 5 } })
+        status, info = world.Status(PIE)
+        Equal(status, "sellable", "as much of each: the pet's food is the one kept")
+        Equal(info.asGoodWhy, "as much of it is carried, and it is kept for the pet", "as much of each: and says why")
+        world.Carry({ { LEG, 8 }, { PIE, 5 }, { ROLL, 5 } })
+        Equal((world.Status(PIE)), "collected", "as much of each, neither the pet's: the lower item ID is kept")
+        Equal((world.Status(ROLL)), "sellable", "as much of each, neither the pet's: the other is outdated")
+
+        -- Food a vendor pays nothing for is as good as nothing: it is gone at the next login.
+        world.Carry({ { LEG, 8 }, { CONJURED, 20 }, { PIE, 2 } })
+        Equal((world.Status(PIE)), "collected", "conjured: a stack of it marks nothing that was bought")
+        Equal((world.Status(CONJURED)), "collected", "conjured: and is not marked for sale itself")
+        world.Carry({ { LEG, 8 }, { CONJURED, 2 }, { PIE, 20 } })
+        Equal((world.Status(CONJURED)), "collected", "conjured: nor beside a stack that was bought")
+
+        -- Buff food of one level and amount may differ in the effect, which is not read.
+        world.Carry({ { LEG, 8 }, { STEW, 20 }, { SOUP, 2 } })
+        status, info = world.Status(SOUP)
+        Equal(info and info.isBuff, true, "buff food: read as food with an extra effect")
+        Equal(status, "collected", "buff food: two of one level and amount are both kept")
+        Equal((world.Status(STEW)), "collected", "buff food: the other as well")
+
+        Equal(#world.client.errors, 0, "as good: no error reached the error handler")
+        for _, message in ipairs(world.client.errors) do
+            print("        error: " .. tostring(message))
+        end
+    end
+
+    -- Another class: no pet, the plain rule.
+    for _, flavor in ipairs({ "forever", "retail" }) do
+        local world = Start(flavor, nil, nil, { name = "Zzyxb", realm = "Farrealm", class = "Warrior", classFile = "WARRIOR",
+            race = "Dwarf", faction = "Alliance", level = 33 })
+        world.Carry({ { PIE, 2 }, { ROLL, 7 }, { OLD_BREAD, 4 } })
+        local status, info = world.Status(PIE)
+        Equal(status, "sellable", flavor .. " warrior: two pieces beside seven as good are outdated")
+        Equal(info.reason, "one as good carried", flavor .. " warrior: and say why")
+        Equal((world.Status(ROLL)), "collected", flavor .. " warrior: the seven are kept")
+        status, info = world.Status(OLD_BREAD)
+        Equal(status, "sellable", flavor .. " warrior: lesser food is outdated as before")
+        Equal(info.reason, "better one carried", flavor .. " warrior: by the better one")
+        Equal(info.betterItem and info.betterItem.itemID, ROLL, flavor .. " warrior: which is the one kept of the two as good")
+        Equal(#world.client.errors, 0, flavor .. " warrior: no error reached the error handler")
+    end
+
+    ------------------------------------------------------------------------------------
     -- Retail: the client cannot say, so the level gap decides whatever pet is out
     ------------------------------------------------------------------------------------
     do
@@ -335,6 +431,11 @@ return function(H, S)
         Equal(status, "collected", "retail: food within the level gap is kept")
         Check(info.reason:find("hunter's pet still eats this", 1, true) ~= nil, "retail: and the level gap is the reason")
         Equal(world.client.env.CaerdonFoodDrink:GetPetFoodDebugState(KABOB), nil, "retail: the export has no pet food section")
+        world.Carry({ { QUAIL, 19 }, { PIE, 2 } })
+        status, info = world.Status(PIE)
+        Equal(status, "collected", "retail: food as good as another is within the level gap too")
+        Check(info.reason:find("food as good carried, but a hunter's pet still eats this", 1, true) ~= nil,
+            "retail: and the level gap is the reason (" .. tostring(info.reason) .. ")")
         Equal(#world.client.errors, 0, "retail: no error reached the error handler")
         for _, message in ipairs(world.client.errors) do
             print("        error: " .. tostring(message))

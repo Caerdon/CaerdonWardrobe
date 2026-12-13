@@ -10,6 +10,8 @@
 	<Script file="ItemDataMixin.lua" />
 	<Script file="CaerdonRefresh.lua" />
 	<Script file="CaerdonLevelBonuses.lua" />
+	<Script file="CaerdonIconThemes.lua" />
+	<Script file="CaerdonPlace.lua" />
 	<Script file="CaerdonWardrobe.lua" />
 
 	<Frame name="CaerdonWardrobe" secureMixin="CaerdonWardrobeMixin">
@@ -21,13 +23,21 @@
     </Frame>
 
 	<Script file="CaerdonItem.lua" />
+	<Script file="CaerdonQuestieDB.lua" />
 	<Script file="CaerdonQuestClient.lua" />
 	<Script file="CaerdonQuestSourceATT.lua" />
 	<Script file="CaerdonQuestItems.lua" />
+	<Script file="CaerdonQuestPiles.lua" />
+	<Script file="CaerdonItemRules.lua" />
+	<Script file="CaerdonSellList.lua" />
+	<Script file="CaerdonMailList.lua" />
 	<Script file="CaerdonAuctionValue.lua" />
+	<Script file="CaerdonCrates.lua" />
 	<Script file="CaerdonFoodDrink.lua" />
 	<Script file="CaerdonProfessionTools.lua" />
 	<Script file="CaerdonBagSlots.lua" />
+	<Script file="CaerdonWeaponSkills.lua" />
+	<Script file="CaerdonToons.lua" />
 	<Script file="CaerdonIngredients.lua" />
 	<Script file="CaerdonLedger.lua" />
 	<Script file="CaerdonLearners.lua" />
@@ -37,6 +47,9 @@
 	<Script file="CaerdonButtonGeometry.lua" />
 	<Script file="CaerdonIntegrations.lua" />
 	<Script file="CaerdonAPI.lua" />
+	<Script file="CaerdonWindows.lua" />
+	<Script file="CaerdonSellWindow.lua" />
+	<Script file="CaerdonMailWindow.lua" />
 
 	<Script file="features\Auction.lua" />
 	<!-- A cell of the column the auction feature adds to the auction house's lists. It inherits

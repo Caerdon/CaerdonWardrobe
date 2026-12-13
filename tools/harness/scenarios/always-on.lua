@@ -109,20 +109,26 @@ return function(H, S)
     Equal(Status(HIDE), "auctionGoods", "unwatched: its next draw has the verdict for two")
     Equal(AskedOnBagChange(), MEAT .. " " .. HIDE, "unwatched: and it is watched from then on")
 
-    -- A watched stack whose count turns its verdict refreshes every icon, once.
+    -- A watched stack whose count turns its verdict refreshes every icon, once: on the frame
+    -- after the change, since the modules that count spare piles hear of it in the same event.
     owned[MEAT] = 1
     client:Fire("BAG_UPDATE_DELAYED")
-    Equal(refreshes, 1, "turned: one meat left refreshes the icons")
+    client:Fire("BAG_UPDATE_DELAYED")
+    Equal(refreshes, 0, "turned: nothing is looked at within the event")
+    client:Tick(1)
+    Equal(refreshes, 1, "turned: one meat left refreshes the icons, once for two changes of a frame")
     client:Tick(20)
     Equal(AskedOnBagChange(), "", "turned: after which nothing is watched until it is judged again")
     Equal(Status(MEAT), "", "turned: one meat is not worth listing")
     Equal(Status(HIDE), "auctionGoods", "turned: two hides still are")
     client:Fire("BAG_UPDATE_DELAYED")
+    client:Tick(1)
     Equal(refreshes, 1, "turned: and a change in the bags with the counts as they are refreshes nothing")
 
     -- A count that changes without turning the verdict is taken note of and nothing else.
     owned[HIDE] = 5
     client:Fire("BAG_UPDATE_DELAYED")
+    client:Tick(1)
     Equal(refreshes, 1, "more: five hides are still worth listing, so nothing is refreshed")
 
     --------------------------------------------------------------------------------------

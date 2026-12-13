@@ -91,6 +91,15 @@ for event, change in pairs({
     end)
 end
 
+-- On WoW Forever a mailbox closes with no MAIL_CLOSED (seen there): the interaction manager's
+-- word of it closes the mailbox here as well.
+T.RegisterEvent("PLAYER_INTERACTION_MANAGER_FRAME_HIDE", function(_, kind)
+    if open.mail and Enum.PlayerInteractionType and kind == Enum.PlayerInteractionType.MailInfo then
+        open.mail = false
+        AddContext("mailClosed")
+    end
+end)
+
 ------------------------------------------------------------------------------------------
 -- What was learned
 ------------------------------------------------------------------------------------------

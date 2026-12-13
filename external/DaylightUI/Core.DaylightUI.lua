@@ -322,9 +322,13 @@ end
 -- Daylight UI's bags answer the calls Baganator's plugins make (a `Baganator` table of its
 -- own while Baganator is off, marked `DaylightUI`), and show one widget per corner, the one
 -- with the lowest priority number that says it shows. This feature registers a widget there
--- that draws nothing, in Pawn's corner and ahead of it, which says it shows where this addon
--- has drawn an upgrade on the slot: Pawn's arrow is then not shown, and is where this addon
--- draws none (its arrow switched off, or a verdict that differs). What is on a slot is known
+-- that draws nothing, in Pawn's corner and ahead of it, which says it shows where the slot's
+-- arrow is this addon's to say: it has drawn an upgrade on the slot, or the slot holds a piece
+-- of equipment it has drawn with its arrow switched on and no upgrade, which is its verdict
+-- that the piece is none. Pawn's arrow is then not shown. It was, where the verdicts differed,
+-- and stood on a piece the addon had just called no upgrade (a gear set's own piece that beats
+-- what is worn in its place). Pawn's arrow stays with this addon's arrow switched off, and on
+-- a slot this addon has not drawn. What is on a slot is known
 -- once it is drawn (CaerdonWardrobe:NoteDrawsFor), so a draw that changes the answer asks
 -- Daylight UI to go over its slots again. Which corner Pawn's arrow has there is Daylight
 -- UI's code and not its API: moved, both arrows show again, and nothing else follows.
@@ -387,9 +391,13 @@ function BagSlotsMixin:AnswerOptions(slot, item, locationInfo, options)
     local icon = overlay and overlay.mogStatus
 
     if not WantsOwnLayoutInBags() then
-        -- Back where Daylight UI pinned it, where the layout has moved it since.
+        -- Back where Daylight UI pinned it, where the layout has moved it since, and in the
+        -- frame Daylight UI put it in.
         local pinned = icon and pinnedIcons[slot]
         if pinned then
+            if pinned.parent and icon:GetParent() ~= pinned.parent then
+                icon:SetParent(pinned.parent)
+            end
             local _, relativeTo = icon:GetPoint(1)
             if relativeTo ~= pinned.relativeTo then
                 icon:ClearAllPoints()
@@ -406,8 +414,29 @@ function BagSlotsMixin:AnswerOptions(slot, item, locationInfo, options)
     if icon then
         local point, relativeTo, relativePoint, x, y = icon:GetPoint(1)
         if point and relativeTo == slot then
-            pinnedIcons[slot] = { point = point, relativeTo = relativeTo, relativePoint = relativePoint, x = x, y = y }
+            -- The frame it was in is the one it was found in first: a second request can come
+            -- before the core has placed the icon, which is in the overlay by then.
+            local before = pinnedIcons[slot]
+            local parent = before and before.parent
+            if not parent and icon:GetParent() ~= overlay then
+                parent = icon:GetParent()
+            end
+            pinnedIcons[slot] = { point = point, relativeTo = relativeTo, relativePoint = relativePoint, x = x, y = y,
+                parent = parent }
         end
+    end
+
+    -- Daylight UI keeps the icon in a frame of its own just over the slot, which is under the
+    -- pieces that round the corners of a slot's border: where the layout puts the icon on a
+    -- corner, the slot's own piece and its neighbours' were drawn across it. The frame the API
+    -- has for another addon to draw on is over all of a slot's art, so the overlay is laid on
+    -- that and the icon goes back into the overlay, which the core's other parts follow.
+    local holder = self.Attach and self.Attach(slot) or nil
+    if type(holder) ~= "table" or type(holder.GetFrameLevel) ~= "function" then
+        holder = nil
+    end
+    if holder and icon and icon:GetParent() ~= overlay then
+        icon:SetParent(overlay)
     end
 
     -- A bag slot of whatever size the player gave it there, in a list that scrolls. The stack's
@@ -420,12 +449,13 @@ function BagSlotsMixin:AnswerOptions(slot, item, locationInfo, options)
     end
     local ours = ownSlotOptions[slot]
     if not ours or ours.daylightOptions ~= theirs or ours.forWidth ~= width or ours.forHeight ~= height or
-        ours.hasCount ~= hasCount then
+        ours.hasCount ~= hasCount or ours.relativeFrame ~= holder then
         ours = {
             statusProminentSize = CaerdonWardrobe:GetSlotStatusSize(width, height, true),
             slotScale = CaerdonWardrobe:GetSlotScale(width, height),
             keepInsideWhenClipped = true,
             hasCount = hasCount,
+            relativeFrame = holder,
             daylightOptions = theirs,
             forWidth = width,
             forHeight = height,
@@ -447,8 +477,11 @@ BagSlotsMixin.integration = {
     addon = addonName,
     hookPoints = { "DaylightUI.API.For", "DaylightUI.API.For(addon).Paint" },
     -- Daylight UI's bags are a module of their own, which the player can leave off.
+    -- And without the frame to draw on the player's layout holds as it did, under the pieces
+    -- at a slot's corners.
     optionalHookPoints = {
         "DaylightUI_Bags Baganator.API.RegisterCornerWidget", "DaylightUI_Bags Baganator.API.RequestItemButtonsRefresh",
+        "DaylightUI.API.Attach",
     },
 }
 
@@ -465,6 +498,9 @@ function BagSlotsMixin:Init()
     local API = GetAPI()
     if not API then
         return
+    end
+    if self:NoteHookPoint("DaylightUI.API.Attach", API, "Attach") then
+        self.Attach = API.Attach
     end
     if not self:NoteHookPoint("DaylightUI.API.For", API, "For") then
         return
@@ -516,6 +552,13 @@ function BagSlotsMixin:OnSlotDrawn(slot, item)
         return
     end
     local _, _, _, upgrade = CaerdonWardrobe:GetDrawnParts(slot)
+    -- A piece of equipment this addon drew no upgrade on, with its arrow switched on, is one it
+    -- calls no upgrade: Pawn's arrow there would say the opposite (a piece that beats what is
+    -- worn on a scale whose gear set has it already).
+    if not upgrade and item and CaerdonWardrobeConfig.Icon.ShowUpgradeIcon ~= false and
+        item:GetCaerdonItemType() == CaerdonItemType.Equipment then
+        upgrade = true
+    end
     local drawn = drawnOnSlots[slot]
     if not drawn then
         drawn = {}
@@ -557,14 +600,36 @@ end
 -- item icon of its windows is set through. A row of one of its tables is told from the other
 -- frames by what it carries (IsItemRow). The integration report names the hook, so an update
 -- of Daylight UI that moves the function shows there and not as an error.
+--
+-- Its Sell page lists what the bags hold that the auction house takes, a line for each item
+-- ("From your bags"). A line's icon is not set through that function. The page's parts are the
+-- auction module's own, reached as the API's documentation says a module's parts are
+-- (DaylightUI:GetModule("AuctionHouse").ns), once its addon is loaded:
+--   * SellPage.FillList() fills the list. After it the lines are in the pieces of the list's
+--     stack (SellPage.page.left.stack.pieces), each with its spec (`lineSpec`), whose `row`
+--     has the key the module prices the item by.
+--   * Bags.Slot(key) is the bag and the slot of the pile of that key the page would put up.
+-- A line is drawn as that pile in its bag slot is, by the rules of what the toon holds: the
+-- auction icon says which lines are worth putting up, as on another auction addon's list of
+-- the bags. The module is one the player can leave off, so these hook points are optional.
 local AuctionMixin = {}
 
 -- Rows seen: [row] = { holder = this addon's frame over the row's icon, key = what was last
 -- asked for it }. Weak keys: the rows are Daylight UI's, and pooled.
 local auctionRows = setmetatable({}, { __mode = "k" })
 
+-- The Sell page's lines, kept the same way, and the ones its list had an item on at its last
+-- fill: { [line] = true }.
+local sellLines = setmetatable({}, { __mode = "k" })
+local sellShown
+
 function AuctionMixin:GetName()
     return "DaylightUIAuction"
+end
+
+-- A line of the Sell page stands for a pile in the bags.
+local function IsSellLine(locationInfo)
+    return type(locationInfo) == "table" and locationInfo.type == "sell"
 end
 
 -- The auction house's own rules and its answer for a draw (its switches on the Icons page).
@@ -573,17 +638,29 @@ function AuctionMixin:GetStatusRules()
     return auction and auction:GetStatusRules()
 end
 
-function AuctionMixin:GetDisplayRules(...)
+-- What is for sale in the auction house is shown by its switches. A pile of the toon's own on
+-- the Sell page is shown as what the toon holds, which is what a feature that declares nothing
+-- shows (the settings for the bags, the auction icon with them).
+function AuctionMixin:GetDisplayRules(button, item, feature, locationInfo, ...)
+    if IsSellLine(locationInfo) then
+        return nil
+    end
     local auction = CaerdonWardrobe:GetFeature("Auction")
-    return auction and auction:GetDisplayRules(...)
+    return auction and auction:GetDisplayRules(button, item, feature, locationInfo, ...)
 end
 
-function AuctionMixin:GetDisplayInfo(...)
+function AuctionMixin:GetDisplayInfo(button, item, feature, locationInfo, ...)
+    if IsSellLine(locationInfo) then
+        return nil
+    end
     local auction = CaerdonWardrobe:GetFeature("Auction")
-    return auction and auction:GetDisplayInfo(...)
+    return auction and auction:GetDisplayInfo(button, item, feature, locationInfo, ...)
 end
 
 function AuctionMixin:GetTooltipData(item, locationInfo)
+    if IsSellLine(locationInfo) then
+        return C_TooltipInfo.GetBagItem(locationInfo.bag, locationInfo.slot)
+    end
     local auction = CaerdonWardrobe:GetFeature("Auction")
     return auction and auction:GetTooltipData(item, locationInfo)
 end
@@ -593,6 +670,11 @@ AuctionMixin.integration = {
     hookPoints = {
         "DaylightUI.API.For", "DaylightUI.API.For(addon).Hook", "DaylightUI.Win.Parts.SetItemIcon",
         "DaylightUI.Win.Parts.SetItemIcon hooked",
+    },
+    -- Daylight UI's auction house is a module of its own, which the player can leave off.
+    optionalHookPoints = {
+        "DaylightUI_AuctionHouse SellPage.FillList", "DaylightUI_AuctionHouse Bags.Slot",
+        "DaylightUI_AuctionHouse SellPage.FillList hooked",
     },
 }
 
@@ -606,15 +688,99 @@ function AuctionMixin:Init()
     end
     local me = API.For(ADDON_NAME)
     local parts = type(DaylightUI.Win) == "table" and DaylightUI.Win.Parts or nil
+    -- Each is looked for whatever the other is, so the report names every one that is gone.
     local canHook = self:NoteHookPoint("DaylightUI.API.For(addon).Hook", me, "Hook")
-    canHook = self:NoteHookPoint("DaylightUI.Win.Parts.SetItemIcon", parts, "SetItemIcon") and canHook
+    local hasIconSetter = self:NoteHookPoint("DaylightUI.Win.Parts.SetItemIcon", parts, "SetItemIcon")
     if not canHook then
         return
     end
 
-    self.hooked = AttachAndNote(self, me.Hook, parts, "SetItemIcon", "DaylightUI.Win.Parts.SetItemIcon hooked", function(frame)
-        self:OnItemIconSet(frame)
+    -- The rows and the Sell page's lines stand apart: one whose function is gone leaves the
+    -- other drawn.
+    if hasIconSetter then
+        self.hooked = AttachAndNote(self, me.Hook, parts, "SetItemIcon", "DaylightUI.Win.Parts.SetItemIcon hooked", function(frame)
+            self:OnItemIconSet(frame)
+        end)
+    end
+    self.me = me
+    self:WhenAddOnLoaded("DaylightUI_AuctionHouse", self.AttachSellPage)
+end
+
+function AuctionMixin:AttachSellPage()
+    local module = type(DaylightUI.GetModule) == "function" and DaylightUI:GetModule("AuctionHouse") or nil
+    local parts = type(module) == "table" and type(module.ns) == "table" and module.ns or nil
+    local page = parts and type(parts.SellPage) == "table" and parts.SellPage or nil
+    local bags = parts and type(parts.Bags) == "table" and parts.Bags or nil
+    local hasFill = self:NoteHookPoint("DaylightUI_AuctionHouse SellPage.FillList", page, "FillList")
+    local hasSlot = self:NoteHookPoint("DaylightUI_AuctionHouse Bags.Slot", bags, "Slot")
+    if not (hasFill and hasSlot) then
+        return
+    end
+    self.sellPage, self.sellBags = page, bags
+    AttachAndNote(self, self.me.Hook, page, "FillList", "DaylightUI_AuctionHouse SellPage.FillList hooked", function()
+        self:OnSellListFilled()
     end)
+end
+
+-- The lines of the Sell page's list as of its last fill, or nothing where the page is not
+-- built yet or is built another way.
+function AuctionMixin:GetSellLines()
+    local page = self.sellPage and self.sellPage.page
+    local left = type(page) == "table" and page.left or nil
+    local stack = type(left) == "table" and left.stack or nil
+    local lines = type(stack) == "table" and stack.pieces or nil
+    return type(lines) == "table" and lines or nil
+end
+
+-- One fill of the list. A line that held an item before and holds none now is cleared:
+-- Daylight UI hides it, its lines being pooled.
+function AuctionMixin:OnSellListFilled()
+    local lines = self:GetSellLines()
+    if not lines then
+        return
+    end
+    local before = sellShown
+    local shown = setmetatable({}, { __mode = "k" })
+    sellShown = shown
+    local madeSize = GetLineIconSize()
+    for _, line in ipairs(lines) do
+        self:AskSellLine(shown, line, madeSize)
+    end
+    if before then
+        for line in pairs(before) do
+            if not shown[line] then
+                ReleaseEntry(sellLines[line])
+            end
+        end
+    end
+end
+
+-- A line's item is the pile the page would put up for its key: that copy, in its bag slot.
+-- A heading of the list is no line, and a line whose pile the module has no slot for (it
+-- left the bags since) is drawn at the list's next fill, which the change brings.
+function AuctionMixin:AskSellLine(shown, line, madeSize)
+    local row = IsLine(line) and line.lineSpec.row or nil
+    local key = type(row) == "table" and row.key or nil
+    if key == nil then
+        return
+    end
+    local bag, slot = self.sellBags.Slot(key)
+    local link = type(bag) == "number" and type(slot) == "number" and C_Container.GetContainerItemLink(bag, slot) or nil
+    if type(link) ~= "string" then
+        return
+    end
+    local entry = GetEntry(sellLines, line)
+    shown[line] = true
+    -- The list is filled again with every change to the bags and to a price. What a line was
+    -- last asked for stands until it shows something else; Refresh() forgets it.
+    local asked = format("%s|%d|%d|%s", tostring(key), bag, slot, link)
+    if entry.key == asked then
+        return
+    end
+    entry.key = asked
+    self:Decorate(entry.holder, CaerdonItem:CreateFromBagAndSlot(bag, slot),
+        { locationKey = "sell-" .. tostring(key), type = "sell", bag = bag, slot = slot },
+        GetIconOptions(entry.holder, madeSize))
 end
 
 -- A row of an item in one of Daylight UI's tables: the table gives each row frame its kind,
@@ -673,13 +839,35 @@ function AuctionMixin:Refresh()
             end
         end
     end
+    -- The Sell page's list is not filled again as its page comes back either.
+    for line, entry in pairs(sellLines) do
+        if entry.key then
+            entry.key = nil
+            if not CaerdonWardrobe:AskWhenOnScreen(entry.holder, self, line) then
+                self:AskSellLineAgain(line)
+            end
+        end
+    end
 end
 
-function AuctionMixin:OnButtonOnScreen(row)
-    local entry = auctionRows[row]
+-- A line of the Sell page that is still one of its list's.
+function AuctionMixin:AskSellLineAgain(line)
+    if sellShown and sellShown[line] and self.sellBags then
+        self:AskSellLine(sellShown, line, GetLineIconSize())
+    end
+end
+
+function AuctionMixin:OnButtonOnScreen(frame)
+    local entry = auctionRows[frame]
     if entry then
         entry.key = nil
-        self:OnItemIconSet(row)
+        self:OnItemIconSet(frame)
+        return
+    end
+    entry = sellLines[frame]
+    if entry then
+        entry.key = nil
+        self:AskSellLineAgain(frame)
     end
 end
 
@@ -1360,7 +1548,8 @@ end
 -- lines, from, n), reached as the API's documentation says a module's parts are
 -- (DaylightUI:GetModule(name).ns). It returns the chips, each { text, colour }, and the numbers
 -- of the lines they took, which the card then leaves out of the addons' lines. It is wrapped
--- (AttachAndNote): a line from `from` on whose text is one this addon wrote is taken, and its
+-- (AttachAndNote): a line from `from` on whose two sides are what this addon wrote is taken
+-- (Daylight UI makes no chip of a line with a right side), and its
 -- gain is a chip in the colours the stat changes have (API.Colors: GOOD for an upgrade, DAMAGE
 -- for a loss, LABEL for neither).
 --
@@ -1424,7 +1613,7 @@ function SwapChipsMixin:AddChips(chips, skip, lines, from, n)
     local colours
     for index = from, n do
         local line = lines[index]
-        local gain = type(line) == "table" and tooltip:GetReplacementGainOfLine(line.left) or nil
+        local gain = type(line) == "table" and tooltip:GetReplacementGainOfLine(line.left, line.right) or nil
         local text, kind = tooltip:GetPlainGain(gain)
         if text then
             colours = colours or self.API.Colors()
@@ -1437,8 +1626,112 @@ function SwapChipsMixin:AddChips(chips, skip, lines, from, n)
     end
 end
 
+-- This addon's own windows beside Daylight UI's (NS.Windows): the sell list, the mail list and
+-- the window to drop items on. No item buttons are drawn here.
+--
+-- Where they stand. Daylight UI has a vendor's goods in its NPC window and the mailbox in a
+-- window of its own, and holds the game's MerchantFrame and MailFrame aside under a frame of
+-- its own while it does (shown, and not seen). The sell list and the mail list are hung on
+-- Daylight UI's window in the game's place: the NPC window is one the API names for another
+-- addon to dock to (API.GetFrame("npc")); the mailbox has no name there, and is found by the
+-- name Daylight UI makes its window with. Daylight UI opens its window a moment after the game
+-- shows its own: while the game's window is shown and held aside, Daylight UI's is the host
+-- already, so a list does not stand somewhere else first.
+--
+-- How they look. API.For(addon).RegisterSkin hands a skin its Kit once Daylight UI's Skins
+-- module is there, with a switch of the skin's own for the player (Extras > Game window skins
+-- > Other addons). The windows are the game's templates, which is what the Kit dresses:
+-- Kit.Window for the window and Kit.Auto for what is in it, and for each row made later. With
+-- the module or the switch off there is no Kit, and the windows stay the game's.
+local WindowsMixin = {}
+
+-- Between Daylight UI's window and the one hung on it.
+local WINDOW_GAP = 8
+local MAIL_WINDOW_NAME = "DaylightUIMail"
+
+function WindowsMixin:GetName()
+    return "DaylightUIWindows"
+end
+
+WindowsMixin.integration = {
+    addon = addonName,
+    hookPoints = { "DaylightUI.API.GetFrame", "DaylightUI.API.For" },
+    -- The Skins module is one the player can leave off, and the mail window is made when
+    -- the mailbox is first opened.
+    optionalHookPoints = {
+        "DaylightUI.API.For(addon).RegisterSkin", "DaylightUI.API.For(addon).RegisterSkin taken",
+        "DaylightUI_Skins Kit.Window", "DaylightUI_Skins Kit.Auto", "DaylightUIMail window",
+    },
+}
+
+function WindowsMixin:Init()
+    local API = GetAPI()
+    if not API then
+        return
+    end
+    self.API = API
+    if self:NoteHookPoint("DaylightUI.API.GetFrame", API, "GetFrame") then
+        NS.Windows:SetHostFinder(function(kind)
+            return self:FindHost(kind)
+        end)
+    end
+    local me = self:NoteHookPoint("DaylightUI.API.For", API, "For") and API.For(ADDON_NAME) or nil
+    if self:NoteHookPoint("DaylightUI.API.For(addon).RegisterSkin", me, "RegisterSkin") then
+        local function OnKit(Kit)
+            self:OnKit(Kit)
+        end
+        -- False where the Skins module is off: the windows stay the game's.
+        local taken = me.RegisterSkin(ADDON_NAME, OnKit)
+        self:NoteHookPoint("DaylightUI.API.For(addon).RegisterSkin taken", { taken = taken == true and OnKit or nil }, "taken")
+    end
+end
+
+-- Daylight UI's window in the place of the game's vendor window or mailbox, while it is on
+-- screen or about to be, and the gap beside it.
+function WindowsMixin:FindHost(kind)
+    local host, game
+    if kind == "sell" then
+        host, game = self.API.GetFrame("npc"), MerchantFrame
+    elseif kind == "mail" then
+        host, game = _G[MAIL_WINDOW_NAME], MailFrame
+        if type(host) == "table" and not self.mailWindowNoted then
+            self.mailWindowNoted = true
+            self:NoteHookCalled("DaylightUIMail window")
+        end
+    end
+    if type(host) ~= "table" or type(host.IsVisible) ~= "function" then
+        return nil
+    end
+    if host:IsVisible() then
+        return host, WINDOW_GAP
+    end
+    if type(game) == "table" and game:IsShown() and game:GetParent() ~= UIParent then
+        return host, WINDOW_GAP
+    end
+    return nil
+end
+
+function WindowsMixin:OnKit(Kit)
+    local hasWindow = self:NoteHookPoint("DaylightUI_Skins Kit.Window", Kit, "Window")
+    local hasAuto = self:NoteHookPoint("DaylightUI_Skins Kit.Auto", Kit, "Auto")
+    if not (hasWindow and hasAuto) then
+        return
+    end
+    NS.Windows:SetLook({
+        Window = function(frame)
+            Kit.Window(frame)
+            Kit.Auto(frame)
+        end,
+        -- A row made after its window: what is in it, the row itself being a plain frame.
+        Part = function(part)
+            Kit.Auto(part)
+        end,
+    })
+end
+
 if select(4, C_AddOns.GetAddOnInfo(addonName)) then
     if C_AddOns.IsAddOnLoaded(addonName) then
+        CaerdonWardrobe:RegisterFeature(WindowsMixin)
         CaerdonWardrobe:RegisterFeature(VendorMixin)
         CaerdonWardrobe:RegisterFeature(BagSlotsMixin)
         CaerdonWardrobe:RegisterFeature(AuctionMixin)

@@ -783,7 +783,49 @@ return function(H, S)
         function stateful:SetFrameLevel(level) Value(self).level = level end
         function stateful:GetFrameLevel() return Value(self).level or 3 end
         function stateful:SetFormattedText(pattern, ...) self:SetText(pattern:format(...)) end
+        function stateful:SetTexCoord(left, right, top, bottom)
+            Value(self).cut = ("%.3f %.3f %.3f %.3f"):format(left, right, top, bottom)
+        end
+        -- Whether a mask cuts a texture.
+        function stateful:AddMaskTexture() Value(self).masked = true end
+        function stateful:RemoveMaskTexture() Value(self).masked = false end
+        -- Which of a layer's textures is over which.
+        function stateful:CreateTexture(name, layer, template, subLevel)
+            local texture = base.__index(self, "CreateTexture")(self, name, layer, template, subLevel)
+            Value(texture).subLevel = subLevel or 0
+            return texture
+        end
         world.Value = Value
+        -- The gold ring that lies over a mark, while it is on the button.
+        function world.RingOver(icon)
+            local background = icon and icon.mogStatusBackground
+            local over = background and background.caerdonRingOver
+            if not over or not over:IsShown() then
+                return nil
+            end
+            return setmetatable({
+                texture = over:GetAtlas() or over:GetTexture(),
+                cut = Value(over).cut,
+                over = Value(over).subLevel > (Value(icon).subLevel or 0),
+                on = (Value(over).point or {})[2] == background and "background" or "elsewhere",
+                -- How far the ring's middle is from that of what is under the mark.
+                x = (Value(over).point or {})[4] or 0,
+                y = (Value(over).point or {})[5] or 0,
+                width = over:GetWidth(),
+                alpha = over:GetAlpha(),
+            }, world.RingOverMeta)
+        end
+        -- Two draws are compared value by value: two rings are the same where all they have is.
+        world.RingOverMeta = {
+            __eq = function(one, two)
+                for key, value in pairs(one) do
+                    if two[key] ~= value then
+                        return false
+                    end
+                end
+                return true
+            end,
+        }
 
         local wrappers = {}
         client.frameMeta = {
@@ -828,10 +870,13 @@ return function(H, S)
         return item
     end
 
-    local STATUSES = { "own", "ownPlus", "transform", "other", "otherPlus", "send", "otherNoLoot", "otherPlusNoLoot", "otherSpec",
+    local STATUSES = { "own", "ownPlus", "transform", "train", "other", "otherPlus", "send", "otherNoLoot", "otherPlusNoLoot", "otherSpec",
         "otherSpecPlus", "lowSkill", "lowSkillPlus", "upgrade", "upgradeLowSkill", "upgradeNonEquipment", "sellable",
         "auction", "auctionGoods", "quest", "collected", "oldexpansion", "openable", "locked", "readable",
-        "refundable", "canCombine", "readyToCombine", "needForProfession", "housingOwned", "waiting", "notAStatus" }
+        "refundable", "canCombine", "readyToCombine", "needForProfession", "housingOwned", "waiting", "notAStatus",
+        -- Last, so that what is written down for the statuses before it stays comparable with
+        -- the code from before this one: a draw's timers end a few frames into the next.
+        "ingredient" }
 
     -- Each: what one button is drawn with, status after status. config(c) changes the settings,
     -- options(world, button) makes the options table, button(world, button) prepares the button.
@@ -1050,6 +1095,16 @@ return function(H, S)
             info = { upgradeItemLevelDelta = 5, isUpgrade = true, upgradeStatus = "upgrade", canEquip = true,
                 hasMetRequirements = true } },
         { name = "one that starts a quest, no window", smallMark = "quest", feature = false },
+        -- An ingredient kept for a recipe (the status "ingredient"): the profession's icon,
+        -- which comes with the verdict (keptIcon), on what the toon holds and where the
+        -- player asked for the mark.
+        { name = "an ingredient kept for a recipe", keptIcon = 134400, item = { inBags = true },
+            config = function(config) config.Icon.ShowKeptIngredients = true end },
+        { name = "an ingredient kept for a recipe, not held", keptIcon = 134400,
+            config = function(config) config.Icon.ShowKeptIngredients = true end },
+        { name = "an ingredient kept for a recipe, the mark switched off", keptIcon = 134400, item = { inBags = true } },
+        { name = "an ingredient kept for a recipe, no icon for its profession", item = { inBags = true },
+            config = function(config) config.Icon.ShowKeptIngredients = true end },
         -- A slot smaller than a bag's (options.slotScale): the player's layout as above, with
         -- the two texts, their space from the edge and the nudges smaller by as much.
         { name = "the player's layout, on a small slot", binding = "BoE",
@@ -1101,7 +1156,7 @@ return function(H, S)
             if direct then
                 -- As the layout editor calls them: each half asks for the display rules itself.
                 core:SetItemButtonStatus(button, item, feature, nil, options, status, variant.binding, info, nil,
-                    variant.smallMark)
+                    variant.smallMark, variant.keptIcon, variant.keptLine)
                 core:SetItemButtonMogStatusFilter(button, options.isFiltered)
                 core:SetItemButtonBindType(button, item, feature, nil, options, status, variant.binding)
             else
@@ -1109,8 +1164,9 @@ return function(H, S)
                 -- The binding result carries the status code's own upgrade verdict, which
                 -- ProcessItem puts on the transmog info for the badge.
                 function drawItem:GetCaerdonStatus()
-                    return true, status, variant.binding, { upgradeStatus = info and info.upgradeStatus }, info,
-                        variant.smallMark
+                    return true, status, variant.binding,
+                        { upgradeStatus = info and info.upgradeStatus, keptIcon = variant.keptIcon, keptLine = variant.keptLine },
+                        info, variant.smallMark
                 end
                 core:ProcessItem(button, drawItem, feature, nil, options)
             end
@@ -1135,6 +1191,7 @@ return function(H, S)
                 routeBadge = overlay.caerdonHasRouteBadge == true,
                 readableBadge = overlay.caerdonSmallMark == "readable",
                 smallMark = overlay.caerdonSmallMark,
+                badgeShown = icon.upgradeBadge ~= nil and icon.upgradeBadge:IsShown() and true or false,
                 badgeTexture = icon.upgradeBadge and icon.upgradeBadge:IsShown() and
                     (icon.upgradeBadge:GetAtlas() or icon.upgradeBadge:GetTexture()) or nil,
                 badgeWidth = icon.upgradeBadge and icon.upgradeBadge:IsShown() and icon.upgradeBadge:GetWidth() or nil,
@@ -1143,6 +1200,24 @@ return function(H, S)
                 hasIcon = hasIcon, hasText = hasText, hasGain = hasGain,
                 playing = overlay.mogAnim ~= nil and overlay.mogAnim:IsPlaying(),
                 width = icon:GetWidth(),
+                backgroundWidth = icon.mogStatusBackground:GetWidth(),
+                -- How far the background stands from the icon's middle.
+                ringX = ((world.Value(icon.mogStatusBackground).point or {})[4] or 0) - ((world.Value(icon).point or {})[4] or 0),
+                ringY = ((world.Value(icon.mogStatusBackground).point or {})[5] or 0) - ((world.Value(icon).point or {})[5] or 0),
+                -- Whether the icon is cut round, and to what share of its size.
+                round = icon.caerdonRingMaskOn == true,
+                roundShare = icon.caerdonMaskShare,
+                -- Whether the cut is around the ring's middle (the background's) or the icon's.
+                cutOnRing = icon.caerdonRingMaskOn == true and icon.caerdonMaskOnRing == true,
+                cutWidth = icon.caerdonRingMaskOn == true and icon.caerdonRingMask:GetWidth() or nil,
+                -- The gold ring that lies over a mark, while it is on the button, and whether
+                -- what is under the mark is cut round with it.
+                ringOver = world.RingOver(icon),
+                discCut = world.Value(icon.mogStatusBackground).masked == true,
+                -- What the icon's cut is around: the ring over it, or the icon itself.
+                cutOn = icon.caerdonRingMaskOn == true and
+                    ((world.Value(icon.caerdonRingMask).point or {})[2] == icon and "icon" or
+                        (world.Value(icon.caerdonRingMask).point or {})[2] == icon.mogStatusBackground.caerdonRingOver and "ring" or "elsewhere") or nil,
                 textScale = world.Value(overlay.bindsOnText).scale,
                 gainScale = world.Value(overlay.upgradeDeltaText).scale,
                 textAnchor = (world.Value(overlay.bindsOnText).point or {})[1],
@@ -1176,6 +1251,314 @@ return function(H, S)
         for _, variant in ipairs(VARIANTS) do
             direct[variant.name] = DrawVariant(world, variant, true)
         end
+        -- A client that has the atlases: an icon with one is the atlas, and the cut of the file
+        -- that stands in for it is not set (a cut is laid over an atlas's own: a Forever
+        -- client drew one blade's tip of the swords). Not part of what is written down.
+        local logged = #world.log
+        local plainTextures = rawget(env, "C_Texture")
+        rawset(env, "C_Texture", { GetAtlasInfo = function() return {} end })
+        local withAtlas = DrawVariant(world, { name = "a client with atlases" }, true)
+        rawset(env, "C_Texture", plainTextures)
+        local inTrain, fileCut = false, nil
+        for index = logged + 1, #world.log do
+            local line = world.log[index]
+            if line:sub(1, 3) == "== " then
+                inTrain = line == "== a client with atlases / train"
+            elseif inTrain and line:find(":SetTexCoord(0.5, 1, 0, ", 1, true) then
+                fileCut = line
+            end
+        end
+        for index = #world.log, logged + 1, -1 do
+            world.log[index] = nil
+        end
+        Equal(withAtlas.train.texture, "UI-HUD-UnitFrame-Player-CombatIcon", "atlas: the swords are the atlas where the client has it")
+        Equal(fileCut, nil, "atlas: and the file's cut is not laid over it")
+
+        -- The player's icon theme (CaerdonIconThemes.lua). With any theme but Classic every icon
+        -- is one picture of the addon's own: no cut, no tint, no ring of the game's behind it.
+        -- Where it is drawn and how large is as before. Not part of what is written down,
+        -- which is the Classic drawing.
+        do
+            local logBefore = #world.log
+            local function Art(name, small)
+                return "Interface\\AddOns\\CaerdonWardrobe\\art\\emblem\\" .. name .. (small and "-s" or "") .. ".tga"
+            end
+            -- The one picture of an icon with its mark.
+            local function Pair(main, mark)
+                return "Interface\\AddOns\\CaerdonWardrobe\\art\\emblem\\pair-" .. main .. "-" .. mark .. ".tga"
+            end
+            local function Themed(variant)
+                local config = variant.config
+                variant.config = function(settings)
+                    settings.Icon.Theme = "emblem"
+                    if config then
+                        config(settings)
+                    end
+                end
+                variant.name = "theme: " .. variant.name
+                return DrawVariant(world, variant, true)
+            end
+            local classic = results["plain"]
+            local themed = Themed({ name = "plain" })
+            -- What a draw with no badge reports for the badge's texture.
+            local plainBadgeNone = themed.sellable.badgeTexture or ""
+            local STATUS_ART = { own = "own", ownPlus = "ownPlus", other = "other", otherPlus = "otherPlus", otherSpec = "otherSpec",
+                otherSpecPlus = "otherSpecPlus", otherNoLoot = "otherNoLoot", otherPlusNoLoot = "otherPlusNoLoot",
+                lowSkill = "lowSkill", lowSkillPlus = "lowSkillPlus", send = "send", train = "train", sellable = "sellable",
+                quest = "quest", oldexpansion = "oldexpansion", openable = "openable", locked = "locked", readable = "readable",
+                refundable = "refundable", canCombine = "canCombine", readyToCombine = "readyToCombine",
+                needForProfession = "own", waiting = "waiting", upgrade = "upgrade", upgradeNonEquipment = "upgrade",
+                upgradeLowSkill = "lowSkill", transform = "transformCatalyst", housingOwned = "housing" }
+            local wrong = {}
+            for _, status in ipairs(STATUSES) do
+                local drawn, before = themed[status], classic[status]
+                local expected = STATUS_ART[status] and Art(STATUS_ART[status]) or nil
+                if status == "auction" or status == "auctionGoods" then
+                    -- As in Classic: the auction's own icon where the window shows it, the
+                    -- sell icon for "auction" where it does not.
+                    expected = before.texture == classic.sellable.texture and Art("sellable") or
+                        ((before.texture or "") ~= "" and Art("auction") or nil)
+                end
+                local texture = drawn.texture ~= "" and drawn.texture or nil
+                if texture ~= expected then
+                    wrong[#wrong + 1] = ("%s is %s"):format(status, tostring(drawn.texture))
+                end
+                if texture and (drawn.background or "") ~= "" then
+                    wrong[#wrong + 1] = status .. " has a background"
+                end
+                if texture and drawn.colour ~= "1.00 1.00 1.00" then
+                    wrong[#wrong + 1] = status .. " is tinted " .. tostring(drawn.colour)
+                end
+                if texture and (drawn.round or drawn.ringOver) then
+                    wrong[#wrong + 1] = status .. " is cut round or under a ring"
+                end
+                if drawn.hasIcon ~= before.hasIcon or drawn.alpha ~= before.alpha or drawn.playing ~= before.playing then
+                    wrong[#wrong + 1] = status .. " differs from Classic in whether it is there, its alpha or its motion"
+                end
+            end
+            Equal(#wrong, 0, "theme: every status is the theme's picture of it, whole and untinted, shown and moving as in Classic ("
+                .. table.concat(wrong, "; ", 1, math.min(#wrong, 6)) .. ")")
+            Equal(themed.own.width, classic.own.width, "theme: a prominent icon is as large as in Classic")
+            Equal(themed.other.width, classic.other.width, "theme: (the other one too)")
+            Equal(themed.quest.width, themed.sellable.width, "theme: the others have one size")
+            Check(themed.sellable.width < themed.own.width, "theme: which is the smaller one")
+            Equal(themed.upgrade.width, themed.sellable.width, "theme: an arrow fills its picture, with no ring to stand in")
+            Equal(themed.upgrade.hasUpgrade, true, "theme: an upgrade's icon is still known to be the upgrade's")
+
+            -- Whose upgrade it is: a picture each, where Classic tints one arrow.
+            local pawn = Themed({ name = "Pawn's upgrade", info = { pawnIdentifiedUpgrade = true, isUpgrade = true } })
+            Equal(pawn.upgrade.texture, Art("upgradePawn"), "theme: Pawn's upgrade has its own picture")
+            local offTree = Themed({ name = "off-tree", info = { pawnOffTreeUpgrade = true, isUpgrade = true },
+                config = function(config) config.Icon.ShowOtherSpecUpgrades = true end })
+            Equal(offTree.upgrade.texture, Art("upgradeOtherSpec"), "theme: and so has another spec's")
+
+            -- The small arrow on another icon: one small picture, at the size the ring had.
+            local badge = Themed({ name = "upgrade", info = { upgradeItemLevelDelta = 5, isUpgrade = true, upgradeStatus = "upgrade",
+                canEquip = true, hasMetRequirements = true } })
+            local classicBadge = results["upgrade"]
+            -- On a star the two are one picture, with nothing on the corner.
+            Equal(badge.own.texture, Pair("own", "upgrade"), "theme, badge: the star and the arrow are one picture")
+            Equal(badge.own.badgeTexture or "", plainBadgeNone, "theme, badge: with nothing on its corner")
+            Equal(badge.own.badgeShown, false, "theme, badge: the corner's own texture is not shown")
+            Equal(badge.lowSkill.badgeShown, true, "theme, badge: (as it is where the mark is on the corner)")
+            Equal(badge.own.badge, true, "theme, badge: which is known to be the upgrade's")
+            Equal(badge.own.width, themed.own.width, "theme, badge: as large as the star alone")
+            Equal(badge.own.playing, themed.own.playing, "theme, badge: and moving as it does")
+            Equal(badge.own.gain, classicBadge.own.gain, "theme, badge: the level gain is as in Classic")
+            Equal(badge.ownPlus.texture, Pair("ownPlus", "upgrade"), "theme, badge: a known look's star has its own")
+            Equal(badge.other.texture, Pair("other", "upgrade"), "theme, badge: and so has the star for another toon")
+            -- An icon the themes have no such picture with keeps its own, with the small arrow.
+            Equal(badge.lowSkill.texture, Art("lowSkill"), "theme, badge: the mark for not yet stays as it is")
+            Equal(badge.lowSkill.badgeTexture, Art("upgrade", true), "theme, badge: with the small arrow on it")
+            Equal(badge.lowSkill.badge, true, "theme, badge: which is known to be the upgrade's")
+            Check((badge.lowSkill.ringTexture or "") == "", "theme, badge: with no ring of the game's around it")
+            Equal(badge.lowSkill.badgeColour, "1.00 1.00 1.00", "theme, badge: untinted")
+            Check(badge.lowSkill.badgeWidth > classicBadge.lowSkill.badgeWidth, "theme, badge: as large as Classic's ring, not as its arrow ("
+                .. tostring(badge.lowSkill.badgeWidth) .. ", " .. tostring(classicBadge.lowSkill.badgeWidth) .. ")")
+            local pawnBadge = Themed({ name = "Pawn's upgrade on a look", info = { upgradeItemLevelDelta = 5, isUpgrade = true,
+                upgradeStatus = "upgrade", pawnIdentifiedUpgrade = true, canEquip = true, hasMetRequirements = true } })
+            Equal(pawnBadge.own.texture, Pair("own", "upgradePawn"), "theme, badge: Pawn's upgrade on a star is the star with Pawn's chevrons")
+            local later = Themed({ name = "an upgrade to come", info = { upgradeItemLevelDelta = 5, upgradeStatus = "upgradeLowSkill" } })
+            Equal(later.own.texture, Pair("own", "lowSkill"), "theme, badge: an upgrade to come is the star with the mark for not yet")
+            Equal(later.own.badgeTexture or "", plainBadgeNone, "theme, badge: as one picture")
+
+            -- The small mark of an item that is two things.
+            local read = Themed({ name = "a quest's item that can be read", smallMark = "readable" })
+            Equal(read.quest.texture, Pair("quest", "readable"), "theme, mark: the book with the quest's mark in its fold")
+            Equal(read.quest.badgeTexture or "", plainBadgeNone, "theme, mark: with nothing on its corner")
+            Equal(read.quest.badgeShown, false, "theme, mark: the corner's own texture is not shown")
+            Equal(read.quest.smallMark, "readable", "theme, mark: noted as in Classic")
+            Equal(read.quest.width, themed.quest.width, "theme, mark: as large as the quest icon")
+            local sold = Themed({ name = "one to sell that a quest still takes", smallMark = "sellable" })
+            Equal(sold.quest.texture, Pair("quest", "sellable"), "theme, mark: the coins with the quest's mark")
+            Equal(sold.quest.smallMark, "sellable", "theme, mark: noted as in Classic")
+            local auctioned = Themed({ name = "one to auction that a quest still takes", smallMark = "auction", item = { inBags = true },
+                config = function(config) config.Icon.ShowAuctionValue = true end })
+            Equal(auctioned.quest.texture, Pair("quest", "auction"), "theme, mark: the gavel with the quest's mark")
+            local starter = Themed({ name = "one that starts a quest", smallMark = "quest" })
+            Equal(starter.own.texture, Pair("own", "quest"), "theme, mark: an item that starts a quest has the star with the quest's mark")
+            Equal(starter.own.smallMark, "quest", "theme, mark: noted as in Classic")
+            Equal(starter.lowSkill.texture, Art("lowSkill"), "theme, mark: one that asks for a level has the mark for not yet")
+            Equal(starter.lowSkill.badgeTexture, Art("quest", true), "theme, mark: with the small quest icon on it")
+
+            -- A recipe whose first craft gives a bonus: Classic has the game's plus behind the
+            -- icon, a theme its own plus small on the icon's corner.
+            local craft = Themed({ name = "first craft", item = { extraData = { recipeInfo = { firstCraft = true } } } })
+            local classicCraft = results["first craft"]
+            Check((classicCraft.own.background or "") ~= "" and (classicCraft.own.badgeTexture or "") == "",
+                "theme, first craft: Classic has the plus behind the star and no mark on it")
+            Equal(craft.own.texture, Pair("own", "firstCraft"), "theme, first craft: the star with the spark")
+            Check((craft.own.background or "") == "", "theme, first craft: with nothing behind it")
+            Equal(craft.own.badgeTexture or "", plainBadgeNone, "theme, first craft: and nothing on its corner")
+            Equal(craft.own.smallMark, "firstCraft", "theme, first craft: noted as the mark it is")
+            Equal(craft.sellable.texture, Art("sellable"), "theme, first craft: an icon with no such picture stays as it is")
+            Equal(craft.sellable.badgeTexture, Art("firstCraft", true), "theme, first craft: with the small spark on it")
+            local craftStarter = Themed({ name = "first craft, and it starts a quest", smallMark = "quest",
+                item = { extraData = { recipeInfo = { firstCraft = true } } } })
+            Equal(craftStarter.own.texture, Pair("own", "quest"), "theme, first craft: a quest's mark comes first")
+            Equal(themed.own.texture, Art("own"), "theme, first craft: a recipe without the bonus has the star alone")
+            Equal(themed.own.badgeTexture or "", plainBadgeNone, "theme, first craft: no mark on a recipe without the bonus")
+
+            -- A piece kept for a look, by two places.
+            local routes = Themed({ name = "look by raising, then the Catalyst",
+                info = { transformLook = { route = "upgrade", secondRoute = "catalyst" } } })
+            Equal(routes.transform.texture, Pair("transformUpgrade", "transformCatalyst"),
+                "theme, look: the upgrade track's steps inside the Catalyst's arrows")
+            Equal(routes.transform.badgeTexture or "", plainBadgeNone, "theme, look: with nothing on its corner")
+            Equal(routes.transform.badgeShown, false, "theme, look: the corner's own texture is not shown")
+            Equal(routes.transform.routeBadge, true, "theme, look: noted as in Classic")
+            local oneRoute = Themed({ name = "look by raising", info = { transformLook = { route = "upgrade" } } })
+            Equal(oneRoute.transform.texture, Art("transformUpgrade"), "theme, look: one place alone is its own picture")
+
+            -- A gear set's piece, and one as good as what is worn.
+            local set = Themed({ name = "gear set as icon", binding = "Alpha", item = { sets = { "Alpha" } },
+                config = function(config)
+                    config.Binding.ShowGearSets = true
+                    config.Binding.ShowGearSetsAsIcon = true
+                end })
+            Equal(set.collected.texture, Art("gearSet"), "theme: a gear set's piece has the tunic")
+            local setUpgrade = Themed({ name = "gear set as icon, upgrade", binding = "Alpha", item = { sets = { "Alpha" } },
+                info = { upgradeItemLevelDelta = 5, isUpgrade = true },
+                config = function(config)
+                    config.Binding.ShowGearSets = true
+                    config.Binding.ShowGearSetsAsIcon = true
+                end })
+            Equal(setUpgrade.upgrade.texture, Pair("gearSet", "upgrade"), "theme: one that is better gear has the arrow on the tunic")
+            Equal(setUpgrade.upgrade.badgeTexture or "", plainBadgeNone, "theme: and nothing on its corner")
+            Equal(setUpgrade.upgrade.badge, true, "theme: noted as the upgrade it is")
+            Equal(set.collected.round, false, "theme: which is not cut round")
+            local equal = Themed({ name = "equal level",
+                info = { equalItemLevelEquipped = true, canEquip = true, hasMetRequirements = true, matchesLootSpec = true },
+                config = function(config) config.Icon.SameLevelBehavior = "neutral" end })
+            Equal(equal.collected.texture, Art("equal"), "theme: a piece as good as what is worn has the equals sign")
+            Check((equal.collected.background or "") == "", "theme: with no ring behind it")
+
+            -- An ingredient's profession: the theme's own picture of it, by the profession's
+            -- skill line. One picture, as the theme's other icons are: no ring, no disc, no
+            -- cut, as large as the other marks of something kept.
+            local classicKept = results["an ingredient kept for a recipe"].ingredient
+            local tailoring = Themed({ name = "an ingredient kept for a recipe", keptIcon = 134400, keptLine = 197,
+                item = { inBags = true }, config = function(config) config.Icon.ShowKeptIngredients = true end })
+            Equal(tailoring.ingredient.texture, Art("profTailoring"), "theme, profession: the theme's picture of the profession")
+            Check((tailoring.ingredient.background or "") == "", "theme, profession: with no disc under it")
+            Equal(tailoring.ingredient.ringOver, nil, "theme, profession: and no ring over it")
+            Equal(tailoring.ingredient.round, false, "theme, profession: not cut round")
+            Equal(tailoring.ingredient.width, set.collected.width, "theme, profession: as large as a gear set's mark")
+            Equal(tailoring.ingredient.alpha, classicKept.alpha, "theme, profession: as faint as in Classic")
+            Equal(tailoring.ingredient.playing, false, "theme, profession: and still")
+            local cooking = Themed({ name = "an ingredient kept for a recipe", keptIcon = 134400, keptLine = 185,
+                item = { inBags = true }, config = function(config) config.Icon.ShowKeptIngredients = true end })
+            Equal(cooking.ingredient.texture, Art("profCooking"), "theme, profession: each profession its own")
+            -- And by the queue, which hands the verdict's skill line to the draw.
+            local queued = DrawVariant(world, { name = "theme: an ingredient kept for a recipe, by the queue", keptIcon = 134400,
+                keptLine = 197, item = { inBags = true }, config = function(config)
+                    config.Icon.Theme = "emblem"
+                    config.Icon.ShowKeptIngredients = true
+                end })
+            Equal(queued.ingredient.texture, Art("profTailoring"), "theme, profession: a queued draw has the picture too")
+            local notHeld = Themed({ name = "an ingredient kept for a recipe, not held", keptIcon = 134400, keptLine = 197,
+                config = function(config) config.Icon.ShowKeptIngredients = true end })
+            Check((notHeld.ingredient.texture or "") == "", "theme, profession: only on what the toon holds, as in Classic")
+            -- In Classic the skill line changes nothing.
+            local withLine = DrawVariant(world, { name = "an ingredient kept for a recipe", keptIcon = 134400, keptLine = 197,
+                item = { inBags = true }, config = function(config) config.Icon.ShowKeptIngredients = true end }, true)
+            Equal(withLine.ingredient.texture, classicKept.texture, "theme, profession: Classic keeps the game's picture")
+            Equal((withLine.ingredient.ringOver or {}).texture, (classicKept.ringOver or {}).texture, "theme, profession: in the store's ring")
+
+            -- A profession the theme has no picture of: the game's, in the theme's ring.
+            local kept = Themed({ name = "an ingredient kept for a recipe", keptIcon = 134400, keptLine = 99999, item = { inBags = true },
+                config = function(config) config.Icon.ShowKeptIngredients = true end })
+            Equal(kept.ingredient.texture, 134400, "theme, ring: the profession's picture is the game's")
+            Equal(kept.ingredient.background, "Interface\\AddOns\\CaerdonWardrobe\\art\\emblem\\disc.tga", "theme, ring: on the theme's disc")
+            Equal((kept.ingredient.ringOver or {}).texture, "Interface\\AddOns\\CaerdonWardrobe\\art\\emblem\\ring.tga",
+                "theme, ring: under the theme's ring")
+            Equal((kept.ingredient.ringOver or {}).x, 0, "theme, ring: which is in the middle of its disc")
+            Equal(kept.ingredient.width, classicKept.width, "theme, ring: the picture as large as in Classic")
+            Equal((kept.ingredient.ringOver or {}).width, (classicKept.ringOver or {}).width, "theme, ring: and the ring")
+            Equal(kept.ingredient.round, true, "theme, ring: the picture is cut to the ring")
+
+            -- One button, as the player changes the theme: each draw is the theme's of that
+            -- moment, and Classic comes back whole.
+            local config = H.DeepCopy(world.defaults)
+            config.Icon.ShowKeptIngredients = true
+            rawset(env, "CaerdonWardrobeConfig", config)
+            world.hide = nil
+            local button = world.client:NewFrame("Button")
+            button:SetSize(37, 37)
+            button.icon = button:CreateTexture()
+            button.icon:SetSize(37, 37)
+            local item = DrawnItem({ inBags = true })
+            local function Draw(status, keptIcon, info, keptLine)
+                core:SetupCaerdonButton(button, item, world.feature, nil, {})
+                core:SetItemButtonStatus(button, item, world.feature, nil, {}, status, nil, info, nil, nil, keptIcon, keptLine)
+                world.client:Tick(3)
+                local icon = core:GetCaerdonButton(button).mogStatus
+                return icon:GetAtlas() or icon:GetTexture(), world.RingOver(icon), icon,
+                    icon.upgradeBadgeRing and icon.upgradeBadgeRing:GetTexture()
+            end
+            local texture, ring = Draw("ingredient", 134400)
+            Equal((ring or {}).texture, (classicKept.ringOver or {}).texture, "change: Classic first: the store's ring")
+            config.Icon.Theme = "rune"
+            texture, ring = Draw("ingredient", 134400)
+            Equal((ring or {}).texture, "Interface\\AddOns\\CaerdonWardrobe\\art\\rune\\ring.tga", "change: another theme: its ring")
+            config.Icon.Theme = "sticker"
+            texture, ring = Draw("ingredient", 134400)
+            Equal((ring or {}).texture, "Interface\\AddOns\\CaerdonWardrobe\\art\\sticker\\ring.tga", "change: and the next one's")
+            texture = Draw("own")
+            Equal(texture, "Interface\\AddOns\\CaerdonWardrobe\\art\\sticker\\own.tga", "change: its star")
+            -- From a profession in a ring to one with a picture of the theme's and back: the
+            -- ring goes and comes.
+            texture, ring = Draw("ingredient", 134400, nil, 164)
+            Equal(texture, "Interface\\AddOns\\CaerdonWardrobe\\art\\sticker\\profBlacksmithing.tga", "change: a profession the theme has: its picture")
+            Equal(ring, nil, "change: and the ring is gone")
+            texture, ring = Draw("ingredient", 134400)
+            Equal(texture, 134400, "change: one it has not: the game's picture again")
+            Equal((ring or {}).texture, "Interface\\AddOns\\CaerdonWardrobe\\art\\sticker\\ring.tga", "change: in the theme's ring again")
+            config.Icon.Theme = "jelly"
+            texture, ring = Draw("ingredient", 134400, nil, 164)
+            Equal(texture, "Interface\\AddOns\\CaerdonWardrobe\\art\\jelly\\profBlacksmithing.tga", "change: a later theme: its picture of the profession")
+            config.Icon.Theme = "classic"
+            texture, ring = Draw("ingredient", 134400)
+            Equal((ring or {}).texture, (classicKept.ringOver or {}).texture, "change: back to Classic: the store's ring again")
+            Equal((ring or {}).x, (classicKept.ringOver or {}).x, "change: where it was")
+            texture = Draw("own")
+            Equal(texture, classic.own.texture, "change: and the store's star")
+            local _, _, icon, badgeRing = Draw("own", nil, { upgradeItemLevelDelta = 5, isUpgrade = true, upgradeStatus = "upgrade",
+                canEquip = true, hasMetRequirements = true })
+            Equal(badgeRing, classicBadge.own.ringTexture, "change: the small arrow has its ring again")
+            Equal(icon.caerdonBadgePlain, false, "change: and stands inside it")
+            config.Icon.Theme = "a theme that is not there"
+            texture = Draw("own")
+            Equal(texture, classic.own.texture, "change: a theme the addon does not have is Classic")
+            config.Icon.Theme = nil
+            texture = Draw("own")
+            Equal(texture, classic.own.texture, "change: and so is none at all")
+
+            for index = #world.log, logBefore + 1, -1 do
+                world.log[index] = nil
+            end
+        end
+
         NoErrors(world, "drawing")
         Check(splitAt > 5000, "drawing: the drawing was written down (" .. tostring(splitAt) .. " lines)")
 
@@ -1583,6 +1966,245 @@ return function(H, S)
         Equal(results["in the bags"].auction.hasIcon, true, "rules: the auction icon shows in the bags")
         Equal(plain.auction.hasIcon, true, "rules: elsewhere an auction status falls back to the sell icon")
         Equal(plain.auction.texture, "Interface\\Store\\category-icon-bag", "rules: which is the bag")
+
+        -- A weapon to train its skill with: the swords, as a minor icon, where the sell
+        -- icon is shown. The mocked client has no atlas, so it is the file here.
+        Equal(plain.train.texture, "Interface\\CharacterFrame\\UI-StateIcon", "train: the swords")
+        -- In the store's gold ring, which lies over the mark as it does in the store, with
+        -- a dark disc under the mark as the sell icon's bag has. The mocked client has no
+        -- atlas, so the ring is its file here.
+        local function Near(got, wanted, label)
+            Check(math.abs(got - wanted) < 0.001, label .. ": expected " .. tostring(wanted) .. ", got " .. tostring(got))
+        end
+        -- The disc is the ring of what cannot be looted, whose inside is dark: 0.95 of the
+        -- gold ring, where its own line is under the gold, and with nothing that cuts it.
+        local STORE_RING, DISC = "Interface\\Store\\Shop", "Interface\\HUD\\UIUnitFrameBoss2x"
+        -- The ring from gold edge to gold edge is 0.9 of a minor icon's size, as the bag's is
+        -- (29 of the 32 px its icon is cut to), and 0.76 of its own texture.
+        local RING_SIZE = plain.sellable.width * 0.9
+        local DISC_SIZE = RING_SIZE * 0.95
+        -- markShift: how far the ring's middle is from the mark's, as a share of the ring.
+        local function InRing(drawn, label, markShift)
+            Check(drawn.ringOver ~= nil, label .. ": the gold ring is on the button")
+            if not drawn.ringOver then
+                return
+            end
+            Equal(drawn.ringOver.texture, STORE_RING, label .. ": the store's ring")
+            Equal(drawn.ringOver.cut, "0.291 0.436 0.480 0.770", label .. ": the ring's cut of that file")
+            Equal(drawn.ringOver.over, true, label .. ": over the mark, not under it")
+            Equal(drawn.ringOver.on, "background", label .. ": placed against what is under the mark")
+            Near(drawn.ringOver.width, RING_SIZE / 0.76, label .. ": its texture as large as makes the ring that size")
+            Equal(drawn.ringOver.alpha, drawn.alpha, label .. ": as faint as the mark")
+            Equal(drawn.background, DISC, label .. ": a dark disc under the mark")
+            Equal(drawn.ringColour, plain.otherNoLoot.ringColour, label .. ": which is not tinted")
+            Near(drawn.backgroundWidth, DISC_SIZE, label .. ": its own line under the gold of the ring")
+            Equal(drawn.discCut, false, label .. ": and nothing cuts it, it is round itself")
+            -- The disc's circle is not in the middle of its texture: the texture is moved,
+            -- and the ring is around the circle.
+            Near(drawn.ringOver.x, DISC_SIZE * 0.015, label .. ": the ring around the disc's circle")
+            Near(drawn.ringOver.y, DISC_SIZE * 0.015, label .. ": both ways")
+            Near(drawn.ringX + drawn.ringOver.x, RING_SIZE * (markShift or 0), label .. ": the ring's middle against the mark's")
+            Near(drawn.ringY + drawn.ringOver.y, 0, label .. ": and not above or below it")
+            -- The ring clips what stands in it, around its own middle, under its gold.
+            Equal(drawn.round, true, label .. ": the mark is cut by the ring")
+            Equal(drawn.cutOn, "ring", label .. ": around the ring's middle")
+            Near(drawn.cutWidth or 0, RING_SIZE * 0.88, label .. ": under the gold, which begins at 0.75 of the ring")
+            Near(drawn.width * drawn.roundShare, RING_SIZE * 0.88, label .. ": which is the share the mark keeps")
+        end
+        local function NoRing(drawn, label)
+            Equal(drawn.ringOver, nil, label)
+        end
+        InRing(plain.train, "train", -0.007)
+        -- The ring clips what stands in it: the swords are larger than fits the circle with
+        -- their tips and hilts, and are cut to the ring's hole around the ring's middle.
+        Near(plain.train.width, RING_SIZE * 0.76, "train: the swords inside it, larger than fits with their corners")
+        Equal(plain.other.round, false, "train: and the next icon is not cut")
+        NoRing(plain.other, "train: nor has it the ring")
+        Equal(off.train.round, false, "train: nor is anything where a window shows no sell icon")
+        NoRing(off.train, "train: no ring there either")
+        -- The swords are not quite in the middle of their picture: the ring is moved against
+        -- them by a share of its size. The ring itself is in the middle of its texture.
+        Near(plain.sellable.ringX, 0, "ring: an icon without one has its background where it was")
+        NoRing(plain.sellable, "ring: and no gold ring over it")
+        NoRing(plain.otherNoLoot, "ring: nor has what cannot be looted, whose ring is its background")
+        NoRing(plain.upgrade, "ring: nor an arrow")
+        Near(plain.otherNoLoot.ringX, -0.5, "ring: and what cannot be looted its own nudge")
+        -- The coins stand in the same ring; the envelope, a square with a frame of its own,
+        -- in none.
+        local inBags = results["in the bags"]
+        Equal(plain.send.background, "", "send: the envelope has no ring")
+        Equal(plain.send.width, plain.sellable.width, "send: and a minor icon's size")
+        for _, status in ipairs({ "auction", "auctionGoods" }) do
+            InRing(inBags[status], status)
+            Near(inBags[status].width, RING_SIZE * 0.86, status .. ": the coins inside it, whose picture is the smaller part of its texture")
+        end
+        NoRing(plain.send, "send: nor the gold ring over it")
+        NoRing(plain.auction, "auction: no gold ring where it falls back to the sell icon")
+        NoRing(plain.auctionGoods, "auctionGoods: no gold ring where it is not shown")
+        Equal(plain.auction.background, "", "auction: no ring where it falls back to the sell icon")
+        Equal(plain.auction.width, plain.sellable.width, "auction: which has its own size")
+        Equal(plain.auctionGoods.background, "", "auctionGoods: no ring where it is not shown")
+        -- The quest's small mark is the coins alone, as before.
+        Equal(plain.quest.backgroundWidth, plain.sellable.width, "ring: an icon without one is sized as before")
+        Equal(off.train.background, "", "train: no ring either where a window shows no sell icon")
+        Equal(plain.train.playing, false, "train: and still")
+        Equal(plain.train.badge, false, "train: with nothing on it")
+        Equal(off.train.hasIcon, false, "train: not where a window shows no sell icon")
+        -- An ingredient kept for a recipe: its profession's icon, as a minor icon and still,
+        -- only on what the toon holds and where the player asked for it.
+        local kept = results["an ingredient kept for a recipe"]
+        Equal(kept.ingredient.texture, 134400, "ingredient: the profession's icon")
+        Equal(kept.ingredient.hasIcon, true, "ingredient: which is an icon on the button")
+        -- The disc is under a profession's icon too: an icon that fills the ring still leaves
+        -- pixels of it open. The icon's sides are under the gold all around.
+        InRing(kept.ingredient, "ingredient")
+        Near(kept.ingredient.width, RING_SIZE * 0.82, "ingredient: the profession's icon reaches under the gold on every side")
+        Near(kept.sellable.ringX, 0, "ingredient: and no other status's background with it")
+        NoRing(kept.sellable, "ingredient: nor the gold ring on another status of such a button")
+        NoRing(plain.ingredient, "ingredient: no gold ring where there is no mark")
+        Equal(kept.sellable.round, false, "ingredient: no other status of such a button is cut round")
+        Equal(plain.ingredient.background, "", "ingredient: no ring where there is no mark")
+        Equal(plain.ingredient.round, false, "ingredient: and nothing cut")
+        Equal(kept.ingredient.alpha, kept.sellable.alpha, "ingredient: as faint as the sell icon")
+        Equal(kept.ingredient.playing, false, "ingredient: and still")
+        Equal(kept.ingredient.badge, false, "ingredient: with nothing on it")
+        Equal(kept.sellable.texture, plain.sellable.texture, "ingredient: another status of such an item has its own icon")
+        Equal(plain.ingredient.hasIcon, false, "ingredient: nothing with the mark switched off and no icon handed over")
+        Equal(results["an ingredient kept for a recipe, not held"].ingredient.hasIcon, false,
+            "ingredient: not on what the toon does not hold")
+        Equal(results["an ingredient kept for a recipe, the mark switched off"].ingredient.hasIcon, false,
+            "ingredient: not with the mark switched off")
+        Equal(results["an ingredient kept for a recipe, no icon for its profession"].ingredient.hasIcon, false,
+            "ingredient: and not where the client names no icon for the profession")
+        -- The cut is taken off again by the next draw of the button, and a ring icon's own cut
+        -- (a window with a light background) is the share it was.
+        do
+            local config = H.DeepCopy(world.defaults)
+            config.Icon.ShowKeptIngredients = true
+            rawset(world.client.env, "CaerdonWardrobeConfig", config)
+            world.hide = nil
+            local button = world.client:NewFrame("Button")
+            button:SetSize(37, 37)
+            button.icon = button:CreateTexture()
+            local held = DrawnItem({ inBags = true })
+            local function Draw(status, options)
+                core:SetupCaerdonButton(button, held, world.feature, nil, options)
+                core:SetItemButtonStatus(button, held, world.feature, nil, options, status, nil, nil, nil, nil, 134400)
+                world.client:Tick(3)
+                local icon = core:GetCaerdonButton(button).mogStatus
+                world.cutOnRing = icon.caerdonRingMaskOn == true and icon.caerdonMaskOnRing == true
+                world.ringOver = world.RingOver(icon)
+                world.disc = icon.mogStatusBackground:GetTexture()
+                world.cutOn = icon.caerdonRingMaskOn == true and
+                    ((world.Value(icon.caerdonRingMask).point or {})[2] == icon and "icon" or "ring") or nil
+                return tostring(icon.caerdonRingMaskOn == true) .. " / " .. tostring(icon.caerdonMaskShare)
+            end
+            -- The gold ring over the mark comes and goes with the status, and so does the cut
+            -- of what is under the mark; the ring goes where the background goes.
+            Draw("train", {})
+            Check(world.ringOver ~= nil and world.disc == DISC, "ring, then another: the swords have the ring and the disc")
+            local ringed = core:GetCaerdonButton(button).mogStatus
+            core:SetItemButtonMogStatusFilter(button, true)
+            Equal((world.RingOver(ringed) or {}).alpha, 0.3, "ring, then another: dimmed with a filtered item's icon")
+            core:SetItemButtonMogStatusFilter(button, false)
+            Equal((world.RingOver(ringed) or {}).alpha, 0.9, "ring, then another: and back")
+            ringed:Hide()
+            ringed:GetScript("OnHide")(ringed)
+            Equal(world.RingOver(ringed), nil, "ring, then another: off the screen with its icon")
+            ringed:Show()
+            ringed:GetScript("OnShow")(ringed)
+            Check(world.RingOver(ringed) ~= nil, "ring, then another: and on it again")
+            Equal((world.RingOver(ringed) or {}).alpha, 0.9, "ring, then another: as faint as it was")
+            Draw("ingredient", {})
+            Check(world.ringOver ~= nil and world.disc == DISC, "ring, then another: a profession's icon has both too")
+            Draw("sellable", {})
+            Check(world.ringOver == nil and world.disc == "", "ring, then another: the sell icon has neither")
+            Draw("train", {})
+            Check(world.ringOver ~= nil and world.disc == DISC, "ring, then another: and the swords have both again")
+            Draw("upgrade", {})
+            Check(world.ringOver == nil, "ring, then another: an arrow has no gold ring over it")
+            Draw("train", {})
+            core:ClearButton(button)
+            Equal(world.RingOver(ringed), nil, "ring, then another: a cleared button has no ring")
+            -- A button whose parts a host addon shows itself: the ring comes with the icon.
+            do
+                local hosted = world.client:NewFrame("Button")
+                hosted:SetSize(37, 37)
+                hosted.icon = hosted:CreateTexture()
+                local hostOptions = { hostPlacesParts = true }
+                core:SetupCaerdonButton(hosted, held, world.feature, nil, hostOptions)
+                core:SetItemButtonStatus(hosted, held, world.feature, nil, hostOptions, "train")
+                world.client:Tick(3)
+                local hostedIcon = core:GetCaerdonButton(hosted).mogStatus
+                Equal(world.RingOver(hostedIcon), nil, "ring, hosted: not on screen before the host shows the icon")
+                hostedIcon:Show()
+                hostedIcon:GetScript("OnShow")(hostedIcon)
+                Check(world.RingOver(hostedIcon) ~= nil, "ring, hosted: on screen with the icon")
+                Equal((world.RingOver(hostedIcon) or {}).alpha, 0.9, "ring, hosted: as faint as the icon")
+                -- Nothing hides a part of such a button but its host, so the ring is taken
+                -- off by name.
+                core:ClearButton(hosted)
+                Equal(world.RingOver(hostedIcon), nil, "ring, hosted: a cleared button has no ring")
+            end
+            -- A window that hands a frame over the button to lay the overlay on (one that is
+            -- over art the button's own level is under) has the overlay a level over that
+            -- frame, and the icon's other parts are in whatever frame the icon is in.
+            do
+                local slot = world.client:NewFrame("Button")
+                slot:SetSize(37, 37)
+                slot.icon = slot:CreateTexture()
+                local above = world.client:NewFrame("Frame", nil, slot)
+                above:SetFrameLevel(slot:GetFrameLevel() + 20)
+                local raised = { relativeFrame = above }
+                core:SetupCaerdonButton(slot, held, world.feature, nil, {})
+                core:SetItemButtonStatus(slot, held, world.feature, nil, {}, "train")
+                world.client:Tick(3)
+                local overlay = core:GetCaerdonButton(slot)
+                local slotIcon = overlay.mogStatus
+                Equal(overlay:GetFrameLevel(), slot:GetFrameLevel() + 1, "raised: an overlay is a level over its button")
+                -- The window keeps the icon in a frame of its own, under that art.
+                local box = world.client:NewFrame("Frame", nil, slot)
+                slotIcon:SetParent(box)
+                core:SetItemButtonStatus(slot, held, world.feature, nil, {}, "train")
+                world.client:Tick(3)
+                Check(slotIcon.mogStatusBackground:GetParent() == box, "raised: the disc goes into the frame the icon is in")
+                Check(slotIcon.mogStatusBackground.caerdonRingOver:GetParent() == box, "raised: and so does the ring")
+                slotIcon:SetParent(overlay)
+                core:SetupCaerdonButton(slot, held, world.feature, nil, raised)
+                core:SetItemButtonStatus(slot, held, world.feature, nil, raised, "train")
+                world.client:Tick(3)
+                Equal(overlay:GetFrameLevel(), above:GetFrameLevel() + 1, "raised: laid on a frame over the button, a level over that")
+                Check(slotIcon.mogStatusBackground:GetParent() == overlay, "raised: the disc is back in the overlay with the icon")
+                Check(slotIcon.mogStatusBackground.caerdonRingOver:GetParent() == overlay, "raised: and the ring")
+                core:SetItemButtonStatus(slot, held, world.feature, nil, {}, "train")
+                world.client:Tick(3)
+                Equal(overlay:GetFrameLevel(), slot:GetFrameLevel() + 1, "raised: and without it a level over the button again")
+            end
+            -- The one mask of a button is around the ring's middle for a mark the ring clips
+            -- and around the icon's for a ring icon's own cut, whichever was drawn before.
+            local CUT = tostring(0.88 / 0.82)
+            Draw("train", {})
+            Equal(world.cutOn, "ring", "train, then another: cut around the ring's middle")
+            Draw("ingredient", {})
+            Equal(world.cutOn, "ring", "train, then another: a profession's icon too")
+            Draw("sellable", { roundStatusIcon = true })
+            Equal(world.cutOn, "icon", "train, then another: a ring icon's cut around its own middle")
+            Draw("train", {})
+            Equal(world.cutOn, "ring", "train, then another: and back")
+            Draw("sellable", {})
+            Equal(Draw("ingredient", {}), "true / " .. CUT, "ingredient, then another: cut by the ring")
+            Equal(Draw("sellable", {}), "false / nil", "ingredient, then another: the cut is taken off")
+            Equal(Draw("sellable", { roundStatusIcon = true }), "true / nil", "ingredient, then another: a ring icon's cut is its own share")
+            Equal(Draw("ingredient", { roundStatusIcon = true }), "true / " .. CUT, "ingredient, then another: and back")
+            -- The ring's shift goes with the next draw as well, whatever that draws: an
+            -- upgrade's ring is not from the table of icons.
+            local drawn = core:GetCaerdonButton(button).mogStatus
+            Draw("train", {})
+            Check(drawn.caerdonBackgroundShift ~= nil, "train, then another: the ring is moved")
+            Draw("upgrade", {})
+            Equal(drawn.caerdonBackgroundShift, nil, "train, then another: an upgrade's ring is not")
+            core:ClearButton(button)
+        end
 
         -- A piece kept for a look it would gain says where it is taken.
         -- The mocked client has no atlas, so each mark is its plain texture here.

@@ -1713,15 +1713,20 @@ end
 -- The gear set the toon last put on, by the client's set ID, kept for the toon between sessions
 -- (CaerdonRefreshData[realm][toon].chosenGearSet, beside what the refresh watcher keeps there).
 -- nil for a toon the client has no name for yet. set: the ID to keep.
-local function ChosenGearSet(set)
-    local realm, toon = CaerdonAPI:GetRealmKey(), UnitName("player")
-    if not realm or not toon or toon == UNKNOWNOBJECT then
+-- Second, and kept beside it (chosenGearSetFor): what the toon played as the set was put on
+-- (PlayedKey), nil for a set noted before that was kept. playedKey: that, with a set to keep.
+local function ChosenGearSet(set, playedKey)
+    local realm, toon = CaerdonAPI:GetRealmKey(), (CaerdonAPI:GetToonKey())
+    if not realm or not toon then
         return nil
     end
     if set == nil then
         local byToon = type(CaerdonRefreshData) == "table" and CaerdonRefreshData[realm]
         local saved = type(byToon) == "table" and byToon[toon]
-        return type(saved) == "table" and saved.chosenGearSet or nil
+        if type(saved) ~= "table" then
+            return nil
+        end
+        return saved.chosenGearSet or nil, saved.chosenGearSetFor or nil
     end
     if type(CaerdonRefreshData) ~= "table" then
         CaerdonRefreshData = {}
@@ -1733,15 +1738,31 @@ local function ChosenGearSet(set)
         CaerdonRefreshData[realm][toon] = {}
     end
     CaerdonRefreshData[realm][toon].chosenGearSet = set
-    return set
+    CaerdonRefreshData[realm][toon].chosenGearSetFor = playedKey
+    return set, playedKey
+end
+
+-- What the toon plays, as a number to compare: the leading talent tree's index on a client
+-- with trees, the specialization's index elsewhere. nil where neither says (no tree leads, no
+-- spec chosen).
+local function PlayedKey()
+    if CaerdonAPI:GetTalentTrees() then
+        return (CaerdonAPI:GetPrimaryTalentTree())
+    end
+    local current = CaerdonAPI:GetPlayerSpecializationIndex()
+    if type(current) == "number" and current >= 1 and current <= 4 then
+        return current
+    end
+    return nil
 end
 
 -- The client has put a gear set on (EQUIPMENT_SWAP_FINISHED, from the core): that set is the
--- one the player chose, until another is.
+-- one the player chose, until another is. What the toon played then is kept with it: a choice
+-- made for one spec does not speak for another (ReadActiveSet).
 --[[static]]
 function CaerdonEquipment:NoteGearSetPutOn(succeeded, setID)
     if succeeded and type(setID) == "number" then
-        ChosenGearSet(setID)
+        ChosenGearSet(setID, PlayedKey())
     end
 end
 
@@ -1754,33 +1775,58 @@ end
 --   set that is on in full, else the one with the largest share of its pieces on, above half.
 --   The set chosen is not on in full and another one is: that one (the sets were changed
 --   where the addon did not see it, or by hand, piece by piece).
--- Of equals the one named first counts (preferSetID: the played spec's own), then the first in
--- the client's list.
-local function ReadActiveSet(preferSetID)
+--   The set chosen was put on while the toon played something else than it plays now
+--   (playedKey against what was kept with the choice), and as much is on of a set of what it
+--   plays now (played): that one. Two sets saved with the same pieces have the same share on,
+--   in full or with a piece changed by hand that neither was saved with; the gear cannot tell
+--   them apart, and a set put on for one spec stayed the one worn through a change of spec
+--   that changed no piece (seen on WoW Forever: a hunter's two sets, named as its trees are).
+--   With more of the set chosen on, it stands: the gear comes first.
+--   A set put on while this spec was played stands, beside the spec's own too.
+-- Of equals a set of what is played counts first (played: set ID -> true, PlayedSets), then
+-- the first in the client's list.
+local function ReadActiveSet(played, playedKey)
     if not (C_EquipmentSet and C_EquipmentSet.GetEquipmentSetIDs and C_EquipmentSet.GetEquipmentSetInfo) then
         return nil
     end
-    local chosenID = ChosenGearSet()
-    local chosen, chosenInFull, inFull, most, mostShare
+    local chosenID, chosenFor = ChosenGearSet()
+    local chosen, chosenInFull, chosenShare, inFull, inFullPlayed, most, mostShare, mostPlayed
+    -- Of the sets of what is played, the one with the most on.
+    local playedBest, playedShare
     for _, setID in ipairs(C_EquipmentSet.GetEquipmentSetIDs() or {}) do
         local name, icon, _, isEquipped, numItems, numEquipped = C_EquipmentSet.GetEquipmentSetInfo(setID)
         if name ~= nil then
             local set = { id = setID, name = name, icon = icon }
-            if setID == chosenID then
-                chosen, chosenInFull = set, isEquipped == true
-            end
-            if isEquipped == true and (not inFull or setID == preferSetID) then
-                inFull = set
-            end
+            local isPlayed = played ~= nil and played[setID] == true
+            local share
             if type(numItems) == "number" and numItems > 0 and type(numEquipped) == "number" then
-                local share = numEquipped / numItems
-                if share > 0.5 and (not most or share > mostShare or (share == mostShare and setID == preferSetID)) then
-                    most, mostShare = set, share
-                end
+                share = numEquipped / numItems
+            end
+            local on = isEquipped == true and 1 or share or 0
+            if setID == chosenID then
+                chosen, chosenInFull, chosenShare = set, isEquipped == true, on
+            end
+            if isPlayed and (not playedBest or on > playedShare) then
+                playedBest, playedShare = set, on
+            end
+            if isEquipped == true and (not inFull or (isPlayed and not inFullPlayed)) then
+                inFull, inFullPlayed = set, isPlayed
+            end
+            if share and share > 0.5 and (not most or share > mostShare or
+                (share == mostShare and isPlayed and not mostPlayed)) then
+                most, mostShare, mostPlayed = set, share, isPlayed
             end
         end
     end
-    if chosen and (chosenInFull or not inFull) then
+    -- The choice was made for something else than is played now, and a set of what is played
+    -- is on as much.
+    local outlived = chosen ~= nil and playedBest ~= nil and not played[chosen.id] and chosenFor ~= playedKey and
+        playedShare >= chosenShare
+    if outlived and chosenInFull then
+        return playedBest, "on in full as the set last put on is, which was put on for something else than is played now"
+    elseif outlived and not inFull then
+        return playedBest, "as much of it is on as of the set last put on, which was put on for something else than is played now"
+    elseif chosen and (chosenInFull or not inFull) then
         return chosen, "the set last put on"
     elseif inFull then
         return inFull, chosen and "on in full, where the set last put on is not" or "on in full"
@@ -1968,6 +2014,32 @@ local function TiedSetScale(setID)
     return nil, lost, nil
 end
 
+-- The gear sets of what the toon plays, for ReadActiveSet: set ID -> true, or nil for none.
+-- The set the client ties to the played spec (ownSetID), and every set scored on a scale of
+-- the played spec or of the leading tree (TiedSetScale: by the player's tie, or by its name),
+-- which is a scale of the toon's class whose spec number is among specIDs (a tree can have
+-- two: PawnSpecIDsForTalentTree). A copy the player made of such a scale keeps its class and
+-- spec in Pawn and counts. Not a set the client ties to a spec (specSets): that one is its
+-- spec's, whatever scale it is scored on.
+local function PlayedSets(classID, specIDs, ownSetID, specSets)
+    local played = ownSetID and { [ownSetID] = true } or nil
+    if not (specIDs and PawnCommon and PawnCommon.Scales and C_EquipmentSet and C_EquipmentSet.GetEquipmentSetIDs) then
+        return played
+    end
+    for _, setID in ipairs(C_EquipmentSet.GetEquipmentSetIDs() or {}) do
+        if not (specSets and specSets[setID]) then
+            local scaleName = TiedSetScale(setID)
+            local scale = scaleName and PawnCommon.Scales[scaleName]
+            if type(scale) == "table" and scale.ClassID == classID and type(scale.SpecID) == "number" and
+                specIDs[scale.SpecID] then
+                played = played or {}
+                played[setID] = true
+            end
+        end
+    end
+    return played
+end
+
 -- Whether the player wants upgrades for a gear set shown while another is worn: the set's
 -- switch on the Icons page (CaerdonWardrobeCharacterConfig.Icon.OtherSets: set ID -> false for
 -- one switched off). It is for a set tied to a scale that no spec owns; a set the client ties
@@ -2132,8 +2204,13 @@ end
 -- (GetPawnOffTreeScales). Nothing where no tree leads (no points spent, or two trees tie) or
 -- Pawn has no such scale.
 local function ReadTalentTreeLoadout(loadouts, classFile, classID)
-    loadouts.activeSet, loadouts.activeWhy = ReadActiveSet(nil)
     local treeIndex, treeName, _, treeCount = CaerdonAPI:GetPrimaryTalentTree()
+    -- The sets of the leading tree: of two sets on in full, the one worn (ReadActiveSet).
+    local played
+    if treeIndex then
+        played = PlayedSets(classID, PawnSpecIDsForTalentTree(classFile, treeIndex, treeCount), nil, nil)
+    end
+    loadouts.activeSet, loadouts.activeWhy = ReadActiveSet(played, treeIndex)
     if not treeIndex then
         return
     end
@@ -2205,7 +2282,7 @@ local function GetLoadouts()
             specIndex == current and not loadouts.wornRead then
             loadouts.wornRead = true
             local ownSetID = setForSpec and setForSpec(specIndex) or nil
-            local active, why = ReadActiveSet(ownSetID)
+            local active, why = ReadActiveSet(PlayedSets(classID, { [current] = true }, ownSetID, specSets), current)
             loadouts.activeSet, loadouts.activeWhy = active, why
             if not active or active.id == ownSetID then
                 local _, specName, specIcon
@@ -2273,7 +2350,8 @@ local function GetLoadouts()
     end
     -- No scale of Pawn's for the spec being played: the set worn has not been read yet.
     if not loadouts.wornRead then
-        loadouts.activeSet, loadouts.activeWhy = ReadActiveSet(setForSpec and setForSpec(current) or nil)
+        loadouts.activeSet, loadouts.activeWhy = ReadActiveSet(
+            PlayedSets(classID, { [current] = true }, setForSpec and setForSpec(current) or nil, specSets), current)
     end
     AddTiedSets(loadouts, specSets)
     -- A set marked for PVP: its loadout, and what is worn while it is the set worn.
@@ -2345,7 +2423,23 @@ local function GetShownSetSpecs(offTreeScales)
     return found
 end
 
+-- A piece with nothing on it to score: the client has the item and names no stat for it (a
+-- quest's prop that is worn, holiday clothes). Pawn keeps no data for such a piece
+-- (PawnGetItemData returns nothing where it read no stat off the tooltip; read in Pawn 2.14.8),
+-- which is its answer for a piece it has not read yet as well, so the client is asked which of
+-- the two it is. A piece the client names a stat for and Pawn has nothing on is not read yet.
+-- Seen (WoW Forever 1.60.1.71139): a Quest-class head piece with an equip effect alone, item
+-- level 1, had no entry in the client's stats and no data of Pawn's all session.
+local function PieceHasNoStats(link)
+    if not link or not C_Item.GetItemStats or C_Item.GetItemInfo(link) == nil then
+        return false
+    end
+    local stats = C_Item.GetItemStats(link)
+    return stats == nil or (type(stats) == "table" and next(stats) == nil)
+end
+
 -- Pawn's value of the item on the scale, from the values kept (otherSpecValues), or nil.
+-- With nil, true where Pawn has no data for the piece because it has no stats (PieceHasNoStats).
 local function OtherSpecValue(scaleName, link)
     local values = otherSpecValues[scaleName]
     if not values then
@@ -2362,7 +2456,11 @@ local function OtherSpecValue(scaleName, link)
                 value = unenchanted
             end
         else
-            -- Pawn has nothing for the item yet: asked again the next time, not kept.
+            -- Pawn has nothing for the item yet: asked again the next time, not kept. A piece
+            -- with no stats is not one it has yet to read, and is not counted as that.
+            if PieceHasNoStats(link) then
+                return nil, true
+            end
             CaerdonCounters:NoteWithoutData("Pawn's value of a piece", link, C_Item.GetItemInfo(link) == nil)
             return nil
         end
@@ -2605,6 +2703,7 @@ end
 -- or none that a link can be made for, is valued as it is.
 -- loadout.plain: for the comparison being made, every piece at its own level after all
 -- (SetPvpMode).
+-- With nil, true for a piece that has no stats (OtherSpecValue).
 local function LoadoutValue(loadout, scaleName, link)
     if loadout.pvp and not loadout.plain then
         link = PvpLinkOf(link)
@@ -2648,9 +2747,16 @@ local function LoadoutBaseline(loadout, slotID, offScale)
             return nil
         end
         if link then
-            local value = LoadoutValue(loadout, offScale or loadout.scale, link)
+            local value, noStats = LoadoutValue(loadout, offScale or loadout.scale, link)
+            -- The loadout's piece has no stats (PieceHasNoStats): it is there and worth nothing
+            -- on any scale, so whatever the scale gives a value is the better piece. Only as
+            -- the piece to beat: a piece looked at that has no stats still has no verdict.
+            if not value and noStats then
+                value = 0
+            end
             if value then
-                entry = { link = link, value = value, fromSet = fromSet or false, worn = worn or false }
+                entry = { link = link, value = value, fromSet = fromSet or false, worn = worn or false,
+                    noStats = noStats or nil }
             end
             -- A value at the floors is one only where the client could say what the piece's
             -- floor is: otherwise it is the piece as it is, and is not kept as the other.
@@ -3550,10 +3656,13 @@ function CaerdonEquipment:GetPawnScalesGivenToSets()
     if not setSpecs then
         return nil
     end
+    -- By the spec's number for a set the client ties to a spec, and by the scale's own name for
+    -- a set scored on it by the player's tie or by its name, which is no spec's by a number
+    -- (every set on a client with talent trees).
     local names = {}
     for scaleName in pairs(offTreeScales) do
         local scale = PawnCommon.Scales[scaleName]
-        if scale and setSpecs[scale.SpecID] then
+        if scale and (setSpecs[scale.SpecID] or setSpecs[scaleName]) then
             names[scaleName] = true
         end
     end
@@ -3605,6 +3714,16 @@ function CaerdonEquipment:GetPawnScalesJudged()
                 if judged then
                     found = found or {}
                     found[scaleName] = true
+                end
+            end
+        end
+        -- A gear set scored on a scale by the player's tie or by its name is no spec's by a
+        -- number: its scale is measured against the set all the same.
+        if others then
+            for _, loadout in ipairs(loadouts) do
+                if loadout.tied and loadout.setID and not loadout.own and PawnIsScaleVisible(loadout.scale) then
+                    found = found or {}
+                    found[loadout.scale] = true
                 end
             end
         end
@@ -3712,6 +3831,15 @@ function CaerdonEquipment:GetWornVerdictDescription(item)
     if verdict then
         own = format("%s, %s", verdict == "upgrade" and "an upgrade" or "no upgrade",
             WornDetail(judge, hidden, value, lowest, emptySlot, pair))
+        -- A piece to beat that counts for nothing because it has no stats (LoadoutBaseline).
+        local inventoryTypeName = item:GetInventoryTypeName()
+        local slots = HAND_KINDS[inventoryTypeName] and BOTH_HANDS or GetInventorySlotsForType(inventoryTypeName)
+        for _, slotID in ipairs(slots or {}) do
+            local baseline = LoadoutBaseline(judge, slotID)
+            if baseline and baseline.noStats then
+                own = own .. format(" (the piece in slot %d has no stats, and Pawn no data for it: it counts for nothing)", slotID)
+            end
+        end
     else
         own = format("no verdict on %s%s, so Pawn's stands", tostring(judge.label), hidden and " (not shown in Pawn)" or "")
     end
@@ -3906,10 +4034,21 @@ function CaerdonEquipment:GetActiveSetDescription()
         return nil
     end
     local active = loadouts.activeSet
-    local chosenID = ChosenGearSet()
+    local chosenID, chosenFor = ChosenGearSet()
+    local playedKey = PlayedKey()
+    -- What was played as it was put on is said only where it is not what is played now.
+    local chosenText = "none noted"
+    if chosenID and chosenFor ~= playedKey then
+        chosenText = format("%s, put on %s, now %s", tostring(chosenID),
+            chosenFor and format("while spec or tree %s was played", tostring(chosenFor)) or
+                "before it was noted what was played",
+            playedKey and tostring(playedKey) or "nothing")
+    elseif chosenID then
+        chosenText = tostring(chosenID)
+    end
     return format("%s (%s; the set last put on: %s); the worn gear's own tooltip line: %s",
         active and format("\"%s\"", tostring(active.name)) or "none", tostring(loadouts.activeWhy),
-        chosenID and tostring(chosenID) or "none noted",
+        chosenText,
         loadouts.worn and "yes" or "no, the set worn is not the played spec's")
 end
 

@@ -271,8 +271,8 @@ local function StartSession(options)
     CaerdonItemType = { Equipment = "Equipment", Empty = "Empty" }
     CaerdonItem = { InvalidateStatusCache = function() statusCache = {} end }
     local invalidate = { InvalidateCaches = function() end, NoteCollectionChanged = function() end }
-    CaerdonFoodDrink, CaerdonProfessionTools, CaerdonBagSlots, CaerdonIngredients =
-        invalidate, invalidate, invalidate, invalidate
+    CaerdonFoodDrink, CaerdonProfessionTools, CaerdonBagSlots, CaerdonIngredients, CaerdonWeaponSkills =
+        invalidate, invalidate, invalidate, invalidate, invalidate
     -- The equipment code, with the one function of its own that the counters wrap.
     CaerdonEquipment = { InvalidateCaches = function() end, NoteCollectionChanged = function() end,
         GetEquipmentSetsOf = function() end }
@@ -286,8 +286,14 @@ local function StartSession(options)
     CaerdonHousingMixin, CaerdonCurrencyMixin, CaerdonConduitMixin = { GetHousingInfo = function() end },
         { GetCurrencyInfo = function() end }, { GetConduitInfo = function() end }
     -- The quest module's check after a run of quest events is one of the profile's functions.
+    CaerdonQuestPiles = { InvalidateCaches = function() end, OnPilesChanged = function() end }
+    CaerdonItemRules = { InvalidateCaches = function() end, OnPilesChanged = function() end }
+    CaerdonSellList = { InvalidateCaches = function() end, BuildSellList = function() end }
+    CaerdonMailList = { InvalidateCaches = function() end, BuildMailList = function() end }
+    CaerdonCrates = { InvalidateCaches = function() end, OnStockChanged = function() end }
     CaerdonQuestItems = { InvalidateCaches = function() end, CompareWithAnswers = function() end,
-        CompareWithClient = function() end }
+        CompareWithClient = function() end, CompareWithReputation = function() end,
+        CompareWithLocks = function() end }
     CaerdonWardrobeConfig = nil -- saved variables arrive after the files
     -- What the addon runs with no window open, as far as the counters time it: the two
     -- handlers of an item tooltip and the auction module's look at the bags.
@@ -348,7 +354,7 @@ local function StartSession(options)
     -- What else a verdict asks, which the counters wrap by name (the link's tooltip, the item's
     -- data, each signal's entry point): there to be found, and not called by this stand-in.
     for _, name in ipairs({ "GetLinkTooltip", "GetItemData", "GetTransformLookInfo", "GetQuestItemInfo", "GetAuctionValueInfo",
-        "GetIngredientStatus", "GetFoodDrinkInfo", "GetProfessionToolInfo", "GetBagSlotInfo", "GetUnneededRecipeStatus", "GetLearnerStatus",
+        "GetIngredientStatus", "GetFoodDrinkInfo", "GetPotionInfo", "GetProfessionToolInfo", "GetBagSlotInfo", "GetWeaponSkillInfo", "GetUnneededRecipeStatus", "GetLearnerStatus",
         "IsSellable", "IsEquippableJunk", "IsCollectible", "GetHasUse", "IsOtherClassConsumable" }) do
         CaerdonItemMixin[name] = function() end
     end

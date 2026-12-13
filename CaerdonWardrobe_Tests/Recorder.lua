@@ -104,12 +104,19 @@ local function Resolve(path)
             return nil, "frame"
         end
         owner, last = value, key
-        -- Another addon's table may raise an error for a key it does not know.
-        local ok, field = pcall(ReadField, owner, key)
-        if ok then
-            value = field
+        if owner == _G and key == "LibQuestieDB" and CaerdonQuestieDB then
+            -- QuestieDB's library is the table the addon was handed, or nothing: the global
+            -- of that name is going away, and a QuestieDB that still has it may hand an addon
+            -- another table than the global is (RecordKeys.lua, HANDS_OVER).
+            value = CaerdonQuestieDB:Get()
         else
-            value = nil
+            -- Another addon's table may raise an error for a key it does not know.
+            local ok, field = pcall(ReadField, owner, key)
+            if ok then
+                value = field
+            else
+                value = nil
+            end
         end
     end
     return value, nil, owner, last
@@ -186,8 +193,14 @@ local function OnCall(name, original, owner, ...)
     local answer
     if results[1] then
         answer = { n = results.n - 1 }
+        -- Another addon's table that the recording has under a name: the name is kept.
+        local named = Keys.HANDS_OVER[name]
         for index = 2, results.n do
-            answer[index - 1] = Copy(results[index], MAX_DEPTH, recording.notes)
+            if named and not issecretvalue(results[index]) and type(results[index]) == "table" then
+                answer[index - 1] = Keys.Named(named)
+            else
+                answer[index - 1] = Copy(results[index], MAX_DEPTH, recording.notes)
+            end
         end
     else
         answer = { n = 0, error = tostring(results[2]) }
@@ -485,9 +498,15 @@ local function EmptyTheAddonsCaches()
     CaerdonItem:InvalidateStatusCache()
     CaerdonEquipment:InvalidateCaches()
     CaerdonQuestItems:InvalidateCaches()
+    CaerdonQuestPiles:InvalidateCaches()
+    CaerdonItemRules:InvalidateCaches()
+    CaerdonSellList:InvalidateCaches()
+    CaerdonMailList:InvalidateCaches()
+    CaerdonCrates:InvalidateCaches()
     CaerdonFoodDrink:InvalidateCaches()
     CaerdonProfessionTools:InvalidateCaches()
     CaerdonBagSlots:InvalidateCaches()
+    CaerdonWeaponSkills:InvalidateCaches()
     CaerdonIngredients:InvalidateCaches()
     CaerdonAuctionValue:InvalidateCaches()
     if CaerdonAPI.InvalidateTalentTrees then
@@ -540,7 +559,7 @@ local function AskAboutTheToon()
     -- And what the addon asked once, when the session began.
     for _, question in ipairs(Keys.ONCE_A_SESSION) do
         local ask = Resolve(question[1])
-        if type(ask) == "function" then
+        if type(ask) == "function" and not (question.unless and Resolve(question.unless) ~= nil) then
             pcall(ask, unpack(question, 2))
         end
     end
@@ -652,6 +671,16 @@ function Recorder.Record(request)
     -- The toon's own settings; not there for a toon that never chose one.
     if type(CaerdonWardrobeCharacterConfig) == "table" then
         recording.characterConfig = Copy(CaerdonWardrobeCharacterConfig, MAX_DEPTH, recording.notes)
+    end
+    -- What the player said of the realm's toons (the Toons settings page); not there until
+    -- a choice was made. With the recording and not the environment: a setting changes it.
+    if type(CaerdonToonData) == "table" then
+        recording.toonData = Copy(CaerdonToonData, MAX_DEPTH, recording.notes)
+    end
+    -- The player's item rules: an item that has one is judged another way. Not there until an item
+    -- was put on it.
+    if type(CaerdonItemRulesData) == "table" then
+        recording.itemRules = Copy(CaerdonItemRulesData, MAX_DEPTH, recording.notes)
     end
     recording.complete = complete and true or false
     if not complete and not recording.error then

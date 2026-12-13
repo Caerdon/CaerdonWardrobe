@@ -168,7 +168,23 @@ function NS:OpenSettings()
 end
 
 SLASH_CAERDON1 = "/caerdon"
-SlashCmdList["CAERDON"] = function()
+SlashCmdList["CAERDON"] = function(message)
+    -- "/caerdon keep" or "items": the window with the item rules to drop items on, with the bags.
+    if type(message) == "string" and (message:lower():match("^%s*keep%s*$") or message:lower():match("^%s*items%s*$")) and
+        NS.ItemPicker then
+        NS.ItemPicker:Open()
+        return
+    end
+    -- "/caerdon sell": the list of what to sell, at a vendor (CaerdonSellWindow.lua).
+    if type(message) == "string" and message:lower():match("^%s*sell%s*$") and NS.SellWindow then
+        NS.SellWindow:Open()
+        return
+    end
+    -- "/caerdon mail": the list of what to mail, at a mailbox (CaerdonMailWindow.lua).
+    if type(message) == "string" and message:lower():match("^%s*mail%s*$") and NS.MailWindow then
+        NS.MailWindow:Open()
+        return
+    end
     NS:OpenSettings()
 end
 
@@ -244,6 +260,24 @@ function CaerdonWardrobeConfigMixin:OnEvent(event, ...)
         if not CaerdonWardrobeConfig.Merchant.Filter then
             CaerdonWardrobeConfig.Merchant.Filter = CopyTable(NS:GetDefaultConfig().Merchant.Filter)
         end
+        if CaerdonWardrobeConfig.Merchant.ShowSellList == nil then
+            CaerdonWardrobeConfig.Merchant.ShowSellList = NS:GetDefaultConfig().Merchant.ShowSellList
+        end
+        if CaerdonWardrobeConfig.Merchant.AutoSell == nil then
+            CaerdonWardrobeConfig.Merchant.AutoSell = NS:GetDefaultConfig().Merchant.AutoSell
+        end
+        if type(CaerdonWardrobeConfig.Mail) ~= "table" then
+            CaerdonWardrobeConfig.Mail = CopyTable(NS:GetDefaultConfig().Mail)
+        end
+        if CaerdonWardrobeConfig.Mail.ShowMailList == nil then
+            CaerdonWardrobeConfig.Mail.ShowMailList = NS:GetDefaultConfig().Mail.ShowMailList
+        end
+        if CaerdonWardrobeConfig.Mail.AutoSend == nil then
+            CaerdonWardrobeConfig.Mail.AutoSend = NS:GetDefaultConfig().Mail.AutoSend
+        end
+        if CaerdonWardrobeConfig.Icon.Theme == nil then
+            CaerdonWardrobeConfig.Icon.Theme = NS:GetDefaultConfig().Icon.Theme
+        end
         if CaerdonWardrobeConfig.Icon.ShowUpgradeLevelDelta == nil then
             CaerdonWardrobeConfig.Icon.ShowUpgradeLevelDelta = NS:GetDefaultConfig().Icon.ShowUpgradeLevelDelta
         end
@@ -252,6 +286,9 @@ function CaerdonWardrobeConfigMixin:OnEvent(event, ...)
         end
         if CaerdonWardrobeConfig.Icon.ShowUpcomingQuestItems == nil then
             CaerdonWardrobeConfig.Icon.ShowUpcomingQuestItems = NS:GetDefaultConfig().Icon.ShowUpcomingQuestItems
+        end
+        if CaerdonWardrobeConfig.Icon.ShowCrates == nil then
+            CaerdonWardrobeConfig.Icon.ShowCrates = NS:GetDefaultConfig().Icon.ShowCrates
         end
         if CaerdonWardrobeConfig.Icon.ShowQuestItemsInAuction == nil then
             CaerdonWardrobeConfig.Icon.ShowQuestItemsInAuction = NS:GetDefaultConfig().Icon.ShowQuestItemsInAuction
@@ -268,17 +305,37 @@ function CaerdonWardrobeConfigMixin:OnEvent(event, ...)
         if CaerdonWardrobeConfig.Icon.ShowLooksAfterChange == nil then
             CaerdonWardrobeConfig.Icon.ShowLooksAfterChange = NS:GetDefaultConfig().Icon.ShowLooksAfterChange
         end
+        if CaerdonWardrobeConfig.Icon.WeaponToTrain == nil then
+            CaerdonWardrobeConfig.Icon.WeaponToTrain = NS:GetDefaultConfig().Icon.WeaponToTrain
+        end
         if CaerdonWardrobeConfig.Icon.ShowOutdatedFood == nil then
             CaerdonWardrobeConfig.Icon.ShowOutdatedFood = NS:GetDefaultConfig().Icon.ShowOutdatedFood
+        end
+        if CaerdonWardrobeConfig.Icon.ShowOutgrownBandages == nil then
+            CaerdonWardrobeConfig.Icon.ShowOutgrownBandages = NS:GetDefaultConfig().Icon.ShowOutgrownBandages
+        end
+        if CaerdonWardrobeConfig.Icon.ShowOutgrownPotions == nil then
+            CaerdonWardrobeConfig.Icon.ShowOutgrownPotions = NS:GetDefaultConfig().Icon.ShowOutgrownPotions
         end
         if CaerdonWardrobeConfig.Icon.ShowRecipesForOtherToons == nil then
             CaerdonWardrobeConfig.Icon.ShowRecipesForOtherToons = NS:GetDefaultConfig().Icon.ShowRecipesForOtherToons
         end
-        for _, key in ipairs({ "ShowIngredientsForOtherToons", "IngredientsForOtherToons", "ShowOutgrownIngredients",
-            "AuctionTradeGoods" }) do
+        -- Which of another toon's recipes an ingredient is sent for was a setting here
+        -- (IngredientsForOtherToons); each toon's profession says it now, on the Toons page.
+        CaerdonWardrobeConfig.Icon.IngredientsForOtherToons = nil
+        for _, key in ipairs({ "ShowIngredientsForOtherToons", "ShowOutgrownIngredients", "ShowUnusedTradeGoods", "ShowKeptIngredients",
+            "AuctionTradeGoods", "AuctionConsumables", "ShowQuestItemsForOtherToons" }) do
             if CaerdonWardrobeConfig.Icon[key] == nil then
                 CaerdonWardrobeConfig.Icon[key] = NS:GetDefaultConfig().Icon[key]
             end
+        end
+        -- "professions" (every ingredient a recipe of the toon's takes) is no choice of the
+        -- auction icon any more: what a toon keeps is said on the Toons page alone.
+        if CaerdonWardrobeConfig.Icon.AuctionTradeGoods == "professions" then
+            CaerdonWardrobeConfig.Icon.AuctionTradeGoods = "skill"
+        end
+        if CaerdonWardrobeConfig.Icon.ShowUnlearnableRecipes == nil then
+            CaerdonWardrobeConfig.Icon.ShowUnlearnableRecipes = NS:GetDefaultConfig().Icon.ShowUnlearnableRecipes
         end
         if CaerdonWardrobeConfig.Icon.ShowBagUpgrades == nil then
             CaerdonWardrobeConfig.Icon.ShowBagUpgrades = NS:GetDefaultConfig().Icon.ShowBagUpgrades
@@ -292,6 +349,12 @@ function CaerdonWardrobeConfigMixin:OnEvent(event, ...)
         if not CaerdonWardrobeConfig.Tooltip then
             CaerdonWardrobeConfig.Tooltip = {}
         end
+        if type(CaerdonWardrobeConfig.Toons) ~= "table" then
+            CaerdonWardrobeConfig.Toons = {}
+        end
+        if CaerdonWardrobeConfig.Toons.DefaultMode == nil then
+            CaerdonWardrobeConfig.Toons.DefaultMode = NS:GetDefaultConfig().Toons.DefaultMode
+        end
         if CaerdonWardrobeConfig.Tooltip.ShowRecipeLearners == nil then
             CaerdonWardrobeConfig.Tooltip.ShowRecipeLearners = NS:GetDefaultConfig().Tooltip.ShowRecipeLearners
         end
@@ -303,6 +366,33 @@ function CaerdonWardrobeConfigMixin:OnEvent(event, ...)
         end
         if CaerdonWardrobeConfig.Tooltip.ShowSetBonusChanges == nil then
             CaerdonWardrobeConfig.Tooltip.ShowSetBonusChanges = NS:GetDefaultConfig().Tooltip.ShowSetBonusChanges
+        end
+        if CaerdonWardrobeConfig.Tooltip.ShowWeaponToTrain == nil then
+            CaerdonWardrobeConfig.Tooltip.ShowWeaponToTrain = NS:GetDefaultConfig().Tooltip.ShowWeaponToTrain
+        end
+        if CaerdonWardrobeConfig.Tooltip.ShowToonsWithCopy == nil then
+            CaerdonWardrobeConfig.Tooltip.ShowToonsWithCopy = NS:GetDefaultConfig().Tooltip.ShowToonsWithCopy
+        end
+        if CaerdonWardrobeConfig.Tooltip.ShowItemRule == nil then
+            CaerdonWardrobeConfig.Tooltip.ShowItemRule = NS:GetDefaultConfig().Tooltip.ShowItemRule
+        end
+        if CaerdonWardrobeConfig.Tooltip.ShowIngredientKeptFor == nil then
+            CaerdonWardrobeConfig.Tooltip.ShowIngredientKeptFor = NS:GetDefaultConfig().Tooltip.ShowIngredientKeptFor
+        end
+        if CaerdonWardrobeConfig.Tooltip.ShowQuestNames == nil then
+            CaerdonWardrobeConfig.Tooltip.ShowQuestNames = NS:GetDefaultConfig().Tooltip.ShowQuestNames
+        end
+        if CaerdonWardrobeConfig.Tooltip.ShowQuestTotal == nil then
+            CaerdonWardrobeConfig.Tooltip.ShowQuestTotal = NS:GetDefaultConfig().Tooltip.ShowQuestTotal
+        end
+        if CaerdonWardrobeConfig.Tooltip.ShowSellReason == nil then
+            CaerdonWardrobeConfig.Tooltip.ShowSellReason = NS:GetDefaultConfig().Tooltip.ShowSellReason
+        end
+        if CaerdonWardrobeConfig.Tooltip.ShowAuctionValue == nil then
+            CaerdonWardrobeConfig.Tooltip.ShowAuctionValue = NS:GetDefaultConfig().Tooltip.ShowAuctionValue
+        end
+        if CaerdonWardrobeConfig.Tooltip.ShowPrices == nil then
+            CaerdonWardrobeConfig.Tooltip.ShowPrices = NS:GetDefaultConfig().Tooltip.ShowPrices
         end
         if not CaerdonWardrobeConfig.Auction then
             CaerdonWardrobeConfig.Auction = {}
@@ -461,6 +551,16 @@ function CaerdonWardrobeConfigMixin:OpenDebugFrame()
     end
 end
 
+-- Whether the arrows for other gear are on out of the box: where the class has one spec and
+-- the client talent trees in its place (GetDefaultConfig).
+local function OtherSpecUpgradesByDefault()
+    local count = CaerdonAPI and CaerdonAPI.GetNumClassSpecializations and CaerdonAPI:GetNumClassSpecializations()
+    if count then
+        return count <= 1
+    end
+    return C_Traits ~= nil and C_Traits.GetGroupDisplayInfoByTreeID ~= nil
+end
+
 function NS:GetDefaultConfig()
     -- The sell icon on an outgrown ingredient starts on where bag space is short (WoW Forever)
     -- and off on retail, where a finished expansion's recipes are all gray and its reagents are
@@ -479,6 +579,9 @@ function NS:GetDefaultConfig()
         },
 
         Icon = {
+            -- Which pictures the icons are (CaerdonIconThemes.lua): "classic" is the game's
+            -- own art.
+            Theme = "classic",
             EnableAnimation = true,
             Position = "TOPLEFT",
             -- Size in percent of each window's own icon size, and a nudge to the right / upwards in
@@ -538,6 +641,8 @@ function NS:GetDefaultConfig()
 
             ShowQuestItems = true,
             ShowUpcomingQuestItems = true,
+            -- Waylaid Crates and the bundle of goods kept to fill each one (CaerdonCrates.lua).
+            ShowCrates = true,
             -- The quest icon on auction house listings: where an item for a quest still to
             -- come is bought.
             ShowQuestItemsInAuction = true,
@@ -550,16 +655,41 @@ function NS:GetDefaultConfig()
             -- A piece whose own look is known and which would have an unknown one raised on
             -- its upgrade track or converted at the Catalyst (CaerdonTransformLooks.lua).
             ShowLooksAfterChange = true,
+            -- A weapon that would be sold, of a weapon skill the toon has still to train
+            -- (CaerdonWeaponSkills.lua): "mark" keeps it with the mark for it, "keep" with no
+            -- icon, "sell" leaves it to the other rules.
+            WeaponToTrain = "mark",
             ShowOutdatedFood = true,
+            -- The sell icon on a healing or mana potion once enough better ones of its kind
+            -- are carried (CaerdonFoodDrink.lua).
+            ShowOutgrownPotions = true,
+            ShowOutgrownBandages = true,
             ShowRecipesForOtherToons = true,
-            -- Ingredients (CaerdonIngredients.lua): the mail icon on one another toon's recipes
-            -- take ("skill": that still give it skill; "any": that it knows at all), the sell
-            -- icon on one this toon's recipes have outgrown, and which trade goods the auction
-            -- icon leaves alone ("all" none, "skill", "professions", "none" every one).
+            -- The sell icon on a recipe bound to the toon that is of a primary profession it
+            -- has not, once both of its primary profession slots are taken. Off for a player
+            -- who keeps such recipes for a change of profession.
+            ShowUnlearnableRecipes = true,
+            -- Ingredients (CaerdonIngredients.lua): the mail icon on one a recipe of another
+            -- toon's takes, the sell icon on one this toon's recipes take and none of them
+            -- counts for, and which trade goods the auction icon leaves alone ("all" none,
+            -- "skill" what this toon keeps as an ingredient, "none" every one). Which recipes
+            -- count is each toon's, per profession, on the Toons page (CaerdonToons).
             ShowIngredientsForOtherToons = true,
-            IngredientsForOtherToons = "skill",
+            -- The mail icon on a quest's item this toon has given up with its factions, where
+            -- another toon is still working on one of them.
+            ShowQuestItemsForOtherToons = true,
             ShowOutgrownIngredients = outgrownIngredients,
+            -- The sell icon on a trade good that no recipe of any of the player's toons has a
+            -- use for. It rests on what the recordings do not hold, so it is the player's to
+            -- switch on, and held back while a profession of a toon is still to read.
+            ShowUnusedTradeGoods = false,
+            -- The mark on an ingredient the toon keeps for a recipe of its own: the icon of
+            -- the profession most of those recipes are of. Off: such a one has no icon.
+            ShowKeptIngredients = false,
             AuctionTradeGoods = "skill",
+            -- The auction icon on a consumable (outgrown food, drink, potions and bandages,
+            -- another class's). Off: such a one keeps the sell icon.
+            AuctionConsumables = true,
             ShowBagUpgrades = true,
             ShowSpareBags = true,
             -- The Dialogue UI addon's quest rewards (external/DialogueUI).
@@ -570,8 +700,10 @@ function NS:GetDefaultConfig()
             ShowUpgradeIcon = true,
             -- The red arrow: an upgrade for another of the toon's specs. On where the client has
             -- talent trees in place of specs (Pawn shows a scale per tree there, and those
-            -- arrows were always shown), off where it has specs.
-            ShowOtherSpecUpgrades = C_Traits ~= nil and C_Traits.GetGroupDisplayInfoByTreeID ~= nil,
+            -- arrows were always shown), off where it has specs. Told by the class's number of
+            -- specs (1 on WoW Forever), not by the tree functions, which retail has had too
+            -- since 12.1.7; by those only where the client gives no number.
+            ShowOtherSpecUpgrades = OtherSpecUpgradesByDefault(),
             -- Which of the toon's specs that is for is the toon's own setting
             -- (CaerdonWardrobeCharacterConfig.Icon.OtherSpecs, NS:LoadCharacterConfig).
             -- The arrow on a piece of a saved gear set. Off: such a piece never gets it.
@@ -612,7 +744,20 @@ function NS:GetDefaultConfig()
             Filter = {
                 HideCollected = false,
                 SuppressLegionRemixHelperWarning = false
-            }
+            },
+            -- The list of what has the sell icon in the bags, with its button, opened with a
+            -- vendor's window (CaerdonSellList.lua).
+            ShowSellList = true,
+            -- A batch of that list sold as a vendor's window opens, with no click.
+            AutoSell = false
+        },
+
+        Mail = {
+            -- The list of what has the mail icon in the bags, by the toon each pile goes to,
+            -- with its buttons, opened with a mailbox (CaerdonMailList.lua).
+            ShowMailList = true,
+            -- That list mailed as a mailbox opens, with no click.
+            AutoSend = false
         },
 
         -- The addon's own columns in the auction house's lists (features/Auction.lua). The
@@ -628,6 +773,13 @@ function NS:GetDefaultConfig()
             OwnLayoutInBags = false
         },
 
+        -- The Toons page. Which recipes a profession keeps materials for where the player
+        -- chose nothing for it (CaerdonToons, MODES there). The choices themselves are about
+        -- one toon and are saved by realm and toon (CaerdonToonData).
+        Toons = {
+            DefaultMode = "auto",
+        },
+
         Tooltip = {
             ShowRecipeLearners = true,
             -- The line under a piece that is an upgrade for a gear set or another spec.
@@ -636,7 +788,32 @@ function NS:GetDefaultConfig()
             -- makes them. Off: they give way where the addon has a verdict of its own.
             KeepPawnUpgradeNotes = false,
             -- The line under a piece that would bring or end a set bonus of what is worn.
-            ShowSetBonusChanges = true
+            ShowSetBonusChanges = true,
+            -- The row under a weapon kept to train its weapon skill with: the skill and its
+            -- rank against its cap.
+            ShowWeaponToTrain = true,
+            -- Among the rows that name toons (ShowRecipeLearners), those of the toons that already
+            -- have a copy. Off: they only say why an item has no mail icon.
+            ShowToonsWithCopy = false,
+            -- The rows under an ingredient this toon keeps for a recipe of its own: for each
+            -- profession the recipe.
+            ShowIngredientKeptFor = true,
+            -- The row under an item the player has a rule for, which says the rule
+            -- (CaerdonItemRules.lua).
+            ShowItemRule = true,
+            -- The rows that name the quests an item with the quest icon is for.
+            ShowQuestNames = true,
+            -- The row that says how many of it the toon has of what those quests take.
+            ShowQuestTotal = true,
+            -- The row under an item with the sell icon, or the auction icon in its place: which
+            -- of the addon's rules made it one to sell.
+            ShowSellReason = true,
+            -- The row under an item with the auction icon: the price it is judged by, for how
+            -- many, and how much more than a vendor that pays.
+            ShowAuctionValue = true,
+            -- A row each for the auction and the vendor price, on every item. Off: the auction
+            -- addons have lines of their own for this.
+            ShowPrices = false
         }
     }
 end

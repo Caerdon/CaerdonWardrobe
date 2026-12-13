@@ -52,12 +52,10 @@ local function RealmKey()
     return CaerdonAPI and CaerdonAPI.GetRealmKey and CaerdonAPI:GetRealmKey() or nil
 end
 
+-- What the played toon's records are filed under (CaerdonAPI:GetToonKey: its name, both of
+-- them where it has two), nil while the client has no name for it.
 local function ToonName()
-    local name = UnitName("player")
-    if type(name) ~= "string" or name == "" or name == UNKNOWNOBJECT then
-        return nil
-    end
-    return name
+    return CaerdonAPI and CaerdonAPI.GetToonKey and CaerdonAPI:GetToonKey() or nil
 end
 
 -- The realm's toons with a record, or nil. Not created by a read.
@@ -157,6 +155,12 @@ end
 CaerdonLedger:AddTracked(function(itemID)
     return GetListed()[itemID] == true
 end)
+
+-- The player had a toon forgotten (CaerdonToons:Forget, which asks for the refresh itself):
+-- its answers are gone from the saved data, and what was made from them is made again.
+function CaerdonLearners:OnToonsChanged()
+    othersIndex, otherToons, listed = nil, nil, nil
+end
 
 -- This toon's answer for an item, as the status rule gave it. spellID: what the item teaches,
 -- where its teaching line names a spell.

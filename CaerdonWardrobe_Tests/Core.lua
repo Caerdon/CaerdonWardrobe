@@ -207,6 +207,7 @@ local function NewDB()
         logins = {},    -- what each login and reload cost
         probes = {},    -- toon -> item ID -> what the client and the addon say about it
         questProbes = {}, -- toon -> quest ID -> what the client, AllTheThings and the addon say of it
+        questOffers = {}, -- toon -> quests the toon was offered or handed in, with what the game showed of doing them again
         sources = {},   -- toon -> appearance sources whose item the client does not have
         search = {},    -- toon -> items found for the verdict tests' pools
         teaches = {},   -- what the items of two classes teach, by shape (/cwtest teaches)
@@ -221,6 +222,7 @@ local function NewDB()
         switches = {},  -- what the tests changed for a while and have to put back
         recordings = { list = {}, environments = {} }, -- the client's answers behind a verdict, for the offline harness
         itemCache = {}, -- how long item data stayed in the client's cache, as measured by /cwtest cache
+        transfers = {}, -- sales and mails made from code, and the buyback rows at each merchant (/cwtest sell, /cwtest mail)
     }
 end
 

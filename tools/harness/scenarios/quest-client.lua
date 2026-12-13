@@ -1,6 +1,7 @@
 -- The client's own word on a quest that is not in the log (CaerdonQuestClient.lua): its level
 -- and whether it is trivial come before the quest data's, the client is asked to load the
--- quests it has no data of, and a quest is judged again when its answer comes.
+-- quests it has no data of, and a quest is judged again when its answer comes. A request it
+-- refuses is its word too: the quest is not in the game now, whichever source judges it.
 --
 -- What a Forever client showed, typed in game (1.60.1.71037): without a request it has no
 -- data of a quest that is not in the log (HaveQuestData false, GetQuestDifficultyLevel 0,
@@ -23,6 +24,37 @@ return function(H, S)
             equipLoc = "INVTYPE_NON_EQUIP_IGNORE", price = 0, classID = 12, subClassID = 0, bindType = 4,
             tooltip = { QUEST_LINE } }
     end
+    -- A trade good (the mock values of scenarios/ingredients.lua).
+    local function Goods(name)
+        return { name = name, quality = 1, level = 20, minLevel = 0, type = "Tradeskill", subType = "Cloth", stack = 20,
+            equipLoc = "INVTYPE_NON_EQUIP_IGNORE", price = 10, classID = 7, subClassID = 5, bindType = 0, tooltip = {} }
+    end
+
+    -- AllTheThings' stand-in over these quests, each found by the item that is its cost, and
+    -- the caches it reads from.
+    local function AllTheThings(quests)
+        local caches = { questID = {}, itemIDAsCost = {}, qItemID = {} }
+        for questID, quest in pairs(quests) do
+            caches.questID[questID] = { quest }
+            if quest.cost then
+                caches.itemIDAsCost[quest.cost[1][2]] = { quest }
+            end
+        end
+        return {
+            GetRawField = function(field, id) return caches[field] and caches[field][id] or nil end,
+            GetRawFieldContainer = function(field) return caches[field] end,
+            GetRelativeValue = function(group, field)
+                while type(group) == "table" do
+                    local value = rawget(group, field)
+                    if value ~= nil then
+                        return value
+                    end
+                    group = rawget(group, "parent")
+                end
+            end,
+            AddEventHandler = function() end,
+        }, caches
+    end
 
     -- A world: the game with a client that answers requests for quest data, and the addon.
     -- questie: the quests QuestieDB has; app: AllTheThings' stand-in.
@@ -31,6 +63,8 @@ return function(H, S)
             have = {},        -- questID -> { level, trivial }: the quests the client has the data of
             answers = {},     -- questID -> { after, level, trivial, refuse, atOnce }: how it answers a request
             requested = {},   -- every request, in order
+            refusals = 0,     -- the requests it refused
+            held = {},        -- itemID -> how many the toon holds
             timesAsked = {},  -- questID -> how often
             outstanding = 0,
             mostOutstanding = 0,
@@ -56,6 +90,11 @@ return function(H, S)
         game:Set("C_QuestLog.IsOnQuest", function(questID) return world.onQuest[questID] == true end)
         game:Set("C_QuestLog.IsQuestFlaggedCompleted", function(questID) return world.completed[questID] == true end)
         game:Set("C_QuestLog.GetTitleForQuestID", function() return nil end)
+        game:Set("C_Item.GetItemCount", function(itemID) return world.held[itemID] or 0 end)
+        -- The objectives of a quest whose data the client holds, which is none of those a
+        -- held item is asked about here: with the function there, the client is asked for
+        -- the quest's data for how many of the item the quest takes.
+        game:Set("C_QuestLog.GetQuestObjectives", function() return nil end)
         -- The client's quest data.
         game:Set("HaveQuestData", function(questID) return world.have[questID] ~= nil end)
         game:Set("C_QuestLog.GetQuestDifficultyLevel", function(questID)
@@ -77,6 +116,8 @@ return function(H, S)
                 world.outstanding = world.outstanding - 1
                 if not answer.refuse then
                     world.have[questID] = { level = answer.level, trivial = answer.trivial == true }
+                else
+                    world.refusals = world.refusals + 1
                 end
                 world.client:Fire("QUEST_DATA_LOAD_RESULT", questID, not answer.refuse)
             end
@@ -199,11 +240,15 @@ return function(H, S)
             faction = "Alliance", level = 33 }
         local ORB, SAME, GRAY, COIN, STONE, RELIC, DONE, LOGGED, NOPE, MUTE, SYNC, PLAIN = 996001, 996002, 996003,
             996004, 996005, 996006, 996007, 996008, 996009, 996010, 996011, 996012
+        local SHARD, TOME, LATER, CLOTH = 996013, 996014, 996015, 996016
         local ITEMS = {
             [ORB] = QuestItem("Flawless Orb"), [SAME] = QuestItem("Plain Token"), [GRAY] = QuestItem("Gray Token"),
             [COIN] = QuestItem("Old Coin"), [STONE] = QuestItem("Far Stone"), [RELIC] = QuestItem("Priest's Relic"),
             [DONE] = QuestItem("Spent Token"), [LOGGED] = QuestItem("Token in Hand"), [NOPE] = QuestItem("Unknown Token"),
             [MUTE] = QuestItem("Silent Token"), [SYNC] = QuestItem("Quick Token"), [PLAIN] = QuestItem("Late Token"),
+            -- Trade goods: no quest icon by their class. The last one no quest takes.
+            [SHARD] = Goods("Bright Shard"), [TOME] = Goods("Dusty Tome"), [LATER] = Goods("Dull Shard"),
+            [CLOTH] = Goods("Plain Cloth"),
         }
         local function Quest(name, item, fields)
             local quest = { name = name, requiredLevel = 28, questLevel = 33, startedBy = { { 5 } },
@@ -229,6 +274,10 @@ return function(H, S)
             [7010] = Quest("No Word of It", MUTE),
             [7011] = Quest("Answered at Once", SYNC),
             [7012] = Quest("Asked Later", PLAIN),
+            -- Of a raid that is not open: the client refuses them.
+            [7013] = Quest("Shards for the Hold", SHARD),
+            [7014] = { name = "The Tome's Bidding", requiredLevel = 28, questLevel = 33, startedBy = { [3] = { TOME } } },
+            [7015] = Quest("Shards for Later", LATER),
         }
         -- Sixty more, to be asked for in one frame.
         local MANY = {}
@@ -316,43 +365,72 @@ return function(H, S)
             Check(Only(RELIC).over == true, "not asked: one of another class")
             Equal(Only(DONE).reason, "completed", "not asked: one that is done")
             Equal(Only(LOGGED).reason, "in quest log", "not asked: one in the log")
+            world.Seconds(2)
+            for _, questID in ipairs({ 7005, 7006, 7007, 7008 }) do
+                Equal(world.timesAsked[questID], nil, "not asked: quest " .. questID)
+            end
+            -- With trivial quests wanted and the level it asks for known, neither its level
+            -- nor trivial can change the verdict. Whether it is in the game can: it is asked
+            -- for that, and nothing waits.
             local config = world.env.CaerdonWardrobeConfig.Icon
             config.IncludeTrivialQuests = true
             world.Refresh()
-            Check(Only(PLAIN).eligible == true, "not asked: with trivial quests wanted, one whose level is known")
+            world.answers[7012] = { level = 31 }
+            Check(Only(PLAIN).eligible == true, "in the game: with trivial quests wanted, one whose level is known is still to come at once")
+            Equal(world.StatusNow(PLAIN), true, "in the game: and its item's verdict does not wait")
             world.Seconds(2)
-            for _, questID in ipairs({ 7005, 7006, 7007, 7008, 7012 }) do
-                Equal(world.timesAsked[questID], nil, "not asked: quest " .. questID)
+            Equal(world.timesAsked[7012], 1, "in the game: the client is asked for it all the same")
+            Equal(world.ClientState().askedForPresence, 1, "in the game: and the export counts the quest as asked about for that alone")
+            Equal(#world.NewRefreshes(), 0, "in the game: its data coming changes no icon and refreshes nothing")
+            local quest = Only(PLAIN)
+            Check(quest.eligible == true and quest.refusedByClient == false, "in the game: it is, and still to come")
+            for _, questID in ipairs({ 7005, 7006, 7007, 7008 }) do
+                Only(({ [7005] = STONE, [7006] = RELIC, [7007] = DONE, [7008] = LOGGED })[questID])
+            end
+            world.Seconds(2)
+            for _, questID in ipairs({ 7005, 7006, 7007, 7008 }) do
+                Equal(world.timesAsked[questID], nil, "in the game: not asked of quest " .. questID ..
+                    ", which is kept out, done or in the log")
             end
             config.IncludeTrivialQuests = false
             world.Refresh()
-            world.answers[7012] = { level = 33 }
             Only(PLAIN)
             world.Seconds(2)
-            Equal(world.timesAsked[7012], 1, "not asked: and asked once trivial quests are left out")
+            Equal(world.timesAsked[7012], 1, "in the game: asked for once")
             world.NewRefreshes()
         end
 
-        -- A quest the client refuses, and one it never answers for: judged from the quest data,
-        -- and not asked for again.
+        -- A quest the client refuses is not in the game now; one it never answers for is
+        -- judged from the quest data. Neither is asked for again.
         do
             world.answers[7009] = { refuse = true }
-            Check(Only(NOPE).eligible == true, "refused: still to come by the quest data")
-            Only(MUTE)
+            Check(Only(NOPE).eligible == true, "refused: still to come by the quest data, until the client has answered")
+            Equal(world.StatusNow(NOPE), true, "refused: and nothing waits for the answer")
             world.Seconds(2)
+            local refreshes = world.NewRefreshes()
+            Equal(#refreshes, 1, "refused: the refusal is one refresh")
+            Equal(refreshes[1], "quest data: the client's word: quest 7009: upcoming -> not wanted", "refused: which says what changed")
             world.Refresh()
             local quest = Only(NOPE)
-            Check(quest.eligible == true, "refused: and stays so")
-            Equal(quest.clientState, "the client has no data of it", "refused: the verdict says why it is the quest data's")
+            Check(quest.eligible == false and quest.reason == "not in the game now", "refused: the quest is not in the game now (" ..
+                tostring(quest.reason) .. ")")
+            Equal(quest.refusedByClient, true, "refused: by the client's refusal")
+            Equal(quest.over, false, "refused: which is not for good")
+            Equal(quest.clientState, "the client has no data of it", "refused: the verdict says what the client answered")
+            Equal(Status(NOPE), "quest", "refused: a quest's item keeps the icon its class gives it, the quest not being behind the toon")
+            Only(MUTE)
+            world.Seconds(2)
             Equal(Only(MUTE).clientState, "the client is asked for it", "silent: two seconds on, the answer is still waited for")
             world.Seconds(13)
             world.Refresh()
-            Equal(Only(MUTE).clientState, "the client did not answer", "silent: and given up on after a while")
+            quest = Only(MUTE)
+            Equal(quest.clientState, "the client did not answer", "silent: and given up on after a while")
+            Check(quest.eligible == true and quest.refusedByClient == false, "silent: no answer is no refusal, and the quest is still to come")
             Only(NOPE)
             world.Seconds(2)
             Equal(world.timesAsked[7009], 1, "refused: asked for once")
             Equal(world.timesAsked[7010], 1, "silent: asked for once")
-            Equal(#world.NewRefreshes(), 0, "refused, silent: no refresh by either")
+            Equal(#world.NewRefreshes(), 0, "refused, silent: no further refresh by either")
             local state = world.ClientState().client
             Equal(state.refused, 1, "refused: counted")
             Equal(state.silent, 1, "silent: counted")
@@ -368,6 +446,65 @@ return function(H, S)
             state = world.ClientState().client
             Equal(state.late, 1, "late: counted")
             Equal(state.silent, 0, "late: and no longer as not answered")
+        end
+
+        -- What a refused quest takes or is started by: the icon comes at once, and goes with
+        -- the refusal.
+        do
+            local plain = Status(CLOTH)
+            world.answers[7013] = { refuse = true }
+            world.answers[7014] = { refuse = true }
+            local ready, status = world.StatusNow(SHARD)
+            Check(ready == true and status == "quest", "not in the game: a trade good the quest takes has the quest icon at once (" ..
+                tostring(status) .. ")")
+            ready, status = world.StatusNow(TOME)
+            Check(ready == true and status == "own", "not in the game: an item that starts a quest has its star at once (" ..
+                tostring(status) .. ")")
+            world.Seconds(2)
+            local refreshes = world.NewRefreshes()
+            Equal(#refreshes, 1, "not in the game: the two refusals of one run are one refresh")
+            Equal(refreshes[1], "quest data: the client's word: quest 7013: upcoming -> not wanted; " ..
+                "quest 7014: to be started -> not wanted", "not in the game: which names both")
+            Equal(Status(SHARD), plain, "not in the game: the trade good is as one no quest takes")
+            Equal(Status(TOME), plain, "not in the game: and so is the item that would start the other")
+            local quest, info = Only(TOME)
+            Check(quest.startable == false and info and info.starts == nil, "not in the game: the quest is not one to start")
+            Equal(quest.reason, "not in the game now", "not in the game: and its line says why")
+
+            -- It stands for the session: through a refresh and a level gained, with nothing
+            -- asked again.
+            TOON.level = 34
+            world.Refresh()
+            Equal(Only(SHARD).reason, "not in the game now", "not in the game: a level on, the refusal stands")
+            TOON.level = 33
+            world.Refresh()
+            world.Seconds(2)
+            Equal(world.timesAsked[7013], 1, "not in the game: asked for once")
+            Equal(#world.NewRefreshes(), 0, "not in the game: and nothing more is refreshed")
+
+            -- A verdict made beside the one the icons are drawn from knows the refusal, and
+            -- asks for nothing.
+            local asked = #world.requested
+            local beside = world.env.CaerdonQuestItems:GetItemQuestInfo(SHARD, ITEMS[SHARD].name, nil,
+                { first = "QuestieDB", verdicts = {} })
+            Check(beside and beside.quests[1].refusedByClient == true, "beside: a quiet verdict has the refusal the session knows")
+            beside = world.env.CaerdonQuestItems:GetItemQuestInfo(LATER, ITEMS[LATER].name, nil,
+                { first = "QuestieDB", verdicts = {} })
+            Check(beside and beside.quests[1].eligible == true, "beside: and a quest nobody asked the client about is still to come")
+            world.Seconds(2)
+            Equal(#world.requested, asked, "beside: nothing is asked of the client for either")
+
+            -- A request given up on, and refused after all: heard as a refusal in time is.
+            Equal(select(2, world.StatusNow(LATER)), "quest", "late refusal: the quest icon at once")
+            world.Seconds(8)
+            Equal(#world.NewRefreshes(), 0, "late refusal: giving up on the request changes nothing")
+            Check(Only(LATER).eligible == true, "late refusal: and the quest is still to come")
+            world.refusals = world.refusals + 1
+            world.client:Fire("QUEST_DATA_LOAD_RESULT", 7015, false)
+            world.Seconds(2)
+            Equal(world.NewRefreshes()[1], "quest data: the client's word: quest 7015: upcoming -> not wanted",
+                "late refusal: a refusal after that is still heard")
+            Equal(Status(LATER), plain, "late refusal: and takes the icon away")
         end
 
         -- An answer about a quest nobody here asked for is nobody's.
@@ -437,6 +574,12 @@ return function(H, S)
             world.Seconds(2)
             Equal(world.timesAsked[7001], 2, "forgotten: and asked again")
             Equal(#world.NewRefreshes(), 1, "forgotten: its answer is a refresh as the first was")
+            -- A refusal is forgotten with it.
+            Check(Only(NOPE).eligible == true, "forgotten: a refused quest is still to come again")
+            world.Seconds(2)
+            Equal(world.timesAsked[7009], 2, "forgotten: and asked for again")
+            Equal(world.NewRefreshes()[1], "quest data: the client's word: quest 7009: upcoming -> not wanted",
+                "forgotten: its refusal is a refresh as the first was")
 
             -- A level gained: trivial is said for a level, so what was said for the last one
             -- is not used.
@@ -468,6 +611,13 @@ return function(H, S)
             Check(row:find("level 36 by the client, requires 0", 1, true) ~= nil, "export: the quest's level is said to be the client's (" .. row .. ")")
             row = world.Row(NOPE, "7009 Nobody Knows It") or ""
             Check(row:find("the client has no data of it", 1, true) ~= nil, "export: a refused quest says so (" .. row .. ")")
+            Check(row:find("skipped, not in the game now", 1, true) ~= nil, "export: and that it is not in the game now (" .. row .. ")")
+            Check(row:find("the client refused its data, which keeps the quest out whichever source judges it", 1, true) ~= nil,
+                "export: by the client's refusal, whichever source judges (" .. row .. ")")
+            row = world.Row(NOPE, "The Client's Quest Data") or ""
+            Check(row:find("1 kept out by its refusal", 1, true) ~= nil, "export: the refusals that keep a quest out are counted (" .. row .. ")")
+            Check(row:find("1 quests it had no word on were asked about for whether they are in the game alone", 1, true) ~= nil,
+                "export: and the quests asked about for that alone (" .. row .. ")")
             row = world.Row(STONE, "7005 A Later Errand") or ""
             Check(row:find("[level 47, requires 45]", 1, true) ~= nil, "export: a quest that was not asked for has the quest data's level (" .. row .. ")")
         end
@@ -482,7 +632,8 @@ return function(H, S)
                 end
             end
             Check(filed ~= nil and filed.asked >= 25, "ledger: the requests are in the counters, under this file")
-            Check(filed ~= nil and filed.failed == 1, "ledger: with the one the client refused")
+            Check(world.refusals >= 5, "ledger: the client refused several (" .. world.refusals .. ")")
+            Equal(filed and filed.failed, world.refusals, "ledger: with the ones the client refused")
         end
 
         Equal(#world.client.errors, 0, "QuestieDB: no error reached the error handler")
@@ -499,11 +650,15 @@ return function(H, S)
             faction = "Alliance", level = 33 }
         local FANG, HIGH, FAR, BANNER, EAR, NOPE, MUTE, BOTH, OFF = 997001, 997002, 997003, 997004, 997005,
             997006, 997007, 997008, 997009
+        local SHARD, CLOTH, CREST, HERE = 997010, 997011, 997012, 997013
         local ITEMS = {
             [FANG] = QuestItem("Wolf Fang"), [HIGH] = QuestItem("High Token"), [FAR] = QuestItem("Far Token"),
             [BANNER] = QuestItem("Horde Banner"), [EAR] = QuestItem("Gnoll Ear"), [NOPE] = QuestItem("Unknown Token"),
             [MUTE] = QuestItem("Silent Token"), [BOTH] = QuestItem("Token of Two Quests"),
             [OFF] = QuestItem("Token for Later"),
+            -- Trade goods: no quest icon by their class. The cloth no quest takes.
+            [SHARD] = Goods("Bright Shard"), [CLOTH] = Goods("Plain Cloth"), [CREST] = Goods("Old Crest"),
+            [HERE] = Goods("Fresh Hide"),
         }
         local function Quest(questID, fields)
             fields.questID = questID
@@ -523,30 +678,14 @@ return function(H, S)
             [9208] = Quest(9208, { lvl = 30 }),
             [9209] = Quest(9209, { lvl = 30 }),
             [9210] = Quest(9210, { cost = { { "i", OFF, 1 } }, lvl = 30 }),
+            -- Of a raid that is not open: listed as quests to take, and refused by the client.
+            [9211] = Quest(9211, { cost = { { "i", SHARD, 1 } }, lvl = 30 }),
+            [9212] = Quest(9212, { cost = { { "i", CREST, 1 } }, lvl = 30 }),
+            [9213] = Quest(9213, { cost = { { "i", HERE, 1 } }, lvl = 30 }),
         }
-        local caches = { questID = {}, itemIDAsCost = {}, qItemID = {} }
-        for questID, quest in pairs(QUESTS) do
-            caches.questID[questID] = { quest }
-            if quest.cost then
-                caches.itemIDAsCost[quest.cost[1][2]] = { quest }
-            end
-        end
+        local app, caches = AllTheThings(QUESTS)
         QUESTS[9208].cost, QUESTS[9209].cost = { { "i", BOTH, 1 } }, { { "i", BOTH, 1 } }
         caches.itemIDAsCost[BOTH] = { QUESTS[9208], QUESTS[9209] }
-        local app = {
-            GetRawField = function(field, id) return caches[field] and caches[field][id] or nil end,
-            GetRawFieldContainer = function(field) return caches[field] end,
-            GetRelativeValue = function(group, field)
-                while type(group) == "table" do
-                    local value = rawget(group, field)
-                    if value ~= nil then
-                        return value
-                    end
-                    group = rawget(group, "parent")
-                end
-            end,
-            AddEventHandler = function() end,
-        }
 
         local world = World("retail", TOON, ITEMS, nil, app)
         local Only, Status, StatusNow = world.Only, world.Status, world.StatusNow
@@ -596,13 +735,34 @@ return function(H, S)
         Equal(select(2, StatusNow(HIGH)), "", "no level: and its item has no icon")
         Equal(#world.NewRefreshes(), 0, "no level: with no refresh")
 
-        -- The client refuses: the wait ends with the refusal, and the quest is judged without.
+        -- The client refuses: the wait ends with the refusal, and the quest is not in the game
+        -- now. A quest's item keeps the icon its class gives it; a trade good was never drawn
+        -- with one, and nothing is refreshed.
+        local plain = Status(CLOTH)
         world.answers[9206] = { refuse = true }
+        world.answers[9211] = { refuse = true }
         Equal(StatusNow(NOPE), false, "refused: the verdict waits for the answer")
-        world.Seconds(2)
+        Equal(StatusNow(SHARD), false, "refused: and so does a trade good's")
+        local readyAt, sawQuest = nil, false
+        for frame = 1, 40 do
+            local ready, status = StatusNow(SHARD)
+            if ready then
+                readyAt = readyAt or frame
+                sawQuest = sawQuest or status == "quest"
+            end
+            world.client:Tick(1)
+        end
+        Check(readyAt ~= nil and readyAt > 1, "refused: the trade good's verdict is ready once the client has answered")
+        Check(not sawQuest, "refused: and from then on it never has the quest icon")
         Equal(world.retried["quest:9206"], 1, "refused: a refusal is an answer for the buttons that wait")
-        Equal(select(2, StatusNow(NOPE)), "quest", "refused: judged without the client, the quest is still to come")
-        Equal(Only(NOPE).clientState, "the client has no data of it", "refused: and its line says why")
+        Equal(#world.NewRefreshes(), 0, "refused: nothing was drawn to be taken away, and nothing is refreshed")
+        local refused = Only(NOPE)
+        Check(refused.eligible == false and refused.reason == "not in the game now", "refused: the quest is not in the game now (" ..
+            tostring(refused.reason) .. ")")
+        Check(refused.refusedByClient == true and refused.over == false, "refused: by the client's refusal, and not for good")
+        Equal(refused.clientState, "the client has no data of it", "refused: and its line says what the client answered")
+        Equal(select(2, StatusNow(NOPE)), "quest", "refused: a quest's item keeps the icon its class gives it")
+        Equal(select(2, StatusNow(SHARD)), plain, "refused: the trade good is as one no quest takes")
 
         -- The client never answers: the wait ends when the request is given up on.
         Equal(StatusNow(MUTE), false, "silent: the verdict waits")
@@ -612,6 +772,7 @@ return function(H, S)
         Equal(world.retried["quest:9207"], 1, "silent: giving up on the request asks the waiting buttons again")
         Equal(select(2, StatusNow(MUTE)), "quest", "silent: judged without the client")
         Equal(Only(MUTE).clientState, "the client did not answer", "silent: and its line says why")
+        Equal(Only(MUTE).refusedByClient, false, "silent: no answer is no refusal")
         Equal(#world.NewRefreshes(), 0, "refused, silent: nothing is refreshed")
 
         -- A quest in the log takes the item too: the quest icon whatever the client says of
@@ -630,6 +791,35 @@ return function(H, S)
         config.ShowQuestItems = true
         world.Refresh()
 
+        -- With trivial quests wanted and the level it asks for known, the client is asked
+        -- only whether the quest is in the game, and nothing waits for that: the icon comes at
+        -- once, stays where the quest's data comes, and goes with a refusal.
+        config.IncludeTrivialQuests = true
+        world.Refresh()
+        world.NewRefreshes()
+        world.answers[9212] = { refuse = true }
+        world.answers[9213] = { level = 33 }
+        ready, why = StatusNow(CREST)
+        Check(ready == true and why == "quest", "in the game: with trivial quests wanted the quest icon comes at once (" .. tostring(why) .. ")")
+        ready, why = StatusNow(HERE)
+        Check(ready == true and why == "quest", "in the game: for both")
+        -- Requests from above are still out, and a run of answers is held for those for up
+        -- to three seconds.
+        world.Seconds(4)
+        Equal(world.timesAsked[9212], 1, "in the game: the client was asked for the one")
+        Equal(world.timesAsked[9213], 1, "in the game: and for the other")
+        Equal(world.ClientState().askedForPresence, 2, "in the game: both are counted as asked about for that alone")
+        local refreshes = world.NewRefreshes()
+        Equal(#refreshes, 1, "in the game: the run of answers is one refresh")
+        Equal(refreshes[1], "quest data: the client's word: quest 9212: upcoming -> not wanted", "in the game: for the refusal alone")
+        Equal(select(2, StatusNow(CREST)), plain, "in the game: the refused quest's trade good loses the icon")
+        Equal(select(2, StatusNow(HERE)), "quest", "in the game: the other keeps it")
+        Equal(Only(CREST).reason, "not in the game now", "in the game: and the line says why")
+        config.IncludeTrivialQuests = false
+        world.Refresh()
+        Equal(select(2, StatusNow(CREST)), plain, "in the game: the refusal stands when trivial quests are left out again")
+        world.NewRefreshes()
+
         -- Not asked where its word changes nothing, and so not waited for either.
         Equal(Only(FAR).reason, "needs level 60", "AllTheThings: a quest the level it asks for keeps out")
         Check(Only(BANNER).over == true, "AllTheThings: one of another faction")
@@ -640,6 +830,131 @@ return function(H, S)
         Equal(world.timesAsked[9204], nil, "AllTheThings: nor the second")
 
         Equal(#world.client.errors, 0, "AllTheThings: no error reached the error handler")
+        for _, message in ipairs(world.client.errors) do
+            Check(false, "error: " .. message)
+        end
+    end
+
+    ------------------------------------------------------------------------------------------
+    -- Both sources, as on WoW Forever with both addons: a refusal is no source's word
+    ------------------------------------------------------------------------------------------
+    do
+        local TOON = { name = "Zzyxa", realm = "Farrealm", class = "Hunter", classFile = "HUNTER", race = "Dwarf",
+            faction = "Alliance", level = 33 }
+        local SHARD, CLOTH, HIDE, GEM, DUST = 998001, 998002, 998003, 998004, 998005
+        local ITEMS = { [SHARD] = Goods("Bright Shard"), [CLOTH] = Goods("Plain Cloth"), [HIDE] = Goods("Fresh Hide"),
+            [GEM] = Goods("Rough Gem"), [DUST] = Goods("Fine Dust") }
+        -- AllTheThings lists both as quests to take; the first is of a raid that is not open.
+        local QUESTIE = {
+            [9301] = { name = "Shards for the Hold", requiredLevel = 28, questLevel = 33, startedBy = { { 5 } },
+                objectives = { [3] = { { SHARD } } } },
+            [9302] = { name = "Hides for the Camp", requiredLevel = 28, questLevel = 33, startedBy = { { 5 } },
+                objectives = { [3] = { { HIDE } } } },
+            -- Refused as the first, and it takes two things: one the toon holds, one it does not.
+            [9303] = { name = "Gems and Dust", requiredLevel = 28, questLevel = 33, startedBy = { { 5 } },
+                objectives = { [3] = { { GEM }, { DUST } } } },
+        }
+        local ATT = {
+            [9301] = { questID = 9301, key = "questID", cost = { { "i", SHARD, 1 } }, lvl = 28 },
+            [9302] = { questID = 9302, key = "questID", cost = { { "i", HIDE, 1 } }, lvl = 28 },
+            [9303] = { questID = 9303, key = "questID", cost = { { "i", GEM, 1 }, { "i", DUST, 1 } }, lvl = 28 },
+        }
+        local app, caches = AllTheThings(ATT)
+        caches.itemIDAsCost[DUST] = { ATT[9303] }
+        local world = World("forever", TOON, ITEMS, QUESTIE, app)
+        local Only, Status, StatusNow = world.Only, world.Status, world.StatusNow
+        local Q = world.env.CaerdonQuestItems
+        -- QuestieDB's index and AllTheThings' data are there a few seconds in.
+        world.Info(CLOTH)
+        world.Seconds(4)
+        world.Refresh()
+        world.NewRefreshes()
+        Equal((Q:AreSourcesComparable()), true, "both: the two sources are there")
+        local plain = Status(CLOTH)
+
+        world.answers[9301] = { refuse = true }
+        world.answers[9302] = { level = 33 }
+        local ready, status = StatusNow(SHARD)
+        Check(ready == true and status == "quest", "both: QuestieDB's level stands in, so the quest icon comes at once (" ..
+            tostring(status) .. ")")
+        Equal(Only(SHARD).source, "AllTheThings", "both: the quest is judged from AllTheThings")
+        ready, status = StatusNow(HIDE)
+        Check(ready == true and status == "quest", "both: for the other quest too")
+        world.Seconds(2)
+        local refreshes = world.NewRefreshes()
+        Equal(#refreshes, 1, "both: the run of answers is one refresh")
+        Equal(refreshes[1], "quest data: the client's word: quest 9301: upcoming -> not wanted", "both: for the refusal alone")
+        Equal(Status(SHARD), plain, "both: the refused quest's trade good is as one no quest takes")
+        Equal(Status(HIDE), "quest", "both: the other keeps the quest icon")
+        local quest = Only(SHARD)
+        Check(quest.reason == "not in the game now" and quest.refusedByClient == true and quest.over == false,
+            "both: not in the game now, by the client's refusal, and not for good (" .. tostring(quest.reason) .. ")")
+
+        -- Whichever source judges: the comparison has the refusal on both sides.
+        local compared = Q:CompareSources(9301) or { QuestieDB = {}, AllTheThings = {} }
+        Equal(compared.QuestieDB.reason, "not in the game now", "both: judged from QuestieDB it is kept out by the refusal")
+        Equal(compared.AllTheThings.reason, "not in the game now", "both: and judged from AllTheThings")
+        Check(compared.QuestieDB.refusedByClient == true and compared.AllTheThings.refusedByClient == true and
+            compared.differs == false, "both: which is the same for an icon")
+        compared = Q:CompareSources(9302) or { QuestieDB = {}, AllTheThings = {} }
+        Check(compared.QuestieDB.reason == "upcoming" and compared.AllTheThings.reason == "upcoming" and
+            compared.QuestieDB.refusedByClient == nil, "both: a quest whose data came is still to come by both")
+        local row = world.Row(SHARD, "9301 Shards for the Hold") or ""
+        Check(row:find("the client refused its data, which keeps the quest out whichever source judges it; judged from AllTheThings", 1, true) ~= nil
+            and row:find("QuestieDB says the same", 1, true) ~= nil, "both: the export says so (" .. row .. ")")
+
+        -- One refused quest, two items: the one the toon holds waits for how many the quest
+        -- takes, the other was drawn at once with the quest icon. The first is asked again
+        -- when the refusal is in, before the run of answers is compared, and is never drawn
+        -- with the quest icon; the second loses it by the refresh all the same.
+        do
+            world.held[GEM] = 3
+            world.answers[9303] = { refuse = true }
+            local drawnReady, drawn = StatusNow(DUST)
+            Check(drawnReady == true and drawn == "quest", "two items: the one not held has the quest icon at once (" .. tostring(drawn) .. ")")
+            local heldReady, _, heldKey = StatusNow(GEM)
+            Check(heldReady == false and heldKey == "quest:9303", "two items: the one held waits for the client's word on the quest")
+            local readyAt, sawQuest = nil, false
+            for frame = 1, 40 do
+                local nowReady, nowStatus = StatusNow(GEM)
+                if nowReady then
+                    readyAt = readyAt or frame
+                    sawQuest = sawQuest or nowStatus == "quest"
+                end
+                world.client:Tick(1)
+            end
+            Check(readyAt ~= nil and readyAt > 1, "two items: the held one is ready once the client has answered")
+            Check(not sawQuest, "two items: and never has the quest icon")
+            local after = world.NewRefreshes()
+            Equal(#after, 1, "two items: the refusal is one refresh, for the item drawn before it")
+            Equal(after[1], "quest data: the client's word: quest 9303: upcoming -> not wanted", "two items: which says what changed")
+            Equal(Status(DUST), plain, "two items: the one drawn at once loses the quest icon")
+            Equal(Status(GEM), plain, "two items: and the held one has none")
+            world.held[GEM] = nil
+        end
+
+        -- The test addon's run over every quest (/cwtest questsources) counts it.
+        do
+            local wanted = { ["Core.lua"] = true, ["QuestSources.lua"] = true }
+            local T = H.LoadAddon(world.client, "CaerdonWardrobe_Tests", H.addonDir .. "/CaerdonWardrobe_Tests",
+                function(relative) return not wanted[relative] end)
+            world.client:Fire("ADDON_LOADED", "CaerdonWardrobe_Tests")
+            local asked = #world.requested
+            T.CompareQuestSources()
+            Check(world.client:TickUntil(function() return not T.IsBusy() end, 120), "run: the job ends")
+            local record = select(2, next(T.db.questSources or {})) or {}
+            local quests = record.quests or {}
+            Equal(record.note, nil, "run: the sources were compared")
+            Equal(quests.inBoth, 3, "run: the three quests are in both")
+            Equal(quests.differ, 0, "run: none is another answer for an icon")
+            Equal(quests.clientRefused, 2, "run: two are kept out by the client's refusal")
+            Equal(quests.refusedAlone, 2, "run: by that alone")
+            Equal(table.concat(quests.refusedQuests or {}, ","), "9301,9303", "run: and named")
+            Equal(#world.requested, asked, "run: nothing was asked of the client for it")
+            Equal(#T.db.errors, 0, "run: no error of the tests' own")
+        end
+
+        Equal(#world.client.errors, 0, "both: no error reached the error handler")
         for _, message in ipairs(world.client.errors) do
             Check(false, "error: " .. message)
         end

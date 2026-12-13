@@ -181,8 +181,15 @@ function Provider:Function(name, owner)
             end
         end
         local results = {}
+        -- Another addon's table the recording has under a name (RecordKeys.HANDS_OVER): the
+        -- table of that name is handed over, as the global of that name reads here.
+        local named = Keys.HANDS_OVER[name]
         for index = 1, answer.n or #answer do
-            results[index] = Revive(answer[index], self.client.env)
+            if named and answer[index] == Keys.Named(named) then
+                results[index] = self:Table(named)
+            else
+                results[index] = Revive(answer[index], self.client.env)
+            end
         end
         return unpack(results, 1, answer.n or #answer)
     end
@@ -304,6 +311,15 @@ function H.StartRecordedClient(environment, recording, options)
     if recording.characterConfig ~= nil then
         rawset(client.env, "CaerdonWardrobeCharacterConfig", DeepCopy(recording.characterConfig))
     end
+
+    -- What the player said of the realm's toons: in a recording only where a choice was made.
+    if recording.toonData ~= nil then
+        rawset(client.env, "CaerdonToonData", DeepCopy(recording.toonData))
+    end
+    -- The player's item rules: as they were recorded, and an empty one for a recording made
+    -- before there was a list or with nothing on it. The client has no such table until
+    -- something is kept, and the addon asks for it at every verdict.
+    rawset(client.env, "CaerdonItemRulesData", recording.itemRules ~= nil and DeepCopy(recording.itemRules) or {})
 
     H.LoadBlizzardBase(client)
     H.LoadAddon(client, "CaerdonWardrobe", options.addonDir or H.addonDir, options.skip)

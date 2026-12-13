@@ -36,6 +36,7 @@ CaerdonLedger = {}
 --   bags = { [itemID] = count }, bank = { [itemID] = count }, mail = { [itemID] = count },
 --   asked = { [itemID] = true } the items the client is asked to count for this toon,
 --   mailSeen = time() of the mailbox's last reading, mailPartial = it showed only a part,
+--   seenAt = time() of the bags' last reading: when the toon was last played,
 --   sent = { [itemID] = { { count, at = time(), from = toon } ... } },
 -- }
 
@@ -82,12 +83,10 @@ local function RealmKey()
     return CaerdonAPI and CaerdonAPI.GetRealmKey and CaerdonAPI:GetRealmKey() or nil
 end
 
+-- What the played toon's records are filed under (CaerdonAPI:GetToonKey: its name, both of
+-- them where it has two), nil while the client has no name for it.
 local function ToonName()
-    local name = UnitName("player")
-    if type(name) ~= "string" or name == "" or name == UNKNOWNOBJECT then
-        return nil
-    end
-    return name
+    return CaerdonAPI and CaerdonAPI.GetToonKey and CaerdonAPI:GetToonKey() or nil
 end
 
 local function RealmRecords()
@@ -149,6 +148,17 @@ function CaerdonLedger:GetHeld(toon, itemID)
     }
     held.covered = held.bags > 0 or held.bank > 0 or held.mail > 0 or held.sent > 0
     return held
+end
+
+-- When a toon of the realm was last played with the addon on, as time() had it then: nil for
+-- a toon the ledger has no record of, and for one not played since that was written down. The
+-- mail list sends nothing to a toon that was not seen lately (CaerdonMailList.lua): a toon
+-- that was deleted or renamed stays in the saved data, and its name may be a stranger's.
+function CaerdonLedger:GetSeenAt(toon)
+    local records = RealmRecords()
+    local record = records and records[toon]
+    local seenAt = type(record) == "table" and record.seenAt or nil
+    return type(seenAt) == "number" and seenAt or nil
 end
 
 -- A toon of the realm is one to send this item to, says the toon that is played: the item is
@@ -343,6 +353,8 @@ local function ReadBags()
         return
     end
     stats.bagReads = stats.bagReads + 1
+    -- The toon was played: when, for the others to go by (GetSeenAt).
+    record.seenAt = time()
     -- What lies in the bags and is counted is asked about from here on, so that it is
     -- followed into the bank.
     local seen = {}
@@ -464,19 +476,35 @@ end
 
 -- The realm's toon a typed recipient stands for ("qwyrm", "Qwyrm-Farrealm"), or nil. Only a
 -- toon with a record: one that has been played since the ledger was there.
+-- Where toons have two names (WoW Forever) a record is filed under both, and one from before
+-- that under the first alone until its toon is played. So: the toon of both names typed;
+-- else the one toon of that first name, where what was typed after it is no other toon's
+-- second name (a realm on retail, the second name of a record filed under the first, or
+-- nothing).
 local function FindToon(recipient)
     if type(recipient) ~= "string" then
         return nil
     end
-    local name = recipient:match("^%s*([^%-%s]+)") or ""
-    local lower = name:lower()
+    local first, rest = recipient:match("^%s*([^%-%s]+)[%-%s]*(.-)%s*$")
+    if not first then
+        return nil
+    end
+    local lowerFirst, lowerRest = first:lower(), rest:lower()
     local own = ToonName()
+    local found, count = nil, 0
     for toon in pairs(RealmRecords() or {}) do
-        if toon ~= own and (toon == name or toon:lower() == lower) then
-            return toon
+        if type(toon) == "string" and toon ~= own then
+            local toonFirst, toonSecond = toon:match("^(%S+)%s+(.+)$")
+            if (toonFirst or toon):lower() == lowerFirst then
+                if toonSecond and toonSecond:lower() == lowerRest then
+                    return toon
+                elseif not toonSecond or lowerRest == "" then
+                    found, count = toon, count + 1
+                end
+            end
         end
     end
-    return nil
+    return count == 1 and found or nil
 end
 
 -- What the mail being sent holds, read when it is handed to the client; noted for the

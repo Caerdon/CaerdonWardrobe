@@ -173,12 +173,15 @@ local HELP = {
     "/cwtest timing open - with the bags closed: one refresh, then open the bags when told; times what the opening draws",
     "/cwtest probe <item ID> ... - record everything about some items",
     "/cwtest quest <quest ID> [item ID ...] - what the client, AllTheThings and the addon say of a quest and of items it takes",
+    "/cwtest questsources - every quest QuestieDB and AllTheThings both have judged from each, and the items whose icon would differ",
     "/cwtest cache - measure what makes item data leave the client's cache (a minute and a half, standing still, bags closed)",
     "/cwtest cache evict - load other items until the worn pieces' data has left the cache, and leave it so",
     "/cwtest record <item ID or link> ... | slot <bag> <slot> | bags | list | clear - record the client's answers behind a verdict, for the offline harness",
     "/cwtest sources - appearance sources of what was drawn this session whose item the client does not have",
     "/cwtest search [count] - find items that fit the verdict tests on this toon, for their pools",
     "/cwtest teaches [restart] - what every Consumable and Recipe teaches by its tooltip (four minutes a run, standing still, bags closed; again to go on)",
+    "/cwtest sell - at a merchant: the piles with the plain coin, and how to sell some of them from code (it sells for real)",
+    "/cwtest mail - at a mailbox: how to send a pile to one of your own toons from code (it sends for real)",
     "/cwtest sightings - bag states (openable, locked, refundable, bound) checked when an item showed one",
     "/cwtest integrations - whether each integration found the places it hooks in the other addon",
     "/cwtest counters [on | off | reset | login] - the core's own counters: print and store them; its profile on or off; profile the next login",
@@ -285,6 +288,10 @@ COMMANDS.quest = function(rest)
     end
 end
 
+COMMANDS.questsources = function()
+    T.CompareQuestSources()
+end
+
 COMMANDS.cache = function(rest)
     T.ItemCacheCommand(rest)
 end
@@ -303,6 +310,14 @@ end
 
 COMMANDS.teaches = function(rest)
     T.TeachesCommand(rest)
+end
+
+COMMANDS.sell = function(rest)
+    T.SellCommand(rest)
+end
+
+COMMANDS.mail = function(rest)
+    T.MailCommand(rest)
 end
 
 COMMANDS.sightings = function()

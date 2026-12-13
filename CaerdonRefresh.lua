@@ -204,6 +204,8 @@ end
 -- item asks for such a skill by wanting the toon to have it, which is the line being there.
 -- Whether one also asks for a rank of it is a server's rule, so the item code says when a
 -- tooltip does (NoteSkillRequirement), and from then on that line is read with its rank too.
+-- A weapon kept to train its skill with goes by the rank being below the cap, which is one
+-- fact and not a number: the module that keeps it adds that to the reading (ReadSkills).
 local RAISED_BY_USE = {
     [43] = true,   -- Swords
     [44] = true,   -- Axes
@@ -292,6 +294,12 @@ local function ReadSkills()
         CaerdonRecipe:AddSkillReading(reading)
     end
 
+    -- Whether a weapon skill is below its cap, for the skills a weapon was kept or not kept
+    -- by (CaerdonWeaponSkills.lua). Read by the skill's ID, so a folded header hides nothing.
+    if CaerdonWeaponSkills and CaerdonWeaponSkills.AddSkillReading then
+        CaerdonWeaponSkills:AddSkillReading(reading)
+    end
+
     return reading
 end
 
@@ -340,8 +348,22 @@ Refresh:Watch({
 --
 -- The list is the reputation window's: a faction under a collapsed header is not in it, and at
 -- a login it is empty until after the world is there (WoW Forever).
+--
+-- Read with it: whether the toon has moved the faction to Inactive in that window, which the
+-- client says of a row of the list alone (C_Reputation.IsFactionActive takes the row; a
+-- faction's data by its ID has no such field). inactive: faction -> true or false, for the
+-- factions of the list; rows: row -> faction, for the click that moves one (below).
+--
+-- And where the toon stands in what the quest data's marks of reputation are counted in
+-- (values: faction -> number; kinds: faction -> "rank" or "renown" where it is not an ordinary
+-- faction's points), as CaerdonQuestItems:GetFactionStanding has it for the toon that is
+-- played. No verdict of this toon's reads them and no change of them is a refresh: they are
+-- kept for the player's other toons to go by (GetOtherToons).
 local function ReadReputation()
-    local standings, names = {}, {}
+    local standings, names, inactive, rows = {}, {}, {}, {}
+    local values, kinds = {}, {}
+    local ranksOf = C_GossipInfo and C_GossipInfo.GetFriendshipReputationRanks
+    local isActive = C_Reputation.IsFactionActive
     local friendshipOf = C_GossipInfo and C_GossipInfo.GetFriendshipReputation
     local isRenown = C_Reputation.IsMajorFaction
     local renownOf = C_MajorFactions and C_MajorFactions.GetMajorFactionData
@@ -354,41 +376,68 @@ local function ReadReputation()
             local standing = faction.reaction or 0
             -- Told apart as Blizzard's reputation window does it.
             local friendship = friendshipOf and friendshipOf(factionID)
+            local value, kind = faction.currentStanding, nil
             if friendship and (friendship.friendshipFactionID or 0) > 0 then
                 standing = friendship.reaction or standing
+                local ranks = ranksOf and ranksOf(factionID)
+                value, kind = type(ranks) == "table" and ranks.currentLevel or nil, "rank"
             elseif isRenown and renownOf and isRenown(factionID) then
                 local renown = renownOf(factionID)
                 standing = "renown " .. tostring(renown and renown.renownLevel or 0)
+                value, kind = renown and renown.renownLevel or nil, "renown"
             end
             standings[factionID] = standing
+            if type(value) == "number" then
+                values[factionID], kinds[factionID] = value, kind
+            end
             names[factionID] = faction.name
+            rows[index] = factionID
+            if isActive then
+                inactive[factionID] = isActive(index) == false
+            end
         end
     end
 
-    return standings, names
+    return standings, names, inactive, rows, values, kinds
 end
 
 -- Where the toon stood with each faction when it was last in the list, by faction ID, kept
 -- between sessions (CaerdonRefreshData[realm][toon].standings). A faction that is not in the
 -- list keeps what was last read of it, so one that comes into the list (the login's second
 -- piece, a header opened) is compared with that, and only one never read before is new.
-local unnamedStandings = {}
+--
+-- Beside them the factions the toon has moved to Inactive (.inactive: faction -> true), kept
+-- the same way: the Inactive group of the window may be closed, and its factions are then in
+-- no list. Second value.
+local unnamedStandings, unnamedInactive = {}, {}
 
-local function KnownStandings()
+-- The realm's key and the toon's name, nil where the client has not both yet.
+local function RealmAndToon()
     -- By the realm's key (CaerdonAPI:GetRealmKey: the realm's name, or the server's number
     -- where the client gives no name). This file is also run by itself (the harness), with
     -- no CaerdonAPI: the realm's name then, as it was.
-    local realm
+    -- The toon the same way: by its key there (both names where it has two), by its name here.
+    local realm, toon
     if CaerdonAPI and CaerdonAPI.GetRealmKey then
         realm = CaerdonAPI:GetRealmKey()
+        toon = CaerdonAPI:GetToonKey()
     else
         realm = GetRealmName()
+        toon = UnitName("player")
     end
-    local toon = UnitName("player")
+    if not realm or not toon or toon == UNKNOWNOBJECT then
+        return nil, nil
+    end
+    return realm, toon
+end
+
+-- Third value: the toon's whole saved record, nil for a toon with no name yet.
+local function KnownStandings()
+    local realm, toon = RealmAndToon()
     -- A toon the client has no name for yet has nothing saved to be compared with: every
     -- faction is new to it, which is a refresh too many and not one too few.
-    if not realm or not toon or toon == UNKNOWNOBJECT then
-        return unnamedStandings
+    if not realm then
+        return unnamedStandings, unnamedInactive, nil
     end
 
     -- Looked up at every check and not kept: the saved table replaces one made before it loaded.
@@ -408,15 +457,48 @@ local function KnownStandings()
     if type(saved.standings) ~= "table" then
         saved.standings = {}
     end
-    return saved.standings
+    if type(saved.inactive) ~= "table" then
+        saved.inactive = {}
+    end
+    return saved.standings, saved.inactive, saved
+end
+
+-- The list as it was last read, row -> faction, and the clicks that moved a faction to
+-- Inactive or back since: faction -> { inactive, at }. The window's checkbox names the row
+-- (C_Reputation.SetFactionActive), and a faction moved under a closed Inactive group is in no
+-- list afterwards, so the click is all that says it. Where the faction is in the list the
+-- list's word stands. A click is kept for a few seconds: a client may still answer with the
+-- list from before it when its event comes.
+local lastRows, clicked = {}, {}
+local CLICK_HOLDS = 3
+
+local function Now()
+    return GetTime and GetTime() or 0
 end
 
 -- What differs from the standings remembered, which are then the ones read. No first reading:
 -- what was judged before the session's first check was judged from the standings the last
 -- session left, unless they differ, and then that is the change.
 local function CompareReputation()
-    local known = KnownStandings()
-    local standings, names = ReadReputation()
+    local known, knownInactive, saved = KnownStandings()
+    local standings, names, inactive, rows, values, kinds = ReadReputation()
+    lastRows = rows
+    -- For the player's other toons (GetOtherToons): where this one stands in the quest data's
+    -- own count, its level and its side, as of this reading. A faction that is not in the
+    -- list now keeps what was last read of it.
+    if saved then
+        if type(saved.values) ~= "table" then
+            saved.values = {}
+        end
+        if type(saved.kinds) ~= "table" then
+            saved.kinds = {}
+        end
+        for factionID, value in pairs(values) do
+            saved.values[factionID], saved.kinds[factionID] = value, kinds[factionID]
+        end
+        saved.level = UnitLevel and UnitLevel("player") or saved.level
+        saved.side = UnitFactionGroup and UnitFactionGroup("player") or saved.side
+    end
     local before, after
     for factionID, standing in pairs(standings) do
         if known[factionID] ~= standing then
@@ -426,7 +508,77 @@ local function CompareReputation()
             known[factionID] = standing
         end
     end
+
+    -- Moved to Inactive, or back: the list's word for a faction that is in it, the click's
+    -- for one that is not.
+    local now = Now()
+    for factionID, click in pairs(clicked) do
+        if inactive[factionID] == nil then
+            inactive[factionID] = click.inactive
+        end
+        if now - click.at > CLICK_HOLDS then
+            clicked[factionID] = nil
+        end
+    end
+    for factionID, isInactive in pairs(inactive) do
+        if (knownInactive[factionID] == true) ~= isInactive then
+            before, after = before or {}, after or {}
+            local name = names[factionID]
+            if name == nil and C_Reputation.GetFactionDataByID then
+                local data = C_Reputation.GetFactionDataByID(factionID)
+                name = type(data) == "table" and data.name or nil
+            end
+            local key = ("faction %d (%s) inactive"):format(factionID, tostring(name))
+            before[key], after[key] = not isInactive, isInactive
+            knownInactive[factionID] = isInactive or nil
+        end
+    end
     return after and Difference(before, after) or nil
+end
+
+-- Whether the toon has moved a faction to Inactive in the reputation window, as it was last
+-- read or clicked, this session or an earlier one. False for a faction never seen in the list.
+function Refresh:IsFactionInactive(factionID)
+    local _, knownInactive = KnownStandings()
+    return knownInactive[factionID] == true
+end
+
+-- The realm's other toons, each as its reputation was last read while it was played, by name:
+--   { { name, level, side, values, kinds, inactive } ... }
+-- values: faction -> where it stands in what the quest data's marks are counted in; kinds:
+-- faction -> "rank" or "renown" where that is not an ordinary faction's points; inactive:
+-- faction -> true for one it has moved to Inactive. Only a toon whose values were read, which
+-- is one played since they are kept: of another nothing says where it stands.
+function Refresh:GetOtherToons()
+    local realm, player = RealmAndToon()
+    local byToon = realm and type(CaerdonRefreshData) == "table" and CaerdonRefreshData[realm] or nil
+    local toons = {}
+    if type(byToon) ~= "table" then
+        return toons
+    end
+    for name, saved in pairs(byToon) do
+        if name ~= player and type(name) == "string" and type(saved) == "table" and
+            type(saved.values) == "table" and type(saved.level) == "number" then
+            toons[#toons + 1] = { name = name, level = saved.level, side = saved.side, values = saved.values,
+                kinds = type(saved.kinds) == "table" and saved.kinds or {},
+                inactive = type(saved.inactive) == "table" and saved.inactive or {} }
+        end
+    end
+    table.sort(toons, function(a, b) return a.name < b.name end)
+    return toons
+end
+
+-- For the export: the factions that are, by ID, in their order.
+function Refresh:GetInactiveFactions()
+    local _, knownInactive = KnownStandings()
+    local list = {}
+    for factionID, isInactive in pairs(knownInactive) do
+        if isInactive == true then
+            list[#list + 1] = factionID
+        end
+    end
+    table.sort(list)
+    return list
 end
 
 -- The renown events are the ones Blizzard's reputation window listens for besides the first.
@@ -434,13 +586,26 @@ end
 -- standing that is not the one remembered is then found as the world comes. Forever sends one
 -- before the world is there (notes: Refresh).
 if C_Reputation and C_Reputation.GetNumFactions and C_Reputation.GetFactionDataByIndex then
-    Refresh:Watch({
+    local reputationWatch = Refresh:Watch({
         name = "reputation",
         events = { "UPDATE_FACTION", "MAJOR_FACTION_RENOWN_LEVEL_CHANGED", "MAJOR_FACTION_UNLOCKED", "PLAYER_ENTERING_WORLD" },
         compare = CompareReputation,
         delay = 0.5,
         leading = true,
     })
+
+    -- The click that moves a faction to Inactive or back, by anyone's code: noted by the row
+    -- of the list as it was last read, and checked as an event is. Nothing is called for the
+    -- player here, and no group of the window is opened to look inside it.
+    if hooksecurefunc and C_Reputation.SetFactionActive and C_Reputation.IsFactionActive then
+        hooksecurefunc(C_Reputation, "SetFactionActive", function(row, active)
+            local factionID = type(row) == "number" and lastRows[row] or nil
+            if factionID then
+                clicked[factionID] = { inactive = not active, at = Now() }
+                OnWatchEvent(reputationWatch)
+            end
+        end)
+    end
 end
 
 -- Housing: the catalog is not always through with a change when its event comes, and one

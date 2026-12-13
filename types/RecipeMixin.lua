@@ -9,8 +9,9 @@ local function EnsureVariables()
     -- CaerdonRecipeData = {}
     -- CaerdonProfessionData = {}
 
-    -- Initialize per-character table for known recipes
-    local playerName = UnitName("player")
+    -- Initialize per-character table for known recipes, filed under the toon's key (both
+    -- names where it has two; its name while the client can say no more).
+    local playerName = CaerdonAPI:GetToonKey() or UnitName("player")
     -- The realm's key, and "" while the client can name none yet: what is filed there is
     -- taken over when it can (CaerdonAPI:GetRealmKey).
     local realmName = CaerdonAPI:GetRealmKey() or ""
@@ -162,26 +163,47 @@ end
 -- for it right now. Only what the recipe cannot be made without: an optional slot (retail's
 -- modifying and finishing reagents) is left out. A slot that takes one of several items
 -- (retail's quality tiers) names each of them.
+-- Second: the item the recipe makes, false where it makes none (an enchantment).
+-- Third: the items of the slots left out, { [itemID] = true }, nil where there is none. A
+-- recipe can take them and does not need them, so they are no reason to keep or to send an
+-- item, and they are a word that some recipe has a place for it.
 local function ReadRecipeReagents(recipeID)
     local ok, schematic = pcall(C_TradeSkillUI.GetRecipeSchematic, recipeID, false)
     if not ok or type(schematic) ~= "table" or type(schematic.reagentSlotSchematics) ~= "table" then
         return nil
     end
+    local output = type(schematic.outputItemID) == "number" and schematic.outputItemID > 0 and
+        schematic.outputItemID or false
 
     local basic = Enum.CraftingReagentType and Enum.CraftingReagentType.Basic or 1
-    local reagents = {}
+    local reagents, optional = {}, nil
     for _, slot in ipairs(schematic.reagentSlotSchematics) do
-        if type(slot) == "table" and type(slot.reagents) == "table" and
-            (slot.reagentType == basic or slot.required == true) then
+        if type(slot) == "table" and type(slot.reagents) == "table" then
+            local needed = slot.reagentType == basic or slot.required == true
             for _, reagent in ipairs(slot.reagents) do
                 local itemID = type(reagent) == "table" and reagent.itemID
                 if type(itemID) == "number" and itemID > 0 then
-                    reagents[itemID] = slot.quantityRequired or 1
+                    if needed then
+                        reagents[itemID] = slot.quantityRequired or 1
+                    else
+                        optional = optional or {}
+                        optional[itemID] = true
+                    end
                 end
             end
         end
     end
-    return reagents
+    return reagents, output, optional
+end
+
+-- What a recording holds beyond the reagents, as a number: a recording of an older one has its
+-- schematics read again. 2: the item each recipe makes. 3: the items of its optional slots.
+local RECORDING_VERSION = 3
+
+-- The version from which a recording says what a recipe's optional slots take: one from
+-- before is no word that no recipe has a place for an item (CaerdonIngredients).
+function CaerdonRecipe:GetOptionalSlotsVersion()
+    return 3
 end
 
 -- professionName -> { recipes, schematics, ms }: what the last recording of this session read.
@@ -197,13 +219,18 @@ local recordingStats = {}
 --       skillLine = the base profession's skill line,
 --       rank, maxRank = the toon's rank when this was read, line = the skill line it is of,
 --       complete = the list held every recipe (not a filtered one),
---       build = the client build the reagents were read in,
+--       build = the client build the reagents were read in, version = RECORDING_VERSION,
 --       recipes = { [recipeID] = { name, learned, difficulty, canSkillUp, skillUps,
---                                  maxTrivialLevel, sourceType, reagents = { [itemID] = quantity } } } }
+--                                  maxTrivialLevel, sourceType,
+--                                  favorite = the player marked it as a favorite in the list,
+--                                  output = the item it makes (false: none),
+--                                  reagents = { [itemID] = quantity },
+--                                  optional = { [itemID] = true }, the items of its
+--                                    optional slots, nil where it has none } } }
 --
 -- infos: recipeID -> the client's recipe info, as GatherRecipes read it.
--- A recipe's reagents are read once per client build: they are the cost of this (a schematic
--- per recipe), and only the client's data changes them.
+-- A recipe's reagents and what it makes are read once per client build: they are the cost of
+-- this (a schematic per recipe), and only the client's data changes them.
 local function RecordRecipes(recipeIDs, infos, complete)
     local baseInfo = TradeSkillCall("GetBaseProfessionInfo")
     local professionName = baseInfo and (baseInfo.parentProfessionName or baseInfo.professionName)
@@ -218,7 +245,7 @@ local function RecordRecipes(recipeIDs, infos, complete)
         previous = nil
     end
     local before = previous and previous.recipes or {}
-    local sameBuild = previous ~= nil and previous.build == build
+    local sameBuild = previous ~= nil and previous.build == build and previous.version == RECORDING_VERSION
     -- A filtered list says nothing about the recipes it leaves out, so those stay as they were.
     local recipes = complete and {} or before
 
@@ -227,8 +254,10 @@ local function RecordRecipes(recipeIDs, infos, complete)
         local info = infos[recipeID]
         if info then
             local reagents = sameBuild and before[recipeID] and before[recipeID].reagents or nil
+            local output = reagents and before[recipeID].output or nil
+            local optional = reagents and before[recipeID].optional or nil
             if not reagents then
-                reagents = ReadRecipeReagents(recipeID)
+                reagents, output, optional = ReadRecipeReagents(recipeID)
                 schematics = schematics + 1
             end
             recipes[recipeID] = {
@@ -239,7 +268,10 @@ local function RecordRecipes(recipeIDs, infos, complete)
                 skillUps = info.numSkillUps,
                 maxTrivialLevel = info.maxTrivialLevel,
                 sourceType = info.sourceType,
+                favorite = info.favorite == true or nil,
+                output = output,
                 reagents = reagents,
+                optional = optional,
             }
             count = count + 1
         end
@@ -261,6 +293,11 @@ local function RecordRecipes(recipeIDs, infos, complete)
         line = line,
         complete = complete or (previous ~= nil and previous.complete == true),
         build = build,
+        -- A filtered list reads only the recipes it shows: the ones it leaves out are as an
+        -- older recording left them, so the recording stays of that one's version until a
+        -- whole list is read.
+        version = (complete or previous == nil) and RECORDING_VERSION or
+            (type(previous.version) == "number" and math.min(previous.version, RECORDING_VERSION) or nil),
         recipes = recipes,
     }
     recordingStats[professionName] = {
@@ -390,6 +427,13 @@ local function CacheSkillLine(skillLineID)
             }
             -- print(skillLineInfo.professionName .. " (" .. skillLineID .. ") cached with skill level: " .. skillLineInfo.skillLevel .. "/" .. skillLineInfo.maxSkillLevel)
         end
+        -- The line's cap as it is now, whatever the rank did: a line at its cap gives no
+        -- skill, which the other toons go by (CaerdonIngredients). Only a cap the client
+        -- names: a line it has no numbers for yet reads 0.
+        local cap = skillLineInfo.maxSkillLevel
+        if type(cap) == "number" and cap > 0 then
+            playerProfession[skillLineInfo.professionName].maxSkillLevel = cap
+        end
     end
 end
 
@@ -461,10 +505,18 @@ function CaerdonRecipe:AddSkillReading(reading)
             if type(entry.skillLevel) == "number" then
                 reading["saved " .. tostring(name)] = entry.skillLevel
             end
+            -- A line's cap with its rank: a rank at its cap gives no skill, and training the
+            -- next cap changes that without changing the rank.
+            if type(entry.maxSkillLevel) == "number" then
+                reading["saved cap " .. tostring(name)] = entry.maxSkillLevel
+            end
             if type(entry.childSkillLines) == "table" then
                 for childName, child in pairs(entry.childSkillLines) do
                     if type(child) == "table" and type(child.skillLevel) == "number" then
                         reading["saved " .. tostring(name) .. " > " .. tostring(childName)] = child.skillLevel
+                    end
+                    if type(child) == "table" and type(child.maxSkillLevel) == "number" then
+                        reading["saved cap " .. tostring(name) .. " > " .. tostring(childName)] = child.maxSkillLevel
                     end
                 end
             end
@@ -481,6 +533,9 @@ eventFrame:RegisterEvent("SKILL_LINE_SPECS_UNLOCKED")
 -- Keeps the saved known-recipe list current when a recipe is learned from an item; without it
 -- the list only caught up the next time the profession window was opened.
 eventFrame:RegisterEvent("NEW_RECIPE_LEARNED")
+-- A recipe marked as a favorite in the recipe list, or no longer: the recipes a toon keeps
+-- materials for include its favorites (CaerdonIngredients).
+eventFrame:RegisterEvent("TRADE_SKILL_FAVORITES_CHANGED")
 eventFrame:SetScript("OnEvent", function(self, event, ...)
     if event == "VARIABLES_LOADED" then
         -- DevTools_Dump(CaerdonRecipeData.globalRecipeNameToID)
@@ -511,6 +566,22 @@ eventFrame:SetScript("OnEvent", function(self, event, ...)
                 recorded.learned = true
                 if CaerdonIngredients then
                     CaerdonIngredients:OnRecipesRecorded()
+                end
+            end
+        end
+    elseif event == "TRADE_SKILL_FAVORITES_CHANGED" then
+        -- Of this toon's own list alone: the window can show another's (IsOwnTradeSkill).
+        local isFavorite, recipeID = ...
+        EnsureVariables()
+        if recipeID and IsOwnTradeSkill() then
+            local favorite = isFavorite == true or nil
+            for _, entry in pairs(PlayerRecipeData.recipes) do
+                local recorded = type(entry) == "table" and type(entry.recipes) == "table" and entry.recipes[recipeID]
+                if type(recorded) == "table" and recorded.favorite ~= favorite then
+                    recorded.favorite = favorite
+                    if CaerdonIngredients then
+                        CaerdonIngredients:OnRecipesRecorded()
+                    end
                 end
             end
         end
@@ -642,10 +713,15 @@ end
 
 -- The same for another toon of this realm, as its last session left it. A profession it
 -- dropped reads 0.
+-- Second: the cap of that skill line, saved with the rank (nil for a toon whose last session
+-- was before caps were saved).
 function CaerdonRecipe:GetToonRank(toonName, skillName)
     local realmProfessions = CaerdonProfessionData and CaerdonProfessionData[CaerdonAPI:GetRealmKey() or ""]
     local skillLine = type(realmProfessions) == "table" and FindSkillLine(realmProfessions[toonName], skillName)
-    return skillLine and skillLine.skillLevel or nil
+    if not skillLine then
+        return nil
+    end
+    return skillLine.skillLevel, type(skillLine.maxSkillLevel) == "number" and skillLine.maxSkillLevel or nil
 end
 
 -- Whether an ID is a recipe some list has shown: one a window gave a name, or one in a list
@@ -886,6 +962,9 @@ end
 -- A toon that lacks it can learn it only at the rank the item asks for ("Requires Cooking
 -- (125)"): one whose saved rank in that skill is lower is in tooLow, not in missing. A toon
 -- with no saved rank for that skill at all is not held back by it: nothing says its rank.
+--
+-- A toon whose profession the player set aside is none of these: it is left out as a toon
+-- without the profession is (CaerdonToons:GetToonsSettingAside names them for the export).
 function CaerdonRecipe:GetOtherToonRecipeInfo(item)
     local professionName = item:GetItemSubType()
     local recipeName = GetRecipeNameFromItem(item)
@@ -897,7 +976,7 @@ function CaerdonRecipe:GetOtherToonRecipeInfo(item)
     -- By the realm's key, as everything saved by realm and toon is filed (the realm's name
     -- is an empty text on WoW Forever).
     local realmName = CaerdonAPI:GetRealmKey() or ""
-    local playerName = UnitName("player")
+    local playerName = CaerdonAPI:GetToonKey()
     local realmProfessions = CaerdonProfessionData and CaerdonProfessionData[realmName]
     if type(realmProfessions) ~= "table" then
         return nil
@@ -909,7 +988,9 @@ function CaerdonRecipe:GetOtherToonRecipeInfo(item)
         if toonName ~= playerName then
             local skillLine = FindSkillLine(toonProfessions, professionName)
             local rank = skillLine and skillLine.skillLevel
-            if rank and rank > 0 then
+            -- Not a toon whose profession the player set aside (CaerdonToons, the Toons
+            -- settings page): it is not working on it, and is as one without it.
+            if rank and rank > 0 and CaerdonToons:CountsProfession(toonName, professionName) then
                 local toonRecipes = type(realmRecipes) == "table" and realmRecipes[toonName]
                 local scanned = type(toonRecipes) == "table" and toonRecipes.scannedProfessions
                 local knowsRecipe, inRecordedList = ToonKnowsRecipe(toonRecipes, professionName, taught, recipeName)

@@ -41,6 +41,14 @@ return function(H, S)
 
     local PAGE, LETTER, TOOTH, HORN, BADGE, STONE, RELIC, SCRAP, TOKEN, COIN, SLIP, KEY, HALF, ORB = 993001, 993002,
         993003, 993004, 993005, 993006, 993007, 993008, 993009, 993010, 993011, 993012, 993013, 993014
+    local PLUME, SEAL, CHIT, CREST, STRAP = 993015, 993016, 993017, 993018, 993019
+    local FEATHER = 993020
+    -- The factions of the quests with a mark of reputation, and the toon's points with each.
+    local FAIR, GUILD, STRANGERS = 909, 59, 577
+    local points = { [FAIR] = 1700, [GUILD] = 0 }
+    -- The points each standing begins at, Hated to Exalted, and its name (enUS, both flavors).
+    local FLOORS = { -42000, -6000, -3000, 0, 3000, 9000, 21000, 42000, 43000 }
+    local STANDINGS = { "Hated", "Hostile", "Unfriendly", "Neutral", "Friendly", "Honored", "Revered", "Exalted" }
     local ITEMS = {
         -- A page of a book: no binding, a vendor price, stacks. A quest in the log asks for it.
         [PAGE] = QuestItem("Hill Page 25", { stack = 10, price = 375, bindType = 0, tooltip = { READ_LINE }, readable = true }),
@@ -71,8 +79,27 @@ return function(H, S)
         [HALF] = QuestItem("Top Half of a Manual", { minLevel = 50, bindType = 0 }),
         -- For a quest of level 55 whose data has no level it asks for.
         [ORB] = QuestItem("Flawless Orb", { stack = 20, bindType = 0 }),
+        -- A turn-in for reputation at an event, taken only below a mark with the faction: a
+        -- plume as a Forever client answered for it (an export: no binding, stacks of 10, a
+        -- vendor price, a tooltip of its name and price alone).
+        [PLUME] = QuestItem("Bright Plume", { stack = 10, price = 825, bindType = 0, tooltip = {} }),
+        -- For a quest offered from a standing the toon has not reached.
+        [SEAL] = QuestItem("Guild Seal"),
+        -- For a quest offered below a mark with a faction the client has no word on.
+        [CHIT] = QuestItem("Stranger's Chit"),
+        -- For quests that can be done again and are offered up to a standing far above the
+        -- toon's: the last point before a standing, and a point inside one.
+        [CREST] = QuestItem("Guild Crest"),
+        [STRAP] = QuestItem("Fair Strap"),
+        -- A quest's item by its class that no quest takes, as a Forever client answered for
+        -- an Undamaged Hippogryph Feather (an export: no binding, stacks of 20, a vendor
+        -- price, a tooltip of its name and price alone, no quest item for the client).
+        [FEATHER] = QuestItem("Stray Feather", { stack = 20, price = 396, bindType = 0, tooltip = {} }),
     }
-    local BAG = { PAGE, LETTER, TOOTH, HORN, BADGE, STONE, RELIC, SCRAP, TOKEN, COIN, SLIP }
+    -- The copies the client does not call a quest's item.
+    local notQuestItems = { [FEATHER] = true }
+    local BAG = { PAGE, LETTER, TOOTH, HORN, BADGE, STONE, RELIC, SCRAP, TOKEN, COIN, SLIP, PLUME, SEAL, CHIT, CREST,
+        STRAP, FEATHER }
     local SLOT = {}
     for slot, id in ipairs(BAG) do
         SLOT[id] = slot
@@ -88,7 +115,7 @@ return function(H, S)
         [8204] = { name = "The Priest's Task", requiredLevel = 28, questLevel = 33, requiredClasses = 16,
             startedBy = { { 5 } }, objectives = { [3] = { { RELIC } } } },
         [8205] = { name = "Scraps Again", requiredLevel = 28, questLevel = 33, specialFlags = 1, startedBy = { { 5 } },
-            objectives = { [3] = { { SCRAP } } } },
+            reputationReward = { { 59, 50 }, { 909, -5 } }, objectives = { [3] = { { SCRAP } } } },
         [8206] = { name = "The Left Hand", requiredLevel = 28, questLevel = 33, exclusiveTo = { 8207 },
             startedBy = { { 5 } }, objectives = { [3] = { { TOKEN } } } },
         [8207] = { name = "The Right Hand", requiredLevel = 28, questLevel = 33, exclusiveTo = { 8206 },
@@ -106,8 +133,23 @@ return function(H, S)
         [8213] = { name = "Word of the Vault", requiredLevel = 28, questLevel = 33, startedBy = { { 5 } } },
         [8214] = { name = "To Serve the Orb", requiredLevel = 0, questLevel = 55, startedBy = { { 5 } },
             objectives = { [3] = { { ORB } } } },
+        -- An event's, to be done again, and offered below 2500 points (QuestieDB's quest 7902).
+        [8215] = { name = "Plumes for the Fair", requiredLevel = 30, questLevel = 60, specialFlags = 1, zoneOrSort = -364,
+            requiredMaxRep = { FAIR, 2500 }, reputationReward = { { FAIR, 100 } }, startedBy = { { 5 } },
+            objectives = { [3] = { { PLUME } } } },
+        [8216] = { name = "A Friend of the Guild", requiredLevel = 28, questLevel = 33, requiredMinRep = { GUILD, 3000 },
+            startedBy = { { 5 } }, objectives = { [3] = { { SEAL } } } },
+        [8217] = { name = "Among Strangers", requiredLevel = 28, questLevel = 33, requiredMaxRep = { STRANGERS, 3000 },
+            startedBy = { { 5 } }, objectives = { [3] = { { CHIT } } } },
+        [8218] = { name = "Crests for the Guild", requiredLevel = 28, questLevel = 33, specialFlags = 1,
+            requiredMinRep = { GUILD, 0 }, requiredMaxRep = { GUILD, 20999 }, startedBy = { { 5 } },
+            objectives = { [3] = { { CREST } } } },
+        [8219] = { name = "Straps for the Fair", requiredLevel = 28, questLevel = 33, specialFlags = 1,
+            requiredMaxRep = { FAIR, 5500 }, reputationReward = { { FAIR, 25 }, { GUILD, 25 }, { 577, 25 } },
+            startedBy = { { 5 } }, objectives = { [3] = { { STRAP } } } },
     }
-    local ALL_QUESTS = { 8201, 8202, 8203, 8204, 8205, 8206, 8207, 8208, 8209, 8210, 8211, 8212, 8213, 8214 }
+    local ALL_QUESTS = { 8201, 8202, 8203, 8204, 8205, 8206, 8207, 8208, 8209, 8210, 8211, 8212, 8213, 8214, 8215, 8216,
+        8217, 8218, 8219 }
     local onQuest = { [8201] = true, [8210] = true }
     local completed = { [8202] = true, [8205] = true }
 
@@ -140,7 +182,9 @@ return function(H, S)
             isReadable = ITEMS[id].readable == true, hasLoot = false } or nil
     end)
     game:Set("C_Container.GetContainerItemPurchaseInfo", function() return nil end)
-    game:Set("C_Container.GetContainerItemQuestInfo", function() return { isQuestItem = true, isActive = false } end)
+    game:Set("C_Container.GetContainerItemQuestInfo", function(bag, slot)
+        return { isQuestItem = not (bag == 0 and notQuestItems[BAG[slot]]), isActive = false }
+    end)
     game:Set("C_TooltipInfo.GetBagItem", function(bag, slot) return BAG[slot] and hyperlink(game.Link(BAG[slot])) end)
     game:Set("LibQuestieDB.RequireContract", function() return true end)
     game:Set("LibQuestieDB.Quest.GetAllIds", function() return ALL_QUESTS end)
@@ -149,6 +193,30 @@ return function(H, S)
     game:Set("C_QuestLog.IsOnQuest", function(questID) return onQuest[questID] == true end)
     game:Set("C_QuestLog.IsQuestFlaggedCompleted", function(questID) return completed[questID] == true end)
     game:Set("C_QuestLog.GetTitleForQuestID", function() return nil end)
+    local FACTION_NAMES = { [FAIR] = "The Fair", [GUILD] = "The Guild" }
+    game:Set("C_Reputation.GetFactionDataByID", function(factionID)
+        local has = points[factionID]
+        if not has then
+            return nil
+        end
+        local reaction = 1
+        for index = 1, #STANDINGS do
+            if has >= FLOORS[index] then
+                reaction = index
+            end
+        end
+        return { factionID = factionID, name = FACTION_NAMES[factionID], currentStanding = has, reaction = reaction,
+            currentReactionThreshold = FLOORS[reaction], nextReactionThreshold = FLOORS[reaction + 1] }
+    end)
+    game:Set("GetText", function(key)
+        local index = tonumber(tostring(key):match("^FACTION_STANDING_LABEL(%d)$"))
+        return index and STANDINGS[index] or nil
+    end)
+    game:Set("UnitSex", function() return 2 end)
+    -- What the tooltip feature hooks as its file loads; the rows are asked for directly.
+    game:Set("TooltipDataProcessor.AddTooltipPostCall", function() end)
+    game:Set("TooltipDataProcessor.AddLinePreCall", function() end)
+    game:Set("GetQuestDifficultyColor", function(level) return { r = level / 100, g = 0.5, b = 0.5 } end)
     -- What an item of the Quest type asks as it loads (types/QuestMixin.lua).
     game:Set("C_QuestLog.IsWorldQuest", function() return false end)
     game:Set("QuestInfoFrame", {})
@@ -173,6 +241,7 @@ return function(H, S)
     client:Fire("PLAYER_ENTERING_WORLD", true, false)
     client:Tick(40)
     client:LoadAddonFile("CaerdonWardrobe", H.addonDir, "features/DebugFrame.lua", namespace)
+    client:LoadAddonFile("CaerdonWardrobe", H.addonDir, "features/Tooltip.lua", namespace)
     local env = client.env
     Equal(#client.errors, 0, "start: no error reached the error handler")
 
@@ -210,6 +279,25 @@ return function(H, S)
     local function Info(id)
         return Loaded(env.CaerdonItem:CreateFromItemID(id)):GetQuestItemInfo()
     end
+    -- The quest rows the tooltip code adds for the copy in its bag slot, a row "left => right":
+    -- (!) for the addon's quest icon, ( ) for the blank as wide as one, (nothing) for the blank
+    -- of one pixel on the right of a row with no count.
+    local function QuestRows(id)
+        local lines = {}
+        local function Plain(line)
+            line = tostring(line):gsub("|TInterface\\MINIMAP\\MapQuestHub_Icon32:[^|]*|t", "(!)")
+            line = line:gsub("|TInterface\\Common\\spacer:1:1|t", "(nothing)")
+            return (line:gsub("|TInterface\\Common\\spacer:%d+:%d+|t", "( )"))
+        end
+        local tooltip = {}
+        function tooltip:AddLine(line) lines[#lines + 1] = Plain(line) end
+        function tooltip:AddDoubleLine(left, right) lines[#lines + 1] = Plain(left) .. " => " .. Plain(right) end
+        function tooltip:GetName() return "ScenarioTooltip" end
+        local item = Loaded(env.CaerdonItem:CreateFromBagAndSlot(0, SLOT[id]))
+        StatusOf(item, SLOT[id])
+        namespace.Tooltip:AddQuestNames(tooltip, item)
+        return table.concat(lines, " | ")
+    end
     -- A quest event, and the refresh it asks for half a second later.
     local function After(event)
         client:Fire(event)
@@ -239,6 +327,17 @@ return function(H, S)
         Equal(InBag(LETTER), "quest", "letter: and in the bags, though it can be read")
         Equal(InBag(LETTER), "quest", "letter: the same from the kept verdict")
         Equal(MarkInBag(LETTER), "readable", "letter: said to be one that can be read")
+
+        -- A quest's item by its class that looks like one no quest takes: it keeps the quest
+        -- icon, since the quest data knows nothing of what is hidden in the game, and its
+        -- tooltip says that no quest is known for it.
+        Equal(Info(FEATHER), nil, "feather: no quest is known for it")
+        Equal(ByLink(FEATHER), "quest", "feather: the quest icon by its class all the same")
+        Equal(InBag(FEATHER), "quest", "feather: and in the bags")
+        Equal(Loaded(env.CaerdonItem:CreateFromBagAndSlot(0, SLOT[FEATHER])):IsQuestItemOfNoQuest(nil), true,
+            "feather: the export's word that nothing but its class says a quest takes it")
+        Equal(Loaded(env.CaerdonItem:CreateFromBagAndSlot(0, SLOT[LETTER])):IsQuestItemOfNoQuest(nil), false,
+            "feather: which it does not say of a letter that binds to its quest")
     end
 
     -- A finished quest's items.
@@ -383,6 +482,112 @@ return function(H, S)
         Equal(MarkInBag(TOOTH), nil, "slip: an item no quest is left for has the sell icon itself")
         -- The scrap of a quest that can be done again and was handed over by none keeps it.
         Equal(InBag(SCRAP), "quest", "slip: a scrap no quest handed over keeps the quest icon")
+    end
+
+    -- A quest offered up to a standing with a faction, or from one.
+    do
+        local function Watched()
+            for _, watch in ipairs(env.CaerdonCounters:GetReport().refreshes.watched) do
+                if watch.name == "quest reputation" then
+                    return watch
+                end
+            end
+        end
+        local function Quest(id)
+            local info = Info(id)
+            return info and info.quests[1] or {}
+        end
+        local info = Info(PLUME)
+        Check(info and not info.isOver and not info.hasQuestValue and not info.keptOutByOptions,
+            "reputation: below the mark, an event's turn-in is not behind the toon and not one still to come")
+        Equal(Quest(PLUME).reason, "event quest", "reputation: the reason is the event")
+        Equal(InBag(PLUME), "quest", "reputation: its plume has the quest icon by its class")
+        Equal(InBag(SEAL), "quest", "reputation: so has the seal of a quest that asks for a standing")
+        Equal(Quest(SEAL).reason, "needs reputation", "reputation: which is not reached")
+        Check(not Info(SEAL).hasQuestValue and not Info(SEAL).isOver and not Info(SEAL).keptOutByOptions,
+            "reputation: that quest is not still to come, not behind the toon, and not kept out by the options")
+        Check(Info(CHIT).hasQuestValue, "reputation: a faction the client has no word on keeps no quest out")
+        Equal(Quest(CHIT).reputation and Quest(CHIT).reputation[1].have, nil, "reputation: and no points are said for it")
+
+        -- The tooltip names the quest that keeps the icon, and under it the faction with
+        -- where the toon stands and the standing the quest is offered up to or from.
+        Equal(QuestRows(PLUME), "(!) [60] Plumes for the Fair => (nothing) | ( ) The Fair => Neutral 1700/3000, until 2500",
+            "rows: a turn-in below its mark, the mark a number of the toon's own standing")
+        Equal(QuestRows(SEAL), "(!) [33] A Friend of the Guild => (nothing) | ( ) The Guild => Neutral 0/3000, from Friendly",
+            "rows: a quest that asks for a standing not reached")
+        Equal(QuestRows(SCRAP), "(!) [33] Scraps Again => (nothing) | ( ) The Guild => Neutral 0/3000",
+            "rows: a quest to do again that gives reputation, and not the faction it takes some from")
+        Equal(QuestRows(CREST), "(!) [33] Crests for the Guild => (nothing) | ( ) The Guild => Neutral 0/3000, until Revered",
+            "rows: a mark that is the last point before a standing is that standing, and a standing reached is not said")
+        Equal(QuestRows(STRAP),
+            "(!) [33] Straps for the Fair => (nothing) | ( ) The Fair => Neutral 1700/3000, until Friendly 2500 | ( ) The Guild => Neutral 0/3000",
+            "rows: a mark inside a standing beyond the toon's, and no more than two factions of those the client knows")
+        Equal(QuestRows(CHIT), "(!) [33] Among Strangers => (nothing)", "rows: a quest still to come has its row as before, with no reputation")
+        Equal(QuestRows(TOOTH), "", "rows: nothing for an item whose quests are behind the toon")
+        Equal(QuestRows(STONE), "", "rows: nor for one the player's options keep the quests of out")
+        Equal(QuestRows(LETTER), "(!) Quest unknown => (nothing)",
+            "rows: one no quest is known for, with the quest icon by its class, says so")
+        Equal(QuestRows(FEATHER), "(!) Quest unknown => (nothing)", "rows: and so does the feather")
+        env.CaerdonWardrobeConfig.Tooltip.ShowQuestNames = false
+        Equal(QuestRows(PLUME), "", "rows: none with the quests' rows switched off")
+        env.CaerdonWardrobeConfig.Tooltip.ShowQuestNames = true
+        QuestRows(PLUME)
+        local report = table.concat(namespace.Tooltip:GetQuestRowsReport(), "\n")
+        Check(report:find("a quest that keeps the class's icon, two sides, the right one blank", 1, true) ~= nil and
+            report:find("a quest's reputation, two sides", 1, true) ~= nil,
+            "rows: the export notes both kinds of row (" .. report .. ")")
+
+        -- Points that cross no mark are no change.
+        local changes = Watched().changes
+        points[FAIR] = 2400
+        After("UPDATE_FACTION")
+        Equal(Watched().changes, changes, "reputation: points gained below the mark refresh nothing")
+        Equal(InBag(PLUME), "quest", "reputation: and the plume keeps the icon")
+
+        -- Past the mark the quest is no longer offered.
+        points[FAIR] = 2500
+        After("UPDATE_FACTION")
+        Equal(Watched().changes, changes + 1, "reputation: at the mark the icons are refreshed")
+        info = Info(PLUME)
+        Check(info and info.isOver, "reputation: the quest is behind the toon then")
+        Equal(Quest(PLUME).reason, "event quest", "reputation: the reason shown is still the first one found")
+        Equal(Quest(PLUME).over, true, "reputation: and the quest says it is behind the toon")
+        Equal(InBag(PLUME), "sellable", "reputation: its plume is one to get rid of")
+        Equal(QuestRows(PLUME), "", "rows: and its tooltip names no quest")
+        Equal(ByLink(PLUME), "sellable", "reputation: by its link as well")
+
+        -- The standing reached: the quest that asked for it is one still to come. Only a
+        -- quest that was asked about since the last refresh is compared: no icon is drawn
+        -- from any other.
+        Equal(InBag(SEAL), "quest", "reputation: the seal is drawn again after that refresh")
+        points[GUILD] = 3000
+        After("UPDATE_FACTION")
+        Check(Info(SEAL).hasQuestValue and Info(SEAL).isUpcoming, "reputation: the standing reached, the seal's quest is still to come")
+        Equal(Watched().changes, changes + 2, "reputation: which is a refresh")
+
+        -- The export says the mark and the toon's points.
+        local feature = env.CaerdonWardrobe:GetFeature("DebugFrame")
+        local payload = feature:BuildClipboardPayload(Loaded(env.CaerdonItem:CreateFromBagAndSlot(0, SLOT[PLUME])))
+        Check(payload:find("(behind the toon); offered below 2500 with The Fair (faction 909), where the toon has 2500", 1, true) ~= nil,
+            "reputation: the export has the plume's mark and the toon's points")
+        payload = feature:BuildClipboardPayload(Loaded(env.CaerdonItem:CreateFromBagAndSlot(0, SLOT[SEAL])))
+        Check(payload:find("offered from 3000 with The Guild (faction 59), where the toon has 3000", 1, true) ~= nil,
+            "reputation: and the seal's")
+        payload = feature:BuildClipboardPayload(Loaded(env.CaerdonItem:CreateFromBagAndSlot(0, SLOT[CHIT])))
+        Check(payload:find("offered below 3000 with a faction the client does not name (faction 577), where the toon has no standing the client knows of", 1, true) ~= nil,
+            "reputation: and that the client has no word on the chit's faction")
+
+        -- Points that fall again bring the quest back.
+        points[FAIR] = 2400
+        After("UPDATE_FACTION")
+        Equal(InBag(PLUME), "quest", "reputation: below the mark again, the plume has the quest icon again")
+        Equal(QuestRows(PLUME), "(!) [60] Plumes for the Fair => (nothing) | ( ) The Fair => Neutral 2400/3000, until 2500",
+            "rows: with its row, and the points as they are now")
+        points[FAIR] = 4000
+        Equal(QuestRows(STRAP),
+            "(!) [33] Straps for the Fair => (nothing) | ( ) The Fair => Friendly 1000/6000, until 2500 | ( ) The Guild => Friendly 0/6000",
+            "rows: the mark a number of the toon's standing once it has that standing, read as the tooltip is filled")
+        points[FAIR] = 2400
     end
 
     -- The export's rows.

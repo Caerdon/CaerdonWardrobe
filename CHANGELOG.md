@@ -1,4 +1,103 @@
-# What's new in Caerdon Wardrobe v6.2.0
+# What's new in Caerdon Wardrobe v7.0.0
+
+A big update for both World of Warcraft (Retail) and WoW Forever. Caerdon Wardrobe can now clear out your bags for you at a vendor and a mailbox, has icon themes, lets you set your own rule for any item, and knows a lot more about what is safe to sell.
+
+**After updating:** open each profession window once on each of your toons. The addon notes a little more about your recipes now, and a few of the new choices wait until it has seen every profession.
+
+Everything new can be switched or set in the settings (`/caerdon`). The page and option are named with each item below.
+
+## Sell and mail with one click
+
+- **At a vendor, a list of everything with the sell icon.** Each row says why it is one to sell and what it brings. **Sell** sells a batch, never more than the vendor's buyback can hold, so anything sold can still be bought back during the visit. **Keep** on a row keeps that item from then on. Buy something back and you are asked whether to keep it in future.
+- **At a mailbox, a list of everything with the mail icon,** sorted by the toon each pile goes to. **Send** mails one toon its things, **Send all** mails everyone. A row's menu sends a pile to a different toon.
+- **Both can also work by themselves** when the window opens. Both are off until you switch them on. The automatic mailing only sends to characters the game lists on your account, and holds back when the postage would be a noticeable share of your money.
+- **WoW Forever:** selling a piece teaches its look there, so bound gear with a look you still need (and that is no upgrade) is on the sell list too, with its star.
+- The lists stay where you drag them.
+- *Settings:* Icons page, "Actions" in the Sellable block ("List them at a vendor, with a button that sells them", "Sell them at a vendor automatically") and in the mail icon's block ("List them at a mailbox, with buttons that mail them", "Mail them at a mailbox automatically"). With a list switched off, `/caerdon sell` or `/caerdon mail` still opens it.
+
+## Your own rules for an item
+
+- **Tell the addon what to do with an item:** always keep it, always sell it, or always mail it to one of your toons, and optionally how many to keep in your bags. A kept item never gets the sell, auction or mail icon; one you said to sell or mail always does.
+- Set rules on the new **Items** page of the settings, with `/caerdon keep` (a window beside your bags to drop items on), or with the new key binding **Choose Item Rule** (under Caerdon Addons in the game's key bindings), which opens a menu for the item under your mouse.
+- An item with a rule has a pin in its tooltip saying so (Items page: "Show my rule in an item's tooltip").
+
+## Icon themes
+
+- **Eight new looks for the icons:** Emblem, Sticker, Rune, Neon, Ink, Minted, Jelly and High Contrast. Classic is the game's own art and stays the default.
+- Every icon has a large picture for the slot and a small one for corner marks and tooltip rows, and each profession has its own picture. Icons that say two things at once (a star with a quest mark, an arrow on a gear set) are drawn as one picture.
+- *Settings:* Display page, "Theme", with sample slots that show your choice.
+
+## The icon for where you are
+
+- **At a vendor the sell icon stands out, at the auction house the auction icon, at a mailbox the mail icon.** They are drawn at full size and are the ones that move on your items, while everything else stays still until you leave.
+- *Settings:* the movement follows "Animate icons" on the Display page.
+
+## Settings
+
+- **The Icons page is rebuilt** to be read at a glance: each icon block is one line and a row of its forms, with the details in hover text. An icon you have switched off is shown faded, and its hover text says which option turned it off.
+- **New Toons page:** all your toons on the realm with their professions. For each profession, choose which recipes a toon keeps materials for: the ones that still give skill, its favorites, every recipe it knows, every recipe there is, or nothing. A default at the top covers every profession you leave alone. A toon you have deleted can be forgotten here.
+- **New Items page** for your item rules (see above).
+
+## Professions and ingredients
+
+- **Ingredients follow your choices on the Toons page,** both for this toon's sell icon and for the mail icon on what another toon wants. A recipe marked as a favorite in the game's recipe list always counts, and so does whatever makes an ingredient for a recipe that counts.
+- **Ingredients this toon keeps for its own recipes:** tooltip rows name the recipes, and a mark with the profession's icon can be put on the item (off by default). *Settings:* top of the Toons page, "Their recipe in the tooltip" (on) and "Their profession's icon" (off).
+- **New, off by default:** trade goods that no recipe of any of your toons takes get the sell icon. It waits until every profession of every toon has been opened once, and the option says how many are still to go. *Settings:* Icons page, Sellable block, "Trade goods none of my toons have a use for".
+- A profession set to "Nothing" for a toon on the Toons page no longer gets its materials mailed to that toon or keeps them from being sold.
+
+## Safe to sell
+
+- **A tooltip line says why an item is one to sell,** such as "Not an upgrade" or "Outgrown by your recipes". *Settings:* Icons page, Sellable block, "Say in its tooltip why it is one to sell" (on).
+- **Healing and mana potions:** a full stack of your best of each is kept, and older potions beyond that get the sell icon. **Bandages** work the same way. *Settings:* Icons page, Sellable block, "Healing and mana potions I have outgrown" and "Bandages I have outgrown" (both on).
+- **Food and drink:** of several that are just as good, the one you have the most of is kept and the odd pieces are marked. This is part of "Food and drink I have outgrown" in the Sellable block.
+- **Soulbound recipes** of a profession you do not have are marked once both of your primary profession slots are taken. *Settings:* Icons page, Sellable block, "Soulbound recipes of a profession I do not have" (on); switch it off if you are planning to change professions.
+- **No longer marked to sell:** trinkets with a use or an effect (just for having a lower item level), gear with an effect the tooltip does not show (like the Argent Dawn Commission), and quest props that are technically gear (like the Torch of Retribution).
+- A weapon skill bonus on a piece ("Increased Two-Handed Maces +1") is treated as a stat and no longer keeps it from being marked.
+
+## Quests
+
+- **The tooltip names the quests** an item with the quest icon is for, with each quest's level and how many it takes, and a last line such as "Collected for quests 7/25". *Settings:* Icons page, quest block, "List the quests in the item's tooltip" and "Show in the item's tooltip how many you have collected for quests" (both on).
+- **Only the stacks you need keep the quest icon.** If a quest takes two of something and you carry twenty-three, the spare stack is judged on its own and may be one to sell, auction or mail.
+- **Reputation turn-ins:** a quest that is only offered up to a certain standing stops counting once you are past it, and the tooltip shows your standing against the quest's limit (with the quest list above).
+- **Factions you have moved to Inactive** in the reputation window no longer keep quest items: setting the faction back to active brings the quest icon back. Their turn-in items are marked to sell, or to mail where another of your toons is still working on that faction. *Settings:* the mail side is in the mail icon's block, "Quest items of a faction this toon is not working on".
+- A quest item no quest is known for keeps its quest icon and says "Quest unknown" in its tooltip. It is never marked to sell just because nothing is known about it.
+- When both AllTheThings and QuestieDB are installed, AllTheThings now decides for the quests it knows. Caerdon Wardrobe is also ready for the upcoming QuestieDB releases that change how other addons reach its data.
+
+## Auction house
+
+- **Auction prices from Daylight UI's Auction House** as well as from Auctionator. With both installed, the better reading is used.
+- **The tooltip says what the auction icon is based on:** how many, at what price each, and how much more than a vendor would pay. *Settings:* Icons page, auction block, "Say in its tooltip what it would bring" (on).
+- **Spare stacks are judged on their own.** A spare potion beside the stack you keep is no longer marked to auction on the strength of the whole pile.
+- **Consumables** can be left out of the auction icon, so they keep the sell icon. *Settings:* auction block, "On food, potions and other consumables" (on).
+- **New, off by default:** the auction and vendor price in every item's tooltip, for the whole stack or for one while Shift is held. *Settings:* auction block, "Show the auction and vendor price in every item's tooltip". It is greyed out while Auctionator's or Daylight UI's own price lines are on.
+- The "On trade goods" choice "Not ones my professions use" is gone, since it could leave an ingredient with no icon at all. If you had it, you now have "Not ones I keep for my recipes".
+
+## Upgrades
+
+- Wearing a quest prop or holiday clothes with no stats no longer hides the upgrade arrow on the real gear you took off for it.
+- With two gear sets made of the same pieces, the one for the spec (or talent tree) you are playing is the one compared against.
+- In Daylight UI's bags, Pawn's arrow no longer shows on a piece Caerdon Wardrobe has judged to be no upgrade. Switch off "Show the upgrade arrow" and Pawn's shows again.
+
+## WoW Forever
+
+- **Waylaid Crates** get the quest icon, and a star once you have everything to fill one. The goods kept for a crate get the quest icon too, and the tooltips list what each crate needs and what you already have. While the faction the crates are handed in to is set to Inactive, neither the crates nor their goods get the quest icon. *Settings:* Icons page, quest block, "Waylaid Crates, and the goods that fill them" (on).
+- **A weapon to train your weapon skill with:** the best weapon of a skill you have not maxed and are not wearing is marked with crossed swords instead of the sell icon. *Settings:* Icons page, "Such a weapon:" (mark it, keep it with no icon, or judge it like any other weapon) and "Say in its tooltip which skill it is kept for".
+- **Bags for the bank's bag slots:** a spare bag that would fill an empty bank bag slot, or replace a smaller bag there, gets the star instead of the sell icon. A bag kept for a slot you have yet to buy has no icon. *Settings:* "Bags that fill or improve one of my bag slots" and, in the Sellable block, "Bags no bigger than the ones I have equipped".
+- Toons are shown and saved by both their names. Your existing records carry over the first time you log in to each toon.
+
+## Daylight UI
+
+- The sell and mail lists hang beside Daylight UI's vendor and mailbox windows and take on its look. The look is switched with Daylight UI's skins for other addons.
+- The auction icon shows on the "From your bags" list of the Auction House's Sell tab.
+- With your own layout in Daylight UI's bags, the icon is no longer covered by the slot borders' corners.
+- Upgrade and set bonus lines show properly in Daylight UI's tooltips, with their icon and arrow.
+
+## Other
+
+- Tooltip lines about your other toons are now one row per toon: who, and one fact such as their rank or level. *Settings:* mail icon's block, "Name the toons something is for in its tooltip" (on) and "Also the toons that already have a copy" (off).
+- Ready for Retail 12.1.7.
+
+# What was new in v6.2.0
 
 Caerdon Wardrobe now works with GudaBags.
 

@@ -228,7 +228,10 @@ local function ReadSlot(bag, slot)
             local questInfo = CaerdonQuestItems:GetItemQuestInfo(info.itemID, (C_Item.GetItemInfo(info.hyperlink)),
                 startsQuestID)
             local ofQuestClass = select(6, C_Item.GetItemInfoInstant(info.itemID)) == Enum.ItemClass.Questitem
-            facts.questIcon = (questInfo ~= nil and questInfo.hasQuestValue == true) or
+            -- A pile its quests leave over is judged without them (CaerdonQuestPiles).
+            local leftOver = not ofQuestClass and questInfo ~= nil and questInfo.needed ~= nil and
+                (CaerdonQuestPiles:IsLeftOver(info.itemID, questInfo.needed, bag, slot))
+            facts.questIcon = (questInfo ~= nil and questInfo.hasQuestValue == true and not leftOver) or
                 (ofQuestClass and not (questInfo ~= nil and
                     ((questInfo.isOver == true and not questInfo.repeatableLeft) or questInfo.keptOutByOptions == true)))
             facts.startsQuest = (questInfo ~= nil and questInfo.starts ~= nil) and true or nil
