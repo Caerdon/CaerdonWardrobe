@@ -191,6 +191,14 @@ local function SavePlace(frame)
     end
 end
 
+-- The window stands by itself again.
+local function ForgetPlace()
+    local saved = type(CaerdonWardrobeConfig) == "table" and CaerdonWardrobeConfig.Mail or nil
+    if type(saved) == "table" then
+        saved.WindowPlace = nil
+    end
+end
+
 -- For the Debug Frame export: whether a frame is on screen, and where.
 local function FrameFacts(frame)
     if type(frame) ~= "table" then
@@ -220,9 +228,16 @@ function Window:Build()
     frame:SetScript("OnDragStart", function(dragged) dragged:StartMoving() end)
     frame:SetScript("OnDragStop", function(dragged)
         dragged:StopMovingOrSizing()
-        -- Where the player put it is where it comes back, after a reload too.
-        self.moved = true
-        SavePlace(dragged)
+        -- Let go close to its own place beside the mailbox, it stands there by itself again.
+        -- Else where the player put it is where it comes back, after a reload too.
+        if NS.Windows:SnapsBack(dragged, function() return self:PlaceByItself() end) then
+            self.moved = false
+            ForgetPlace()
+        else
+            dragged:SetHeight(HEIGHT)
+            self.moved = true
+            SavePlace(dragged)
+        end
     end)
     frame:Hide()
     -- Escape closes it, as it does the mailbox with it.
@@ -362,6 +377,15 @@ function Window:Build()
     self.notice, self.noticeText, self.noticeClose = notice, noticeText, noticeClose
     self.rows, self.headers = {}, {}
 
+    -- Its look and its place are the window module's: an interface addon with a window of its
+    -- own in the game's place has this one hung on that, and dressed as its windows are.
+    NS.Windows:Add(frame, "mail")
+    NS.Windows:Follow(frame, "mail", function(withoutHost)
+        return self:PlaceByItself(withoutHost)
+    end, function()
+        return self.moved or SavedPlace() ~= nil
+    end)
+
     -- A letter that is read opens where this window stands: it makes room, and comes back.
     if OpenMailFrame and OpenMailFrame.HookScript then
         local function Again()
@@ -437,6 +461,7 @@ function Window:Header(index)
     header.words = words
 
     self.headers[index] = header
+    NS.Windows:AddPart(header, self.frame)
     return header
 end
 
@@ -538,6 +563,7 @@ function Window:Row(index)
     row.item = item
 
     self.rows[index] = row
+    NS.Windows:AddPart(row, self.frame)
     return row
 end
 
@@ -730,23 +756,28 @@ function Window:Refresh()
     self:ShowStatus(state)
 end
 
--- Where the player has put it, there. Else beside the game's mail window where that is on
--- screen, and beside the letter that is read where one is; else left of the middle.
+-- Where it stands by itself: beside the mailbox, the game's (beside the letter that is read
+-- where one is) or the one an interface addon has in its place, else left of the middle
+-- (NS.Windows). Returns what it stands beside.
+function Window:PlaceByItself(withoutHost)
+    return NS.Windows:PlaceBeside(self.frame, "mail", function()
+        return OpenMailFrame, MailFrame
+    end, HEIGHT, withoutHost)
+end
+
+-- Where the player has put it, there. Else where it stands by itself.
 function Window:Place()
     if self.moved then
         return
     end
     local frame = self.frame
-    frame:ClearAllPoints()
     local place = SavedPlace()
     if place then
+        frame:ClearAllPoints()
+        frame:SetHeight(HEIGHT)
         frame:SetPoint(place[1], UIParent, place[2], place[3], place[4])
-    elseif OpenMailFrame and OpenMailFrame:IsVisible() then
-        frame:SetPoint("TOPLEFT", OpenMailFrame, "TOPRIGHT", 12, -12)
-    elseif MailFrame and MailFrame:IsVisible() then
-        frame:SetPoint("TOPLEFT", MailFrame, "TOPRIGHT", 12, -12)
     else
-        frame:SetPoint("CENTER", UIParent, "CENTER", -120, 60)
+        self:PlaceByItself()
     end
 end
 

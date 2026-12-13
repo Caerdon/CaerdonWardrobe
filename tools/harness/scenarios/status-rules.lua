@@ -88,9 +88,9 @@ return function(H, S)
         if info.needsItem and window ~= "Merchant" then
             if not info.matchesLootSpec then
                 if status == "own" or status == "lowSkill" then
-                    return "otherSpecPlus"
-                elseif sameLook then
                     return "otherSpec"
+                elseif sameLook then
+                    return "otherSpecPlus"
                 end
             end
         elseif info.otherNeedsItem then
@@ -144,10 +144,10 @@ return function(H, S)
 
             -- A look this toon needs, on a piece the loot spec chosen does not bring.
             local needed = { needsItem = true, matchesLootSpec = false }
-            Equal(Shown(journal, "own", needed), "otherSpecPlus", label .. "journal: a look to learn of another loot spec is that spec's")
-            Equal(Shown(journal, "lowSkill", needed), "otherSpecPlus", label .. "journal: below its level too")
-            Equal(Shown(journal, "ownPlus", needed), "otherSpec", label .. "journal: a look known from another item is the plain one")
-            Equal(Shown(orders, "own", needed), "otherSpecPlus", label .. "orders: the same as the journal")
+            Equal(Shown(journal, "own", needed), "otherSpec", label .. "journal: a look to learn of another loot spec is that spec's")
+            Equal(Shown(journal, "lowSkill", needed), "otherSpec", label .. "journal: below its level too")
+            Equal(Shown(journal, "ownPlus", needed), "otherSpecPlus", label .. "journal: a look known from another item is its second form")
+            Equal(Shown(orders, "own", needed), "otherSpec", label .. "orders: the same as the journal")
             Equal(Shown(vendor, "own", needed), "own", label .. "vendor: a vendor's piece is not marked by the loot spec")
             Equal(Shown(bagsVendor, "own", needed), "own", label .. "BetterBags' vendor: nor is it there")
             Equal(Shown(holds, "own", needed), "own", label .. "a window that holds items changes nothing")
@@ -155,7 +155,7 @@ return function(H, S)
                 label .. "journal: a look the loot spec brings stays the star")
             config.Icon.ShowLearnable.SameLookDifferentItem = false
             Equal(Shown(journal, "ownPlus", needed), "ownPlus", label .. "journal: with known looks switched off the plain one is not marked")
-            Equal(Shown(journal, "own", needed), "otherSpecPlus", label .. "journal: the look to learn still is")
+            Equal(Shown(journal, "own", needed), "otherSpec", label .. "journal: the look to learn still is")
             config.Icon.ShowLearnable.SameLookDifferentItem = true
 
             -- A look only another toon could learn.
@@ -175,7 +175,7 @@ return function(H, S)
             Equal(Shown(holds, "other", restricted, pickup), "other", label .. "a window that holds items changes nothing here either")
             Equal(Shown(core:GetFeature("SpecOnly"), "other", restricted, pickup), "other",
                 label .. "a window that declares the loot spec's rule alone marks nothing as not to be had")
-            Equal(Shown(core:GetFeature("SpecOnly"), "own", needed), "otherSpecPlus", label .. "and has the rule it declares")
+            Equal(Shown(core:GetFeature("SpecOnly"), "own", needed), "otherSpec", label .. "and has the rule it declares")
             -- A vendor's piece this toon needs and another toon too is judged by the source.
             Equal(Shown(vendor, "own", { needsItem = true, otherNeedsItem = true, playerCanCollectSource = false }), "otherNoLoot",
                 label .. "vendor: a piece both need goes by whether the source can be collected")
@@ -185,7 +185,7 @@ return function(H, S)
             -- A quest's item and one that starts a quest are left alone.
             Equal(Shown(journal, "quest", needed), "quest", label .. "journal: an item a quest takes keeps the quest icon")
             Equal(Shown(journal, "own", needed, nil, "quest"), "own", label .. "journal: one that starts a quest keeps its star")
-            Equal(Shown(journal, "own", needed, nil, "readable"), "otherSpecPlus", label .. "journal: another small mark holds nothing back")
+            Equal(Shown(journal, "own", needed, nil, "readable"), "otherSpec", label .. "journal: another small mark holds nothing back")
             -- Not a look, not a piece of equipment, nothing known of it.
             Equal(Shown(journal, "own", { isTransmog = false, needsItem = true, matchesLootSpec = false }), "own",
                 label .. "journal: a piece with no look is left alone")
@@ -286,7 +286,7 @@ return function(H, S)
                 core:ProcessItem(button, item, feature, nil, {})
                 return handed
             end
-            Equal(Drawn(core:GetFeature("Offers"), "own"), "otherSpecPlus", label .. "draw: the drawing is handed the status the window's rules gave")
+            Equal(Drawn(core:GetFeature("Offers"), "own"), "otherSpec", label .. "draw: the drawing is handed the status the window's rules gave")
             Equal(Drawn(core:GetFeature("Holds"), "own"), "own", label .. "draw: and the verdict where the window has none")
             Equal(Drawn(nil, "own"), "own", label .. "draw: a draw with no window has the verdict")
             Equal(info.needsItem, true, label .. "draw: the transmog info is read and not changed")

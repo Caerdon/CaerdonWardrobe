@@ -1399,7 +1399,7 @@ return function(H, S)
                     ready, status, _, result = item:GetCaerdonStatus()
                     return ready
                 end, 10)
-                return tostring(status) .. " / " .. tostring(result and result.keptIcon)
+                return tostring(status) .. " / " .. tostring(result and result.keptIcon), result and result.keptLine
             end
             local plainWolf, plainBoar, plainClam, plainOre, plainArrow =
                 Verdict(WOLF), Verdict(BOAR), Verdict(CLAM), Verdict(ORE), Verdict(ARROW)
@@ -1408,6 +1408,15 @@ return function(H, S)
             config.Icon.ShowKeptIngredients = true
             Refresh()
             Equal(Verdict(WOLF), "ingredient / 134400", Label("the mark: a kept ingredient has it, with its profession's icon"))
+            Equal(select(2, Verdict(WOLF)), COOKING, Label("the mark: and with the profession's skill line, for a theme's picture of it"))
+            Equal(kept.env.CaerdonIngredients:GetProfessionSkillLine("Cooking"), COOKING, Label("the skill line is the client's for the profession"))
+            Equal(kept.env.CaerdonIngredients:GetProfessionSkillLine("Smelting"), nil, Label("and none for what is no profession of the toon's"))
+            -- With an icon theme the row's icon is the theme's small picture of the profession.
+            config.Icon.Theme = "ink"
+            Equal(kept.KeptRow(WOLF), "|TInterface\\AddOns\\CaerdonWardrobe\\art\\ink\\profCooking-s.tga:12:12:0:0:32:32:0:32:0:32|t Kept for Wolf Steak => (nothing)",
+                Label("a theme: the row has the theme's picture of the profession"))
+            config.Icon.Theme = "classic"
+            Equal(kept.KeptRow(WOLF), "(profession 134400) Kept for Wolf Steak => (nothing)", Label("Classic again: the game's"))
             Equal(Verdict(SPIDER), "ingredient / 134400", Label("the mark: so has one kept for a recipe still to learn"))
             Equal(Verdict(BOAR), plainBoar, Label("the mark: an outgrown ingredient is one to sell as before"))
             Equal(Verdict(CLAM), plainClam, Label("the mark: one nothing says counts is as before"))

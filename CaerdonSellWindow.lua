@@ -121,6 +121,14 @@ local function SavePlace(frame)
     end
 end
 
+-- The window stands by itself again.
+local function ForgetPlace()
+    local saved = type(CaerdonWardrobeConfig) == "table" and CaerdonWardrobeConfig.Merchant or nil
+    if type(saved) == "table" then
+        saved.WindowPlace = nil
+    end
+end
+
 -- For the Debug Frame export: whether a frame is on screen, and where.
 local function FrameFacts(frame)
     if type(frame) ~= "table" then
@@ -150,9 +158,16 @@ function Window:Build()
     frame:SetScript("OnDragStart", function(dragged) dragged:StartMoving() end)
     frame:SetScript("OnDragStop", function(dragged)
         dragged:StopMovingOrSizing()
-        -- Where the player put it is where it comes back, after a reload too.
-        self.moved = true
-        SavePlace(dragged)
+        -- Let go close to its own place beside the vendor's window, it stands there by itself again.
+        -- Else where the player put it is where it comes back, after a reload too.
+        if NS.Windows:SnapsBack(dragged, function() return self:PlaceByItself() end) then
+            self.moved = false
+            ForgetPlace()
+        else
+            dragged:SetHeight(HEIGHT)
+            self.moved = true
+            SavePlace(dragged)
+        end
     end)
     frame:Hide()
     -- Escape closes it, as it does the vendor's window with it.
@@ -314,6 +329,15 @@ function Window:Build()
     self.auto, self.settings = auto, settings
     self.notice, self.noticeText, self.noticeClose = notice, noticeText, noticeClose
     self.rows = {}
+
+    -- Its look and its place are the window module's: an interface addon with a window of its
+    -- own in the game's place has this one hung on that, and dressed as its windows are.
+    NS.Windows:Add(frame, "sell")
+    NS.Windows:Follow(frame, "sell", function(withoutHost)
+        return self:PlaceByItself(withoutHost)
+    end, function()
+        return self.moved or SavedPlace() ~= nil
+    end)
 end
 
 function Window:Row(index)
@@ -408,6 +432,7 @@ function Window:Row(index)
     row.item = item
 
     self.rows[index] = row
+    NS.Windows:AddPart(row, self.frame)
     return row
 end
 
@@ -540,21 +565,27 @@ function Window:Refresh()
     self:ShowStatus(state)
 end
 
--- Where the player has put it, there. Else beside the game's vendor window where that is on
--- screen, else left of the middle.
+-- Where it stands by itself: beside the vendor's window, the game's or the one an interface
+-- addon has in its place, else left of the middle (NS.Windows). Returns what it stands beside.
+function Window:PlaceByItself(withoutHost)
+    return NS.Windows:PlaceBeside(self.frame, "sell", function()
+        return MerchantFrame
+    end, HEIGHT, withoutHost)
+end
+
+-- Where the player has put it, there. Else where it stands by itself.
 function Window:Place()
     if self.moved then
         return
     end
     local frame = self.frame
-    frame:ClearAllPoints()
     local place = SavedPlace()
     if place then
+        frame:ClearAllPoints()
+        frame:SetHeight(HEIGHT)
         frame:SetPoint(place[1], UIParent, place[2], place[3], place[4])
-    elseif MerchantFrame and MerchantFrame:IsVisible() then
-        frame:SetPoint("TOPLEFT", MerchantFrame, "TOPRIGHT", 12, -12)
     else
-        frame:SetPoint("CENTER", UIParent, "CENTER", -120, 60)
+        self:PlaceByItself()
     end
 end
 

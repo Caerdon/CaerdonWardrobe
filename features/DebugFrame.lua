@@ -2631,6 +2631,30 @@ function DebugFrameMixin:BuildClipboardPayload(item)
         end
     end
 
+    -- What the addon's icons and its own windows look like this session: the icon theme, and
+    -- the windows it made with what stands in for the game's beside them and whose look they
+    -- have (an interface addon's). Session-wide, not about this item.
+    do
+        addLine(0, "")
+        addLine(0, "[Look]")
+        addKV(1, "Icon theme", NS.IconThemes and NS.IconThemes:GetKey() or "not loaded")
+        -- Where the toon stands, whose icon is drawn at the full size meanwhile (NS.Place).
+        local place = NS.Place and NS.Place:Describe()
+        if place then
+            addKV(1, "The toon is at", #place.open > 0 and (table.concat(place.open, ", ") .. " (its icon is at the full size)")
+                or "no place that has an icon of its own")
+            addKV(1, "Such places opened or closed", ("%d times this session; %d buttons were asked for again for it")
+                :format(place.changes, place.asked))
+        end
+        local windows = NS.Windows and NS.Windows.Describe and NS.Windows:Describe()
+        if windows then
+            addKV(1, "Windows made", #windows.windows > 0 and table.concat(windows.windows, ", ") or "none")
+            addKV(1, "Their pieces", tostring(windows.parts))
+            addKV(1, "Dressed by another addon", windows.look and "yes" or "no")
+            addKV(1, "Hosts named by another addon", windows.hostFinder and "yes" or "no")
+        end
+    end
+
     -- The loot window: how its rows came to their buttons this session and, while it is open,
     -- each slot with what is on its button. A row's tooltip belongs to the row and not to the
     -- button, so "Its Button" above has nothing for one.

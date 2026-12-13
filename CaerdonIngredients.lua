@@ -64,9 +64,10 @@ local indexBuilds, indexKept = 0, 0
 local othersIndex
 
 -- The toon's professions right now: { [name] = true }, { [skill line] = name },
--- { [name] = rank }, { [name] = the rank's cap }, { [name] = the profession's icon }
+-- { [name] = rank }, { [name] = the rank's cap }, { [name] = the profession's icon },
+-- { [name] = skill line }
 local function ReadProfessions()
-    local names, skillLines, ranks, caps, icons = {}, {}, {}, {}, {}
+    local names, skillLines, ranks, caps, icons, lines = {}, {}, {}, {}, {}, {}
     if GetProfessions and GetProfessionInfo then
         for _, professionIndex in pairs({ GetProfessions() }) do
             local name, icon, rank, cap, _, _, skillLine = GetProfessionInfo(professionIndex)
@@ -77,11 +78,12 @@ local function ReadProfessions()
                 icons[name] = icon
                 if skillLine then
                     skillLines[skillLine] = name
+                    lines[name] = skillLine
                 end
             end
         end
     end
-    return names, skillLines, ranks, caps, icons
+    return names, skillLines, ranks, caps, icons, lines
 end
 
 local function SortUses(a, b)
@@ -300,9 +302,9 @@ local function RecordedRecipes()
 end
 
 local function BuildIndex()
-    local names, skillLines, ranks, caps, icons = ReadProfessions()
+    local names, skillLines, ranks, caps, icons, lines = ReadProfessions()
     local built = { byItem = {}, recorded = {}, notRecorded = {}, dropped = {}, setAside = {}, modes = {}, atCap = {},
-        icons = icons }
+        icons = icons, lines = lines }
 
     -- A profession the toon dropped keeps its saved recording, so it only counts while the toon
     -- still has that profession.
@@ -674,6 +676,13 @@ end
 -- toon keeps and the tooltip rows that name what it is kept for; no verdict is made from it.
 function CaerdonIngredients:GetProfessionIcon(professionName)
     return professionName and GetIndex().icons[professionName] or nil
+end
+
+-- The skill line of one of this toon's professions, by the name it has now: the number that
+-- says which profession it is in any language, for an icon theme's own picture of it
+-- (NS.IconThemes). nil for a name that is not a profession of the toon's.
+function CaerdonIngredients:GetProfessionSkillLine(professionName)
+    return professionName and GetIndex().lines[professionName] or nil
 end
 
 -- changed: what the refresh is about (CaerdonWardrobe:RefreshItems), nil for anything. The

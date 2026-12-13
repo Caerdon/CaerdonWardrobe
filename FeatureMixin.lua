@@ -39,11 +39,13 @@ function CaerdonWardrobeFeatureMixin:ApplyStatusRules(item, mogStatus, smallMark
     end
 
     if rules.otherSpec and transmogInfo.needsItem then
+        -- The first form for a look that is not known and the Plus one for a look known from
+        -- another item, as with every other icon.
         if not transmogInfo.matchesLootSpec then
             if mogStatus == "own" or mogStatus == "lowSkill" then
-                return "otherSpecPlus"
-            elseif CaerdonWardrobeConfig.Icon.ShowLearnable.SameLookDifferentItem then
                 return "otherSpec"
+            elseif CaerdonWardrobeConfig.Icon.ShowLearnable.SameLookDifferentItem then
+                return "otherSpecPlus"
             end
         end
     elseif rules.noLoot and transmogInfo.otherNeedsItem then

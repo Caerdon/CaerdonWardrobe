@@ -567,7 +567,7 @@ return function(H, S)
     Equal(RowsShown(), 2, "choice: the spec whose scale the set was given is no longer listed by itself")
     Equal(scrollChild:GetHeight(), emptyHeight + 2 * ROW, "choice: and the page is a row shorter")
     Check(Tick("Arena"):IsEnabled() == true and Ticked("Arena") == true, "its own switch: a set with a scale of its own has one, on")
-    Check(Says(Hover(world, Tick("Arena")), "Show upgrades for this gear set, in red, while you wear another.") and
+    Check(Says(Hover(world, Tick("Arena")), "Show upgrades for this gear set while you wear another, with the arrow for another spec or gear set.") and
         Says(Hover(world, Tick("Arena")), "Kept for this character only."), "its own switch: which says what it does")
     Equal(equipment:IsGearSetWanted(41), true, "its own switch: and the equipment code takes the set as wanted")
     Click(world, Tick("Arena"), false)

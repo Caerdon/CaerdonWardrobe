@@ -242,6 +242,7 @@ return function(H, S)
     local function Tip()
         local tip = { lines = {}, shows = 0, scripts = {}, shown = false }
         function tip:AddLine(line) self.lines[#self.lines + 1] = line end
+        function tip:AddDoubleLine(left, right) self.lines[#self.lines + 1] = left .. " >> " .. right end
         function tip:NumLines() return #self.lines end
         function tip:Show()
             self.shows = self.shows + 1
@@ -515,6 +516,12 @@ return function(H, S)
             self.lines[#self.lines + 1] = line
             self.colour = string.format("%.2f %.2f %.2f", r, g, b)
         end
+        -- A row with two sides, written here as "left >> right".
+        function tooltip:AddDoubleLine(left, right, r, g, b, rightR, rightG, rightB)
+            self.lines[#self.lines + 1] = left .. " >> " .. right
+            self.colour = string.format("%.2f %.2f %.2f", r, g, b)
+            self.rightColour = string.format("%.2f %.2f %.2f", rightR, rightG, rightB)
+        end
         world.namespace.Tooltip:AddLoadoutUpgrades(tooltip, world.env.CaerdonItem:CreateFromItemID(itemID or 940001))
         return table.concat(tooltip.lines, " | "), tooltip.colour
     end
@@ -523,7 +530,7 @@ return function(H, S)
     -- worn: the line for what is worn, in the yellow of its arrow.
     local function Line(colour, icon, name, gain, worn)
         return "|cff" .. colour .. (icon and ("|T" .. icon .. ":0|t ") or "") .. name ..
-            ":|r  |TInterface\\Buttons\\JumpUpArrow:0:0:0:0:32:32:0:32:0:32:" ..
+            "|r >> |TInterface\\Buttons\\JumpUpArrow:0:0:0:0:32:32:0:32:0:32:" ..
             (worn and "255:255:0|t|cffffff00" or "255:89:89|t|cffff5959") .. gain .. "|r"
     end
 
@@ -1211,9 +1218,9 @@ return function(H, S)
     world.scales[FERAL].Color = "ff7d0a"
     info = Info(world, { FERAL, GUARDIAN }, { FERAL })
     local lines, colour = TooltipLines(world)
-    Equal(lines, "|cffff7d0a|T132117:0|t Cat:|r  " ..
+    Equal(lines, "|cffff7d0a|T132117:0|t Cat|r >> " ..
         "|TInterface\\Buttons\\JumpUpArrow:0:0:0:0:32:32:0:32:0:32:255:89:89|t|cffff5959+50% upgrade|r",
-        "tooltip: the set's icon and name, the button's arrow and the gain")
+        "tooltip: a row with two sides: the set's icon and name, and the button's arrow and the gain")
     Equal(colour, "1.00 1.00 1.00", "tooltip: the colours are in the line's own text")
     Equal(TooltipLines(world, 940003), "", "tooltip: nothing on the set's own piece")
     -- A set the client names no icon for, and a scale with no colour of its own in Pawn.
@@ -1286,6 +1293,7 @@ return function(H, S)
     -- (Guardian here). Another class's scale is Pawn's alone.
     local shown = { lines = {} }
     function shown:AddLine(line) self.lines[#self.lines + 1] = line end
+    function shown:AddDoubleLine(left, right) self.lines[#self.lines + 1] = left .. " >> " .. right end
     local tooltipFeature = world.namespace.Tooltip
     local piece = world.env.CaerdonItem:CreateFromItemID(940001)
     local pawnInfo = { { ScaleName = FERAL, PercentUpgrade = 5 }, { ScaleName = GUARDIAN, PercentUpgrade = 0.1 },
@@ -1337,6 +1345,7 @@ return function(H, S)
         local reward = { lines = {} }
         holder.Tooltip = reward
         function reward:AddLine(line) self.lines[#self.lines + 1] = line end
+        function reward:AddDoubleLine(left, right) self.lines[#self.lines + 1] = left .. " >> " .. right end
         function reward:GetParent() return holder end
         function reward:GetName() return "SomeAddonTooltipTooltip" end
         tooltipFeature:OweUpgradeLines(reward, piece)
@@ -1355,6 +1364,7 @@ return function(H, S)
         -- A tooltip that is set into nothing is left for Pawn however often Pawn stays away.
         local plain = { lines = {} }
         function plain:AddLine(line) self.lines[#self.lines + 1] = line end
+        function plain:AddDoubleLine(left, right) self.lines[#self.lines + 1] = left .. " >> " .. right end
         function plain:GetName() return "SomeOtherTooltip" end
         tooltipFeature:OweUpgradeLines(plain, piece)
         tooltipFeature:OweUpgradeLines(plain, piece)
@@ -1431,6 +1441,7 @@ return function(H, S)
     -- like any other. Nothing is added to it and nothing started from it.
     local private = { lines = {} }
     function private:AddLine(line) self.lines[#self.lines + 1] = line end
+    function private:AddDoubleLine(left, right) self.lines[#self.lines + 1] = left .. " >> " .. right end
     local reads = 0
     world.onItemData = function()
         reads = reads + 1
@@ -1477,7 +1488,7 @@ return function(H, S)
         Equal(shown.lines[4], Line("8ec3e6", 134400, "Cat", "+50% upgrade"), "kept notes: the addon's line is added after them as ever")
         -- Pawn names an upgrade on the worn gear's scale and the addon calls the piece none:
         -- the addon's number stands under Pawn's note, in grey.
-        Equal(shown.lines[5], "|cff8ec3e6Guardian:|r  |cff808080-17%|r", "kept notes: the addon's number for what is worn, in grey, where Pawn says upgrade")
+        Equal(shown.lines[5], "|cff8ec3e6Guardian|r >> |cff808080-17%|r", "kept notes: the addon's number for what is worn, in grey, where Pawn says upgrade")
         -- Pawn names no upgrade on that scale: nothing to set a number against.
         tooltipFeature:OweUpgradeLines(shown, piece)
         step = PawnStep(shown, { pawnInfo[1], pawnInfo[3] })
@@ -1489,13 +1500,13 @@ return function(H, S)
         info = Info(world, { FERAL, GUARDIAN }, { FERAL })
         tooltipFeature:OweUpgradeLines(shown, piece)
         step = PawnStep(shown, pawnInfo)
-        Equal(table.concat(shown.lines, " || ", 4), "|cff8ec3e6Guardian:|r  |cff808080-17%|r || |cff8ec3e6|T134400:0|t Cat:|r  |cff808080-25%|r",
+        Equal(table.concat(shown.lines, " || ", 4), "|cff8ec3e6Guardian|r >> |cff808080-17%|r || |cff8ec3e6|T134400:0|t Cat|r >> |cff808080-25%|r",
             "kept notes: the addon's numbers for what is worn and for the gear set, in grey")
         -- With the arrows for other gear off, the gear set is not asked.
         icon.ShowOtherSpecUpgrades = false
         tooltipFeature:OweUpgradeLines(shown, piece)
         step = PawnStep(shown, pawnInfo)
-        Equal(table.concat(shown.lines, " || ", 4), "|cff8ec3e6Guardian:|r  |cff808080-17%|r", "kept notes: with the arrows for other gear off, the worn gear's number alone")
+        Equal(table.concat(shown.lines, " || ", 4), "|cff8ec3e6Guardian|r >> |cff808080-17%|r", "kept notes: with the arrows for other gear off, the worn gear's number alone")
         icon.ShowOtherSpecUpgrades = true
         world.scaleValues[FERAL][940003] = 20
         PawnChanged(world)
@@ -1733,6 +1744,7 @@ return function(H, S)
     do
         local shown = { lines = {} }
         function shown:AddLine(line) self.lines[#self.lines + 1] = line end
+        function shown:AddDoubleLine(left, right) self.lines[#self.lines + 1] = left .. " >> " .. right end
         local piece = world.env.CaerdonItem:CreateFromItemID(940001)
         local pawnInfo = { { ScaleName = FERAL, PercentUpgrade = 5 } }
         world.env.PawnCommon.ShowUpgradesOnTooltips = true
@@ -2115,6 +2127,7 @@ return function(H, S)
             do
                 local shown = { lines = {} }
                 function shown:AddLine(line) self.lines[#self.lines + 1] = line end
+                function shown:AddDoubleLine(left, right) self.lines[#self.lines + 1] = left .. " >> " .. right end
                 world.pawnStep = nil
                 feature:OweUpgradeLines(shown, Piece(CARRIED_MACE))
                 world.env.PawnAddValuesToTooltip(shown, "values", { { ScaleName = OFFHAND, PercentUpgrade = 0.3 },
@@ -2139,6 +2152,7 @@ return function(H, S)
             do
                 local shown = { lines = {} }
                 function shown:AddLine(line) self.lines[#self.lines + 1] = line end
+                function shown:AddDoubleLine(left, right) self.lines[#self.lines + 1] = left .. " >> " .. right end
                 local best, second = { [OFFHAND] = true, [OWN] = true }, { [OFFHAND] = true, [OWN] = true }
                 local function Marks(visible, id)
                     info, item = Info(world, visible, {}, id)
@@ -2411,6 +2425,7 @@ return function(H, S)
         local function PawnTold(id, names)
             local shown, given = { lines = {} }, {}
             function shown:AddLine(line) self.lines[#self.lines + 1] = line end
+            function shown:AddDoubleLine(left, right) self.lines[#self.lines + 1] = left .. " >> " .. right end
             for _, name in ipairs(names) do
                 given[#given + 1] = { ScaleName = name, PercentUpgrade = 0.4 }
             end
@@ -2618,6 +2633,7 @@ return function(H, S)
     do
         local shown = { lines = {} }
         function shown:AddLine(line) self.lines[#self.lines + 1] = line end
+        function shown:AddDoubleLine(left, right) self.lines[#self.lines + 1] = left .. " >> " .. right end
         local feature = world.namespace.Tooltip
         local piece = world.env.CaerdonItem:CreateFromItemID(940001)
         local pawnInfo = { { ScaleName = GUARDIAN, PercentUpgrade = 1.5 } }
@@ -3430,6 +3446,7 @@ return function(H, S)
                     local function Told(id, pawnInfo)
                         local shown = { lines = {} }
                         function shown:AddLine(line) self.lines[#self.lines + 1] = line end
+                        function shown:AddDoubleLine(left, right) self.lines[#self.lines + 1] = left .. " >> " .. right end
                         world.pawnStep = nil
                         tooltips:OweUpgradeLines(shown, world.env.CaerdonItem:CreateFromItemID(id))
                         world.env.PawnAddValuesToTooltip(shown, "values", pawnInfo)
@@ -3448,7 +3465,7 @@ return function(H, S)
                     world.env.CaerdonWardrobeConfig.Tooltip.KeepPawnUpgradeNotes = true
                     told, lines = Told(940212, { { ScaleName = FERAL, PercentUpgrade = 0.52 }, { ScaleName = MAGE, PercentUpgrade = 0.1 } })
                     Equal(told, FERAL .. " " .. MAGE, "pvp note, kept: Pawn is told of both")
-                    Equal(lines[3], "|cff8ec3e6|T134400:0|t Arena:|r  |cff808080-11%|r  |cff808080(at PvP levels)|r",
+                    Equal(lines[3], "|cff8ec3e6|T134400:0|t Arena|r >> |cff808080-11%|r  |cff808080(at PvP levels)|r",
                         "pvp note, kept: the addon's number at PVP levels, in grey, and it says so")
                     Equal(#lines, 3, "pvp note, kept: and nothing else")
                     world.env.CaerdonWardrobeConfig.Tooltip.KeepPawnUpgradeNotes = false
@@ -3473,6 +3490,7 @@ return function(H, S)
                     local function Lines(id, pawnInfo)
                         local shown = { lines = {} }
                         function shown:AddLine(line) self.lines[#self.lines + 1] = line end
+                        function shown:AddDoubleLine(left, right) self.lines[#self.lines + 1] = left .. " >> " .. right end
                         world.pawnStep = nil
                         tooltips:OweUpgradeLines(shown, world.env.CaerdonItem:CreateFromItemID(id))
                         world.env.PawnAddValuesToTooltip(shown, "values", pawnInfo)
@@ -3492,7 +3510,7 @@ return function(H, S)
                     local YELLOW = "|TInterface\\Buttons\\JumpUpArrow:0:0:0:0:32:32:0:32:0:32:255:255:0|t|cffffff00"
                     local RED = "|TInterface\\Buttons\\JumpUpArrow:0:0:0:0:32:32:0:32:0:32:255:89:89|t|cffff5959"
                     local AT_PVP = "  |cff808080(at PvP levels)|r"
-                    local BEAR, ARENA = "|cff8ec3e6|T132276:0|t Bear:|r  ", "|cff8ec3e6|T134400:0|t Arena:|r  "
+                    local BEAR, ARENA = "|cff8ec3e6|T132276:0|t Bear|r >> ", "|cff8ec3e6|T134400:0|t Arena|r >> "
                     local PAWN = { { ScaleName = GUARDIAN, PercentUpgrade = 0.52 } }
                     -- A piece for the open world (76): none over the worn piece at its floor,
                     -- one for Bear's own piece at its own level.
@@ -3531,6 +3549,7 @@ return function(H, S)
                             "one scale, the marked set worn: the scale the worn gear is judged on is one the addon judges")
                         local shown = { lines = {} }
                         function shown:AddLine(line) self.lines[#self.lines + 1] = line end
+                        function shown:AddDoubleLine(left, right) self.lines[#self.lines + 1] = left .. " >> " .. right end
                         world.pawnStep = nil
                         tooltips:OweUpgradeLines(shown, world.env.CaerdonItem:CreateFromItemID(940211))
                         world.env.PawnAddValuesToTooltip(shown, "values", nil, { [GUARDIAN] = true, [MAGE] = true }, { [GUARDIAN] = true })
@@ -3982,7 +4001,7 @@ return function(H, S)
     -- 12 and the ring looked at 15: better than one of them, worse than the other.
     do
         local function Loss(colour, icon, name, change)
-            return "|cff" .. colour .. (icon and ("|T" .. icon .. ":0|t ") or "") .. name .. ":|r  |cff808080" .. change .. "|r"
+            return "|cff" .. colour .. (icon and ("|T" .. icon .. ":0|t ") or "") .. name .. "|r >> |cff808080" .. change .. "|r"
         end
         local feature = world.namespace.Tooltip
         local primary, beside1, beside2 = Tip(), Tip(), Tip()
@@ -4891,11 +4910,14 @@ return function(H, S)
         -- For a host addon that has a form of its own for the line: the gain behind a line as
         -- it was written, and a gain in plain words.
         do
-            local written = feature:GetReplacementGainOfLine(beside2.lines[3])
+            local left, right = beside2.lines[3]:match("^(.-) >> (.*)$")
+            local written = feature:GetReplacementGainOfLine(left, right)
             Check(type(written) == "table" and written.percent == 25 and written.upgrade == true and written.name == "Guardian",
                 "plain gain: the gain of a line, by its text as it was written")
             Equal(feature:GetReplacementGainOfLine("+5 Stamina"), nil, "plain gain: none for a line that is not the addon's")
-            Equal(feature:GetReplacementGainOfLine(beside2.lines[3] .. " "), nil, "plain gain: none for a text that is nearly one")
+            Equal(feature:GetReplacementGainOfLine(left, right .. " "), nil, "plain gain: none for a text that is nearly one")
+            Equal(feature:GetReplacementGainOfLine(left), nil, "plain gain: none for a left side alone")
+            Equal(feature:GetReplacementGainOfLine(left .. "\n" .. right), nil, "plain gain: nor for both sides as one text")
             Equal(feature:GetReplacementGainOfLine(nil), nil, "plain gain: none for no text")
             Equal(feature:GetReplacementGainOfLine({}), nil, "plain gain: none for what is no text")
             local function Plain(gain)
@@ -5026,7 +5048,7 @@ return function(H, S)
         other.BuildComparison(clientTooltip, private, other.env.CaerdonItem:CreateFromItemID(940002))
         Equal(#private.lines, 2, "no tooltip step: nothing is added while the client builds")
         clientTooltip:Update()
-        Equal(private.lines[3], "|cff8ec3e6Guardian:|r  |cff808080-17%|r", "no tooltip step: a comparison tooltip still says what the piece would do in the worn one's place")
+        Equal(private.lines[3], "|cff8ec3e6Guardian|r >> |cff808080-17%|r", "no tooltip step: a comparison tooltip still says what the piece would do in the worn one's place")
         Equal(#private.lines, 3, "no tooltip step: and nothing for the other spec, which goes by the worn gear and is not the one played")
         Equal(#other.client.errors, 0, "no tooltip step: no error reached the error handler")
     end

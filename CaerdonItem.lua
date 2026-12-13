@@ -3935,7 +3935,8 @@ function CaerdonItemMixin:GetCaerdonStatus(feature, locationInfo)
     -- one its own recipes have outgrown is sold or listed (docs/dev-notes.md, Ingredients).
     -- And one it keeps for a recipe of its own, where the player wants those marked: the
     -- icon of the profession most of the recipes that count are of, kept with the verdict
-    -- for the drawing (bindingResult.keptIcon).
+    -- for the drawing (bindingResult.keptIcon), and the profession's skill line, by which an
+    -- icon theme has its own picture of it (bindingResult.keptLine).
     if mogStatus == nil or mogStatus == "" then
         local ingredientStatus, ingredientInfo = self:GetIngredientStatus()
         if ingredientStatus == "send" then
@@ -3947,6 +3948,7 @@ function CaerdonItemMixin:GetCaerdonStatus(feature, locationInfo)
         end
         if ingredientStatus == "ingredient" and ingredientInfo.keptFor then
             bindingResult.keptIcon = CaerdonIngredients:GetProfessionIcon(ingredientInfo.keptFor[1].professionName)
+            bindingResult.keptLine = CaerdonIngredients:GetProfessionSkillLine(ingredientInfo.keptFor[1].professionName)
         end
     end
 

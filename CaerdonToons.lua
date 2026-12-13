@@ -298,6 +298,46 @@ local function RecordedFavorites(recordings, toonName, professionName)
     return favorites, type(recorded.version) == "number" and recorded.version >= 2
 end
 
+-- Which profession a saved name is: its skill line, the number the game has for it whatever
+-- language the name is in. A toon's records are filed by the name alone, so it is read from
+-- what was saved with them, the recording first (the base profession's line) and then the
+-- saved rank's own line; a profession with neither is looked up by the name the client has
+-- for each profession the icon themes know (NS.IconThemes:GetProfessionLines). nil where
+-- none of them says. For a profession's picture on the Toons page; nothing is judged by it.
+local lineByClientName
+local function ProfessionLine(professionName, recordedEntry, savedEntry)
+    local line = type(recordedEntry) == "table" and recordedEntry.skillLine or nil
+    if type(line) ~= "number" and type(savedEntry) == "table" then
+        line = savedEntry.skillLineID
+    end
+    if type(line) == "number" then
+        return line
+    end
+    if not lineByClientName then
+        lineByClientName = {}
+        local nameOf = C_TradeSkillUI and C_TradeSkillUI.GetTradeSkillDisplayName
+        if nameOf and NS.IconThemes and NS.IconThemes.GetProfessionLines then
+            for _, skillLine in ipairs(NS.IconThemes:GetProfessionLines()) do
+                local name = nameOf(skillLine)
+                if type(name) == "string" and name ~= "" then
+                    lineByClientName[name] = skillLine
+                end
+            end
+        end
+    end
+    return lineByClientName[professionName]
+end
+
+-- The game's icon of a profession by its skill line, as its profession window has it; nil
+-- where the line is not known or the client has none for it.
+local function ProfessionIcon(skillLine)
+    if not (skillLine and C_TradeSkillUI and C_TradeSkillUI.GetTradeSkillTexture) then
+        return nil
+    end
+    local icon = C_TradeSkillUI.GetTradeSkillTexture(skillLine)
+    return icon ~= nil and icon ~= 0 and icon ~= "" and icon or nil
+end
+
 -- A toon's professions by its saved ranks: { [name] = rank, or false where the profession is
 -- several skill lines and has no rank of its own (retail) }. One the toon dropped reads 0 on
 -- every line and is left out.
@@ -333,6 +373,8 @@ end
 -- where it has two):
 --   { { name, isPlayer,
 --       professions = { { name, rank (nil where it has none of its own), mode, counts,
+--                         skillLine = which profession it is, icon = the game's icon of it
+--                         (nil where what was saved does not say which it is),
 --                         choice = the mode chosen for it, nil where it goes by the default,
 --                         favorites = { { name, recipeID } ... }, favoritesRead = its
 --                         recording says which recipes are favorites } ... },
@@ -379,8 +421,11 @@ function CaerdonToons:GetToons()
             local favorites, favoritesRead = RecordedFavorites(recordings, name, professionName)
             local choice = self:GetProfessionChoice(name, professionName)
             local mode = choice or self:GetDefaultMode()
+            local skillLine = ProfessionLine(professionName, type(recorded) == "table" and recorded[professionName] or nil,
+                type(ranks[name]) == "table" and ranks[name][professionName] or nil)
             toon.professions[#toon.professions + 1] = { name = professionName, rank = rank or nil,
-                mode = mode, choice = choice, counts = mode ~= "none", favorites = favorites, favoritesRead = favoritesRead }
+                mode = mode, choice = choice, counts = mode ~= "none", favorites = favorites, favoritesRead = favoritesRead,
+                skillLine = skillLine, icon = ProfessionIcon(skillLine) }
         end
         table.sort(toon.professions, function(a, b) return a.name < b.name end)
     end

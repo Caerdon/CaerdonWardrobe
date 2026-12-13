@@ -16,6 +16,11 @@ local L = NS.L
 -- What a kept ingredient shows is here as well, at the top of the page (author decisions): its
 -- profession's icon on the slot and the rows of its tooltip follow from what this page
 -- chooses, and are the mark and the words of no icon the Icons page has a block for.
+--
+-- The page is the list: a line under the title, a row of the two switches, the default, and
+-- then the toons. What a choice means is that choice's hover text and nowhere else (author
+-- decision: a page is laid out for what is done on it, and what is read once is not prose
+-- above the controls).
 
 local FORGET_DIALOG = "CAERDON_WARDROBE_FORGET_TOON"
 
@@ -23,8 +28,8 @@ function CaerdonWardrobeConfigToons:GetTitle()
     return "Toons"
 end
 
--- The choices of a profession's dropdown, in CaerdonToons' order, with what each means in a
--- line (the page says the same in full above the list).
+-- The choices of a profession's dropdown, in CaerdonToons' order, and what each means: the
+-- hover text of the choice, which is the only place the page says it.
 local MODE_TITLES = {
     auto = "Leveling, then its best",
     autoFavorites = "Leveling, then its favorites",
@@ -33,13 +38,20 @@ local MODE_TITLES = {
     favorites = "Only its favorites",
     none = "Nothing",
 }
+local WHILE_LEVELING = "While the profession can still gain skill: every recipe that would give a point, learned or not. " ..
+    "A toon that has yet to train its next rank counts as still leveling."
+-- What a mode keeps beside what it names.
+local ALWAYS_KEPT = "\n\nAlways kept as well: its favorites, and what a recipe it knows needs to make an ingredient of a kept one (the bolt keeps the cloth)."
+local ALSO_FEEDS = "\n\nAlso kept: what a recipe it knows needs to make an ingredient of a kept one (the bolt keeps the cloth)."
+local SET_FAVORITE = "Right-click a recipe in the profession window on that toon and choose Set Favorite."
 local MODE_TOOLTIPS = {
-    auto = "While the profession can still gain skill: every recipe that would give a point, learned or not. At its highest rank, where no recipe gives one: the recipes it knows that are not gray.",
-    autoFavorites = "While the profession can still gain skill: every recipe that would give a point, learned or not. At its highest rank, where no recipe gives one: only the recipes marked as a favorite.",
-    known = "Every recipe it knows, gray or not.",
+    auto = WHILE_LEVELING .. "\n\nAt its highest rank, where no recipe gives one: the recipes it knows that are not gray." .. ALWAYS_KEPT,
+    autoFavorites = WHILE_LEVELING .. "\n\nAt its highest rank, where no recipe gives one: only its favorites. " .. SET_FAVORITE .. ALSO_FEEDS,
+    known = "Every recipe it knows, gray or not." .. ALWAYS_KEPT,
     all = "Every recipe of the profession, the ones it has not learned included.",
-    favorites = "Only the recipes marked as a favorite in its recipe list.",
-    none = "The profession counts for nothing: the toon is treated as though it did not have it.",
+    favorites = "Only the recipes marked as a favorite, whatever the rank. " .. SET_FAVORITE .. ALSO_FEEDS,
+    none = "For a profession the toon is not working on. It counts for nothing, on the toon itself and for your other toons: " ..
+        "no ingredient is kept or mailed for it, and a recipe it could learn has no star. Such a recipe gets the mail icon where another of your toons can learn it, the sell or auction icon where none can.",
 }
 
 -- A profession's dropdown has one entry before the modes: no choice of its own, which is
@@ -61,7 +73,7 @@ end
 
 local function ModeChoices()
     local choices = { { title = DefaultTitle(), value = FOLLOWS_DEFAULT,
-        tooltip = "Follows the default at the top of this page, and changes with it." } }
+        tooltip = "Follows the default above the list, and changes with it." } }
     for _, mode in ipairs(CaerdonToons:GetModes()) do
         choices[#choices + 1] = { title = MODE_TITLES[mode] or mode, value = mode, tooltip = MODE_TOOLTIPS[mode] }
     end
@@ -105,8 +117,7 @@ end
 
 local function ForgetTooltip(toon)
     return "For a toon you deleted or no longer play. Removes everything this addon has saved about " .. toon.name ..
-        " on this realm: its professions and recipes, what it can learn, and what it was last seen holding. " ..
-        "Nothing is marked to be mailed to it after that.\n\n" ..
+        " on this realm, so nothing is marked to be mailed to it.\n\n" ..
         "If you play it again it is recorded anew, with nothing chosen for its professions."
 end
 
@@ -114,30 +125,21 @@ function CaerdonWardrobeConfigToons:Register()
     self:Init()
 
     self:AddTitle("Toons",
-        "Your toons on this realm that this addon has recorded. The mail icon (\"For another toon to use\" on the Icons page) marks what one of them can use.")
+        "The recipes each toon keeps materials for. Their ingredients get no sell or auction icon on that toon, and the mail icon on your others.")
 
     -- The two switches first, each one question for every toon and profession: what follows
-    -- is a long list, and a switch below it is not found.
-    self:AddSection("What a kept ingredient shows")
-    self:AddLabel("For an ingredient in your bags or bank that the toon you are playing keeps for one of its recipes. Which recipes those are is chosen below.")
-    self:AddCheckbox({ key = "showKeptIngredients", text = "The profession's icon on the item", tooltip = "Marks an ingredient this toon keeps with the icon of the profession it is kept for, where it would otherwise have no icon. Where recipes of more than one profession take it, the icon is of the profession with the most recipes that do. An icon for a quest comes first, and so does the auction icon where you have that on every trade good.", configSection = "Icon", configValue = "ShowKeptIngredients" })
-    self:AddCheckbox({ key = "showIngredientKeptFor", text = "The recipe it is kept for in its tooltip", tooltip = "Adds a row to the ingredient's tooltip for each profession it is kept for: a recipe's name behind the profession's icon, and how many more of that profession's recipes take it. It says \"not learned\" where the recipe is one this toon has yet to learn.", configSection = "Tooltip", configValue = "ShowIngredientKeptFor" })
-
-    self:AddSection("The recipes each toon keeps materials for")
-    self:AddLabel("Choose per profession. On that toon, an ingredient of a recipe it keeps materials for gets no sell or auction icon. On your other toons, the same ingredient gets the mail icon.")
-    self:AddLabel("|cffffd100Leveling, then its best:|r while the profession can still gain skill, every recipe that would give a point, learned or not. At its highest rank no recipe gives one, so it keeps materials for the recipes it knows that are not gray. A toon that has yet to train its next rank counts as still leveling.")
-    self:AddLabel("|cffffd100Leveling, then its favorites:|r the same while the profession can still gain skill. At its highest rank it keeps materials only for the recipes you marked as a favorite.")
-    self:AddLabel("|cffffd100Every recipe it knows:|r the gray ones too.  |cffffd100Every recipe, known or not:|r the whole list of the profession.")
-    self:AddLabel("|cffffd100Only its favorites:|r nothing but the recipes you marked as a favorite, whatever the rank: right-click a recipe in the profession window and choose Set Favorite, on the toon itself. A favorite is kept with every other choice as well, so favorites are how you add a recipe to any of them.")
-    self:AddLabel("|cffffd100Nothing:|r for a profession the toon is not working on. It counts for nothing, on the toon itself and for every other toon: a recipe it could learn has no star on it either, and gets the mail icon where another of your toons can learn it, the sell or auction icon where none can.")
-    self:AddLabel("With any choice but Nothing, a recipe the toon knows that makes an ingredient of a kept recipe is kept too: the bolt keeps the cloth.")
-    self:AddLabel("Forget removes a toon from this list, for one you deleted or no longer play. A toon is listed once it has been played with this addon, and its professions and ranks are those of its last session.")
+    -- is a long list, and a switch below it is not found. One row: they are looked at once.
+    self:AddCheckboxRow("Kept ingredients show:", {
+        { key = "showKeptIngredients", text = "Their profession's icon", tooltip = "On the toon you are playing, an ingredient it keeps for a recipe has the icon of the profession it is kept for, where it would otherwise have no icon.\n\nWhere recipes of more than one profession take it, the profession with the most. A quest's icon comes first, and so does the auction icon where you have that on every trade good.", configSection = "Icon", configValue = "ShowKeptIngredients" },
+        { key = "showIngredientKeptFor", text = "Their recipe in the tooltip", tooltip = "A row in the ingredient's tooltip for each profession it is kept for: the profession's icon, a recipe's name, and how many more of that profession's recipes take it. \"Not learned\" where the toon has yet to learn the recipe.", configSection = "Tooltip", configValue = "ShowIngredientKeptFor" },
+    }, { leadWidth = 140 })
 
     -- The default is the player's taste and not a toon's, so it is a setting like any other;
     -- CaerdonToons reads it and asks for the refresh, since the other toons' recipes are
     -- judged by it too.
     local list
     self:AddDropdown({ key = "toonsDefaultMode", text = "Default for every profession:",
+        tooltip = "Every profession follows this until you choose something for it in the list. Changing it changes all of those at once, on every toon.\n\nPoint at a choice to see what it keeps.",
         configSection = "Toons", configValue = "DefaultMode", width = 210,
         onChange = function()
             CaerdonToons:OnDefaultModeChanged()
@@ -145,16 +147,18 @@ function CaerdonWardrobeConfigToons:Register()
             list.caerdonRefresh()
             self:UpdateHeight()
         end }, DefaultChoices())
-    self:AddLabel("Every profession follows this until you choose something for it below. Changing it changes all of those at once, on every toon.")
 
     list = self:AddBlockList({
         key = "toonList",
         width = 250,
-        empty = "No toon has been recorded on this realm yet.",
+        icons = true,
+        empty = "No toon has been recorded on this realm yet. A toon is listed once it has been played with this addon.",
         blocks = function()
             local blocks = {}
             for _, toon in ipairs(CaerdonToons:GetToons()) do
-                local block = { title = toon.name .. (toon.isPlayer and "  (this toon)" or ""), toon = toon, rows = {} }
+                local block = { title = toon.name .. (toon.isPlayer and "  (this toon)" or ""), toon = toon, rows = {},
+                    -- The played toon's are read as the page shows.
+                    tooltip = not toon.isPlayer and "Its professions and ranks as of its last session." or nil }
                 for _, profession in ipairs(toon.professions) do
                     block.rows[#block.rows + 1] = {
                         text = profession.rank and string.format("%s (%d)", profession.name, profession.rank) or profession.name,
@@ -162,6 +166,10 @@ function CaerdonWardrobeConfigToons:Register()
                         title = profession.choice and (MODE_TITLES[profession.choice] or profession.choice) or DefaultTitle(),
                         note = FavoritesNote(toon, profession),
                         profession = profession,
+                        -- The profession's picture before its name: the one an ingredient
+                        -- kept for it has on its slot and in its tooltip.
+                        icon = profession.icon,
+                        art = NS.IconThemes and NS.IconThemes:GetProfessionArt(profession.skillLine) or nil,
                     }
                 end
                 if #block.rows == 0 then

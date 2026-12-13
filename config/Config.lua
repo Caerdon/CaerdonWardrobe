@@ -275,6 +275,9 @@ function CaerdonWardrobeConfigMixin:OnEvent(event, ...)
         if CaerdonWardrobeConfig.Mail.AutoSend == nil then
             CaerdonWardrobeConfig.Mail.AutoSend = NS:GetDefaultConfig().Mail.AutoSend
         end
+        if CaerdonWardrobeConfig.Icon.Theme == nil then
+            CaerdonWardrobeConfig.Icon.Theme = NS:GetDefaultConfig().Icon.Theme
+        end
         if CaerdonWardrobeConfig.Icon.ShowUpgradeLevelDelta == nil then
             CaerdonWardrobeConfig.Icon.ShowUpgradeLevelDelta = NS:GetDefaultConfig().Icon.ShowUpgradeLevelDelta
         end
@@ -563,6 +566,9 @@ function NS:GetDefaultConfig()
         },
 
         Icon = {
+            -- Which pictures the icons are (CaerdonIconThemes.lua): "classic" is the game's
+            -- own art.
+            Theme = "classic",
             EnableAnimation = true,
             Position = "TOPLEFT",
             -- Size in percent of each window's own icon size, and a nudge to the right / upwards in

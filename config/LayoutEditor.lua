@@ -231,7 +231,7 @@ local function DrawSample(button, sample)
     local locationInfo = { locationKey = "layout-sample" }
     CaerdonWardrobe:SetupCaerdonButton(button, sampleItem, feature, locationInfo, options)
     CaerdonWardrobe:SetItemButtonStatus(button, sampleItem, feature, locationInfo, options, sample.status,
-        sample.binding, sample.transmogInfo)
+        sample.binding, sample.transmogInfo, nil, nil, sample.keptIcon, sample.keptLine)
     CaerdonWardrobe:SetItemButtonBindType(button, sampleItem, feature, locationInfo, options, sample.status,
         sample.binding)
 end
@@ -390,6 +390,28 @@ function Editor:CreateSampleStrip(parent, opts)
         LayOutStrip(strip, EnabledParts())
     end
     return strip.frame, height, strip
+end
+
+-- A row of true-size slots that each show one status's icon and nothing else: what the icons
+-- look like, for the settings' choice of a theme. They are drawn with the examples above
+-- (RedrawSamples), by the same code a bag slot is. Returns its frame and its height.
+local GALLERY_PITCH = 46
+local GALLERY_ITEMS = { ICON_SHIRT, ICON_SWORD, ICON_BOOTS, ICON_CLOTH, ICON_PANTS }
+function Editor:CreateIconGallery(parent, statuses)
+    local frame = CreateFrame("Frame", nil, parent)
+    frame:SetSize(#statuses * GALLERY_PITCH, SLOT_SIZE + 12)
+    for index, status in ipairs(statuses) do
+        local button = self:CreateSampleButton(frame)
+        button:SetPoint("TOPLEFT", frame, "TOPLEFT", 6 + (index - 1) * GALLERY_PITCH, -8)
+        local sample = { name = status, icon = GALLERY_ITEMS[(index - 1) % #GALLERY_ITEMS + 1], status = status,
+            has = { icon = true }, visible = true }
+        if status == "ingredient" then
+            -- An ingredient has its profession's icon: cloth, kept for a recipe of Tailoring.
+            sample.icon, sample.keptIcon, sample.keptLine = ICON_CLOTH, "Interface\\Icons\\Trade_Tailoring", 197
+        end
+        self:SetSample(button, sample)
+    end
+    return frame, SLOT_SIZE + 12
 end
 
 -- Draws every sample again, as the settings stand now. Safe to call at any time: before the

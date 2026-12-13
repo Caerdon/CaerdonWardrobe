@@ -18,6 +18,12 @@ local function IsHousingDataPending(flags)
 end
 
 -- Expose a narrow test hook so we can assert the pending gate without live API calls.
+-- Whether the client has housing at all, for who shows something about it (a settings page).
+-- WoW Forever has the catalog's namespace and the item class's number, and no housing.
+CaerdonHousingMixin.IsSupported = function()
+    return hasHousingSupport and C_HousingCatalog ~= nil
+end
+
 CaerdonHousingMixin.DebugIsHousingDataPending = function(flags)
     return IsHousingDataPending(flags)
 end

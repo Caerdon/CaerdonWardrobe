@@ -7,6 +7,12 @@ local L = NS.L
 -- only gets a checkbox where the choice is real: the icon can occur there and someone could
 -- reasonably not want it.
 --
+-- A block says what its icon means in one line. The forms an icon has are shown as pictures
+-- with a few words each (AddLegend), never described: what is said of a colour or a shape is
+-- true of one icon theme and not of the next. What there is to know beyond that is hover
+-- text: on the block's icon and name, on a legend's entry, on an option, and on a line that
+-- ends in (?). The icons with no options of their own are a legend at the page's end.
+--
 -- A line the addon adds to an item's tooltip explains one of these icons, and its switch is in
 -- that icon's block: someone who sees the line and wants it gone looks beside the icon's own
 -- switches (seen: the upgrade arrow and the level gain were switched off in search of it).
@@ -18,12 +24,84 @@ local CIRCLE = {
     coords = { (512 - 46 - 31) / 512, (512 - 31) / 512, 5 / 512, (5 + 46) / 512 },
     color = { 0, 1, 1 }
 }
--- The green variants of the star and the question mark, to use inside a sentence.
-local GREEN_STAR = "|TInterface\\Store\\category-icon-featured:14:14:0:0:64:64:16:48:16:48:102:255:0|t"
-local GREEN_OTHER = "|TInterface\\Store\\category-icon-placeholder:14:14:0:0:64:64:16:48:16:48:102:255:0|t"
--- The two marks of a piece kept for a look it would gain, as they are drawn on a button.
-local CATALYST_MARK = "|A:CreationCatalyst-32x32:14:14|a"
-local VENDOR_MARK = "|A:Crosshair_Reforge_32:14:14|a"
+-- The icons as the page shows them (CreateIcon in ConfigPanel.lua): the game's art for
+-- Classic, as CaerdonWardrobe.lua's STATUS_ICONS draws each, and `art`, the picture's name
+-- in an icon theme.
+local PLUS_GREEN = { 0.4, 1, 0 }
+local PLAIN_RING = { texture = CIRCLE.texture, coords = CIRCLE.coords }
+local function StoreIcon(art, name, color)
+    return { art = art, texture = "Interface\\Store\\category-icon-" .. name, coords = STORE_ICON_COORDS, color = color }
+end
+local function Arrow(art, color)
+    return { art = art, texture = "Interface\\Buttons\\JumpUpArrow", coords = ARROW_COORDS, color = color, inset = 4,
+        background = CIRCLE }
+end
+local ICONS = {
+    own = StoreIcon("own", "featured"),
+    ownPlus = StoreIcon("ownPlus", "featured", PLUS_GREEN),
+    other = StoreIcon("other", "placeholder"),
+    otherPlus = StoreIcon("otherPlus", "placeholder", PLUS_GREEN),
+    -- A look to learn on a piece of another loot spec, as a window that offers items draws
+    -- it (FeatureMixin.lua's status rules).
+    otherSpec = { art = "otherSpec", texture = "Interface\\COMMON\\icon-noloot" },
+    otherSpecPlus = { art = "otherSpecPlus", texture = "Interface\\COMMON\\icon-noloot", color = PLUS_GREEN },
+    -- An owned housing item: in Classic the item's own picture from the housing catalogue,
+    -- and the star where it has none, which is what stands here.
+    housing = StoreIcon("housing", "featured"),
+    otherPlusNoLoot = { art = "otherPlusNoLoot", texture = "Interface\\Buttons\\UI-GroupLoot-Pass-Up", color = { 1, 1, 0 },
+        background = { texture = CIRCLE.texture, coords = CIRCLE.coords, color = PLUS_GREEN } },
+    otherNoLoot = { art = "otherNoLoot", texture = "Interface\\Buttons\\UI-GroupLoot-Pass-Up", color = { 1, 1, 0 },
+        background = PLAIN_RING },
+    lowSkill = { art = "lowSkill", texture = "Interface\\WorldMap\\Gear_64Grey", coords = { 6 / 64, 58 / 64, 6 / 64, 58 / 64 } },
+    catalyst = { art = "transformCatalyst", atlas = "CreationCatalyst-32x32", texture = "Interface\\Buttons\\UI-RefreshButton" },
+    upgradeVendor = { art = "transformUpgrade", atlas = "Crosshair_Reforge_32", texture = "Interface\\Icons\\Trade_BlackSmithing" },
+    upgrade = Arrow("upgrade", { 0.4, 1, 0.2 }),
+    upgradePawn = Arrow("upgradePawn", { 1, 1, 0 }),
+    upgradeOtherSpec = Arrow("upgradeOtherSpec", { 1, 0.35, 0.35 }),
+    equal = { art = "equal", texture = "Interface\\PaperDollInfoFrame\\StatSortArrows", coords = { 0.08, 0.92, 0.08, 0.92 },
+        color = { 1, 0.95, 0.75 }, inset = 6,
+        background = { texture = CIRCLE.texture, coords = CIRCLE.coords, color = { 0.85, 0.85, 0.85 } } },
+    gearSet = StoreIcon("gearSet", "clothes"),
+    quest = { art = "quest", texture = "Interface\\MINIMAP\\MapQuestHub_Icon32", coords = ARROW_COORDS },
+    send = { art = "send", atlas = "ui-hud-minimap-mail-up", texture = "Interface\\MailFrame\\Mail-Icon" },
+    sellable = StoreIcon("sellable", "bag"),
+    auction = { art = "auction", atlas = "Auctioneer", texture = "Interface\\MoneyFrame\\UI-GoldIcon", goldRing = 0.86 },
+    openable = StoreIcon("openable", "free"),
+    locked = StoreIcon("locked", "key"),
+    readable = StoreIcon("readable", "services"),
+    refundable = { art = "refundable", texture = "Interface\\COMMON\\mini-hourglass" },
+    canCombine = { art = "canCombine", texture = "Interface\\Store\\ServicesAtlas",
+        coords = { 91 / 1024, (91 + 30) / 1024, 987 / 1024, (987 + 30) / 1024 } },
+    readyToCombine = { art = "readyToCombine", texture = "Interface\\Animations\\PowerSwirlAnimation",
+        coords = { 305 / 512, (305 + 116) / 512, 141 / 512, (141 + 116) / 512 }, color = { 0.31, 0.98, 0.31 }, inset = 4,
+        background = { texture = CIRCLE.texture, coords = CIRCLE.coords, color = { 0.31, 0.98, 0.31 } } },
+    waiting = { art = "waiting", texture = "Interface\\Common\\StreamCircle", coords = STORE_ICON_COORDS },
+}
+-- An icon with a few words beside it, for a legend. Every entry says on hover what it stands
+-- for.
+--   mark    another icon small on its corner
+--   needs   what the addon needs to draw this form at all (the panel's GetUnmetNeed: options'
+--           keys, functions). Without it the entry is gray, and its hover text says why.
+local function Entry(icon, text, tooltip, mark, needs)
+    local entry = {}
+    for key, value in pairs(ICONS[icon]) do
+        entry[key] = value
+    end
+    entry.text, entry.tooltip, entry.mark, entry.needs = text, tooltip, mark and ICONS[mark] or nil, needs
+    return entry
+end
+
+-- Needs that are no option of this page's.
+local function NeedsPawn()
+    return PawnShouldItemLinkHaveUpgradeArrowUnbudgeted ~= nil, "It needs the Pawn addon."
+end
+local function NeedsNeutralSameLevel()
+    return CaerdonWardrobeConfig.Icon.SameLevelBehavior == "neutral",
+        "\"Same item level as equipped\" is not set to \"Neutral Balance\"."
+end
+local function NeedsWeaponMark()
+    return CaerdonWardrobeConfig.Icon.WeaponToTrain == "mark", "\"Such a weapon\" is not set to \"Mark it with this icon\"."
+end
 
 -- Windows that load on demand are missing on some clients (the dungeon journal on WoW Forever).
 -- The guild bank exists on every client this addon supports, so it tells whether the answers
@@ -69,7 +147,7 @@ end
 
 -- What the toon keeps beside what it wears, one list in the upgrade block under "Also for gear
 -- I am not wearing": a row per gear set, then (on a client with specs) one per spec of its
--- class that no gear set speaks for. A row has a switch (its upgrades are shown, in red, while
+-- class that no gear set speaks for. A row has a switch (its upgrades are shown, with the arrow of another spec or gear set, while
 -- something else is worn) and, for a gear set, the Pawn scale the set is scored on. Both
 -- clients have gear sets, and neither lets a set say which weights it is for. Which gear a
 -- toon keeps and which specs it plays are facts about the toon, so all of it is kept per
@@ -98,11 +176,11 @@ local function OtherSpecTooltip(specName, wanted, reason)
 end
 
 -- The switch of a gear set that has a scale of its own and no spec, and of one with neither.
-local SET_TOOLTIP = "Show upgrades for this gear set, in red, while you wear another.\n\nKept for this character only."
+local SET_TOOLTIP = "Show upgrades for this gear set while you wear another, with the arrow for another spec or gear set.\n\nKept for this character only."
 local NO_SCALE_TOOLTIP = "This gear set is not scored on its own. Choose a Pawn scale for it first."
 
 local TIED_TOOLTIP = "While you wear this gear set, upgrades are scored on this scale, whether Pawn shows it or not. " ..
-    "While you wear another, an upgrade for this set gets the red arrow (with the set ticked, and \"Also for gear I am not wearing\" on)." ..
+    "While you wear another, an upgrade for this set gets the arrow for another spec or gear set (with the set ticked, and \"Also for gear I am not wearing\" on)." ..
     "\n\nKept for this character only."
 
 -- What a set nobody tied goes by: the dropdown's first entry, and its tooltip.
@@ -303,15 +381,19 @@ function CaerdonWardrobeConfigIcons:Register()
     self:Init()
 
     self:AddTitle("Icons",
-        "What each icon means, where it shows, and the rules behind it. Hover over an option for details.")
+        "What each icon means and where it shows. Point at an icon, an option or a (?) for more.")
 
     ---------------------------------------------------------------------------------------------
     self:AddIconHeader({
         title = "Learnable by this toon",
-        description = "An appearance, recipe, pet, mount or toy this toon can learn. " ..
-            GREEN_STAR .. " Green: a look you already have from another item, or an ensemble with only a few pieces for this toon.",
+        art = "own",
+        description = "A look, recipe, pet, mount or toy this toon can learn.",
         texture = "Interface\\Store\\category-icon-featured",
         coords = STORE_ICON_COORDS
+    })
+    self:AddLegend({
+        Entry("ownPlus", "Known look, new source", "You already have this appearance, but not from this item: learning it adds the item as one more source of the look. Shown where \"Also items that share a look I already have\" below is on.\n\nAn ensemble with only a few pieces for this toon has this form too, whatever that option says.", nil, { "sameLookDifferentItem" }),
+        Entry("own", "Starts a quest", "An item that starts a quest you have not taken yet is one to use: this icon, with the quest icon small on it. While the quest is above your level it is the \"Learnable later\" icon. Once the quest is in your log the item has the quest icon.", "quest", { "showQuestItems" }),
     })
     self:AddLabel("Show in:")
     self:AddCheckboxGrid({
@@ -320,18 +402,19 @@ function CaerdonWardrobeConfigIcons:Register()
         { key = "learnableInMerchant", text = "Vendor", tooltip = "Show the icon on items a vendor sells. An item you already carry a copy of is not marked.", configSection = "Icon", configSubsection = "ShowLearnable", configValue = "Merchant" },
         { key = "learnableInAuction", text = "Auction house", tooltip = "Show the icon on auction house listings. The list of auctions has a narrow column for this addon's icons while any of them is switched on for the auction house.", configSection = "Icon", configSubsection = "ShowLearnable", configValue = "Auction" },
     })
-    self:AddLabel("Always shown everywhere else: loot, rolls, mail, quest rewards and the like.")
-    local sameLook = self:AddCheckbox({ key = "sameLookDifferentItem", text = "Also items that share a look I already have (green star)", tooltip = "Marks every item that gives an appearance you already know from a different item, for collecting each source of a look. These get the green star.", configSection = "Icon", configSubsection = "ShowLearnable", configValue = "SameLookDifferentItem" })
+    self:AddLabel("Always shown in loot, rolls, mail and quest rewards.")
+    local sameLook = self:AddCheckbox({ key = "sameLookDifferentItem", text = "Also items that share a look I already have", tooltip = "Marks every item that gives an appearance you already know from a different item, for collecting each source of a look. These get the icon's second form, shown above.", configSection = "Icon", configSubsection = "ShowLearnable", configValue = "SameLookDifferentItem" })
     self:AddCheckbox({ key = "sameLookDifferentLevel", text = "Including when a lower-level toon could use this one", tooltip = "Also marks an item whose look you know when its level requirement is lower than the item you learned it from, so a lower-level toon could use it for transmog.", configSection = "Icon", configSubsection = "ShowLearnable", configValue = "SameLookDifferentLevel" },
         { indent = 1, dependsOn = sameLook })
-    self:AddCheckbox({ key = "showBagUpgrades", text = "Bags for an empty bag slot, or bigger than one I have equipped or in the bank", tooltip = "Marks a bag that fits one of your bag slots when that slot is empty or holds a bag it improves on: a smaller bag of the same kind, a profession bag no bigger than an ordinary bag, or a profession bag smaller than a reagent bag. A profession bag is only marked for an empty slot when you have a profession that uses it, a quiver or ammo pouch when you have a bow, crossbow or gun equipped. Quivers are only compared with their own kind. Where the bank has bag slots of its own, an ordinary bag is marked for those as well: for a slot you bought there that is empty or holds a smaller bag.", configSection = "Icon", configValue = "ShowBagUpgrades" })
+    self:AddCheckbox({ key = "showBagUpgrades", text = "Bags that fill or improve one of my bag slots", tooltip = "Marks a bag that fits one of your bag slots when that slot is empty or holds a bag it improves on: a smaller bag of the same kind, a profession bag no bigger than an ordinary bag, or a profession bag smaller than a reagent bag. A profession bag is only marked for an empty slot when you have a profession that uses it, a quiver or ammo pouch when you have a bow, crossbow or gun equipped. Quivers are only compared with their own kind. Where the bank has bag slots of its own, an ordinary bag is marked for those as well: for a slot you bought there that is empty or holds a smaller bag.", configSection = "Icon", configValue = "ShowBagUpgrades" })
 
     ---------------------------------------------------------------------------------------------
     -- The star's stand-in. No switch: it is shown where the star is.
     self:AddIconHeader({
         title = "Learnable later",
-        description = "Something this toon can learn, but not yet: it asks for a level or a skill the toon does not have. " ..
-            "It stands in for the star until then, green where the star would be, and is shown wherever the star above is.",
+        art = "lowSkill",
+        description = "Learnable once this toon has the level or the skill it asks for. Shown wherever the icon above is.",
+        tooltip = "It stands in for \"Learnable by this toon\" until the toon has the level or the skill, in that icon's second form where the look is known from another item. On gear it also stands for an upgrade the toon is not yet of the level for.",
         texture = "Interface\\WorldMap\\Gear_64Grey",
         coords = { 6 / 64, 58 / 64, 6 / 64, 58 / 64 }
     })
@@ -339,12 +422,16 @@ function CaerdonWardrobeConfigIcons:Register()
     ---------------------------------------------------------------------------------------------
     self:AddIconHeader({
         title = "A look to gain later",
-        description = "You know this piece's look, but upgraded or converted at the Catalyst it would have one you do not. " ..
-            "A small mark to keep it by; it is not offered for sale. " ..
-            CATALYST_MARK .. " Take it to the Catalyst. " .. VENDOR_MARK .. " Raise it at the item upgrade vendor. " ..
-            "Both: the vendor's mark with a small Catalyst's mark on it.",
+        art = "transformCatalyst",
+        description = "A piece whose look you know that would gain one you do not. Kept, never offered for sale.",
+        needs = { "showLooksAfterChange" },
         atlas = "CreationCatalyst-32x32",
         texture = "Interface\\Buttons\\UI-RefreshButton"
+    })
+    self:AddLegend({
+        Entry("catalyst", "Convert it at the Catalyst", "Converted at the Catalyst the piece has a look you have not learned.", nil, { "showLooksAfterChange" }),
+        Entry("upgradeVendor", "Raise it at the upgrade vendor", "Raised on its upgrade track the piece has a look you have not learned.", nil, { "showLooksAfterChange" }),
+        Entry("upgradeVendor", "Both", "Where both have a part: the upgrade vendor's mark with the Catalyst's small on it.", "catalyst", { "showLooksAfterChange" }),
     })
     self:AddCheckbox({ key = "showLooksAfterChange", text = "Mark gear that can become a look I do not have", tooltip = "Marks a piece of this season's gear whose own look you know when raising it on its upgrade track, or converting it at the Catalyst, would give a look you have not learned. The icon says where to take it: the Catalyst's mark, or the upgrade vendor's for a piece that has to be raised. The vendor's mark with a small Catalyst's mark on it means both have a part. An upgrade keeps its arrow, and shows the mark where the arrow is switched off. Not shown on a gear set's piece. Shown wherever the learnable icon is. With this off such a piece is judged like any other whose look you know, so it can get the sellable or auction icon.", configSection = "Icon", configValue = "ShowLooksAfterChange" })
 
@@ -353,11 +440,10 @@ function CaerdonWardrobeConfigIcons:Register()
     if CaerdonWeaponSkills:IsAvailable() then
         self:AddIconHeader({
             title = "A weapon to train with",
-            description = "The weapon to train a weapon skill with that is not at its cap yet: the best one of that skill " ..
-                "in your bags and your bank, while you wear no weapon of the skill. It is not marked for sale; " ..
-                "other weapons of the skill are judged as before. An upgrade, a look to learn and a weapon in a gear set " ..
-                "keep their own icon. The bank counts as it was when you last had it open. " ..
-                "It is gone once the skill is at its cap. Shown wherever the sellable icon is.",
+            art = "train",
+            needs = { NeedsWeaponMark },
+            description = "The best weapon you have for a weapon skill you still have to train and wear no weapon of. Kept, never offered for sale.",
+            tooltip = "The best weapon of the skill in your bags and your bank, while the skill is not at its cap and you wear no weapon of it. Other weapons of the skill are judged as before. An upgrade, a look to learn and a weapon in a gear set keep their own icon. The bank counts as it was when you last had it open. Shown wherever the sellable icon is.",
             atlas = "UI-HUD-UnitFrame-Player-CombatIcon",
             texture = "Interface\\CharacterFrame\\UI-StateIcon",
             coords = { 0.5, 1, 0, 0.484375 },
@@ -374,11 +460,41 @@ function CaerdonWardrobeConfigIcons:Register()
     ---------------------------------------------------------------------------------------------
     self:AddIconHeader({
         title = "Learning for another toon",
-        description = "This toon cannot use it, but it can still be learned for your collection or by another toon. " ..
-            GREEN_OTHER .. " Green: one of your toons already has it.",
+        art = "other",
+        description = "This toon cannot use it, but your collection or another toon can learn it.",
         texture = "Interface\\Store\\category-icon-placeholder",
         coords = STORE_ICON_COORDS
     })
+    -- The two icons of a window that offers what the toon does not hold. Where they show is
+    -- said by the windows this client has: WoW Forever has no dungeon journal, and no loot
+    -- specialization, so nothing there is ever another loot spec's.
+    local hasJournal = IsWindowAddOnAvailable("Blizzard_EncounterJournal")
+    local hasOrders = IsWindowAddOnAvailable("Blizzard_ProfessionsCustomerOrders")
+    local offers = { "what a vendor sells" }
+    if hasJournal then
+        offers[#offers + 1] = "the dungeon journal's loot"
+    end
+    if hasOrders then
+        offers[#offers + 1] = "crafting orders"
+    end
+    local offered = #offers > 1 and (table.concat(offers, ", ", 1, #offers - 1) .. " and " .. offers[#offers]) or offers[1]
+    local otherToonLegend = {
+        Entry("otherPlus", "Known look, new source", "One of your toons has this appearance, but not from this item: learning it adds the item as one more source of the look. Shown where \"Also items that share a look I already have\" under \"Learnable by this toon\" is on.", nil, { "sameLookDifferentItem" }),
+        Entry("otherNoLoot", "Not from here", "Something to learn for your collection, but not by this toon: what is left to learn needs another class, race or faction, so it takes another of your toons.\n\nShown on " .. offered .. ", in place of this block's icon." ..
+            (hasJournal and " In the dungeon journal also on a piece that binds when picked up: this toon could loot it, but neither learn its look nor hand it on." or "") ..
+            "\n\nAn ensemble has it wherever it is, once every look left in it is out of this toon's reach."),
+        Entry("otherPlusNoLoot", "Not from here, known look", "One of your toons already has this look from another item. This piece would add one more source of it, but not through this toon: learning it from this piece needs another class, race or faction, so it takes another of your toons.\n\nShown on " .. offered .. ", where a piece whose look is new to you has \"Not from here\"."),
+    }
+    if hasJournal then
+        otherToonLegend[#otherToonLegend + 1] = Entry("otherSpec", "Not for your loot spec",
+            "A look this toon can learn, on a piece that is not for its loot specialization: in a dungeon or a raid it drops for you only with your loot spec set to one the piece is for.\n\nShown in the dungeon journal" ..
+            (hasOrders and " and in crafting orders" or "") .. ", in place of \"Learnable by this toon\".")
+        otherToonLegend[#otherToonLegend + 1] = Entry("otherSpecPlus", "Other loot spec, known look",
+            "One of your toons already has this look from another item, and this toon can learn it from this piece as one more source. The piece is not for this toon's loot specialization: in a dungeon or a raid it drops for you only with your loot spec set to one the piece is for.\n\nShown in the dungeon journal" ..
+            (hasOrders and " and in crafting orders" or "") .. ", where \"Also items that share a look I already have\" under \"Learnable by this toon\" is on.",
+            nil, { "sameLookDifferentItem" })
+    end
+    self:AddLegend(otherToonLegend)
     local otherToonWindows = {}
     for _, window in ipairs(OTHER_TOON_WINDOWS) do
         if not window.addOn or IsWindowAddOnAvailable(window.addOn) then
@@ -399,7 +515,9 @@ function CaerdonWardrobeConfigIcons:Register()
     self:AddAnchor("send")
     self:AddIconHeader({
         title = "For another toon to use",
-        description = "Something another of your toons on this realm has a use for and this one does not: mail it. Hover over it for the toon's name. Shown in the windows chosen above for \"Learning for another toon\". For a recipe or an ingredient the other toon has to have opened its profession window once, so that its recipes are recorded. For a spell book or a rune it has to have been played once since any of your toons first came across the item. For a quest item of a faction this toon has set to Inactive it has to have been played once since its reputation is recorded (from this version on).",
+        art = "send",
+        description = "Another of your toons on this realm has a use for it and this one does not: mail it. Its tooltip names the toon.",
+        tooltip = "Shown in the windows chosen above for \"Learning for another toon\".\n\nWhat the other toon must have done first: for a recipe or an ingredient, opened its profession window once, so that its recipes are recorded. For a spell book or a rune, been played once since any of your toons first came across the item. For a quest item of a faction this toon has set to Inactive, been played once since its reputation is recorded.",
         atlas = "ui-hud-minimap-mail-up",
         texture = "Interface\\MailFrame\\Mail-Icon"
     })
@@ -411,8 +529,8 @@ function CaerdonWardrobeConfigIcons:Register()
     self:AddCheckbox({ key = "showRecipesForOtherToons", text = "Recipes, spell books and runes they have not learned", tooltip = "Marks a recipe this toon already knows or cannot learn when another of your toons on this realm has the profession and has not learned it. Marks a spell book or a rune this toon cannot learn or has learned when another of your toons can learn it, now or at a later level, and has no copy in its bags or its mailbox and none on its way. With this off, other toons are ignored: a recipe this toon knows and a rune of another class show as sellable.", configSection = "Icon", configValue = "ShowRecipesForOtherToons" })
     self:AddCheckbox({ key = "showIngredientsForOtherToons", text = "Ingredients this toon has no use for", tooltip = "Marks an ingredient that a recipe of another of your toons takes, when this toon keeps it for no recipe of its own. Which recipes a toon keeps materials for is chosen per profession on the Toons page. Never on something soulbound, something a quest of this toon's takes, or food kept for a hunter's pet.", configSection = "Icon", configValue = "ShowIngredientsForOtherToons" })
     self:AddCheckbox({ key = "showQuestItemsForOtherToons", text = "Quest items of a faction this toon is not working on", tooltip = "Marks a quest item whose only quests left are turn-ins for the reputation of factions this toon has moved to Inactive, when another of your toons on this realm is still working on one of those factions: it has met the faction and has not set it to Inactive, and it stands where the quest is still offered. A toon below the level the quest asks for counts too, as one it is for later. Never on something soulbound. With this off such an item shows as sellable.", configSection = "Icon", configValue = "ShowQuestItemsForOtherToons" })
-    self:AddLabel("Which of your toons count, and which of a toon's professions, is on the Toons page: a profession a toon is not working on can be set aside there, and a toon you deleted removed.")
-    self:AddLabel("Your own rule for an item (Items page) comes before all of this.")
+    self:AddLabel("Which toons and professions count: the Toons page. Your own rule for an item: the Items page.",
+        { tooltip = "On the Toons page a profession a toon is not working on can be set aside, and a toon you deleted removed. A rule of your own for an item (keep it, sell it, mail it to one toon) comes before everything here." })
     -- The tooltip lines that name the toon the mail icon is for.
     local showLearners = self:AddCheckbox({ key = "showRecipeLearners", text = "Name the toons something is for in its tooltip", tooltip = "Adds a row for each of your other toons on this realm to the tooltip of a recipe that toon has the profession for and has not learned, of a spell book or a rune it can learn, now or at a later level, of an ingredient this toon has no use for and its recipes take, and of a quest item it would still hand in for a faction this toon is not working on. Also says when this toon already has a copy of something it could learn, which is why a second copy has no icon.", configSection = "Tooltip", configValue = "ShowRecipeLearners" })
     self:AddCheckbox({ key = "showToonsWithCopy", text = "Also the toons that already have a copy", tooltip = "Adds a row for each toon that could learn the recipe, book or rune and already has one, in its bags, bank or mailbox or on its way there. Those toons are why an item has no mail icon, or is not for them, so the rows are only of use to see what the icon went by.", configSection = "Tooltip", configValue = "ShowToonsWithCopy" }, { indent = 1, dependsOn = showLearners })
@@ -420,12 +538,22 @@ function CaerdonWardrobeConfigIcons:Register()
     ---------------------------------------------------------------------------------------------
     self:AddIconHeader({
         title = "Upgrade",
-        description = "Gear better than what is equipped. Yellow: Pawn says so. Green: higher item level. Red: for another spec or gear set. A grey gear in its place: not until you reach its level. On an item that also has a look to learn, the arrow sits on that icon as a small badge.",
+        art = "upgrade",
+        description = "Gear better than what is equipped.",
+        needs = { "showUpgradeIcon" },
         texture = "Interface\\Buttons\\JumpUpArrow",
         coords = ARROW_COORDS,
         color = { 0.4, 1, 0.2 },
         inset = 4,
         background = CIRCLE
+    })
+    self:AddLegend({
+        Entry("upgrade", "Higher item level", "Its item level is higher than that of what you have equipped in its slot. Without Pawn this is what every arrow goes by. With Pawn it is for gear Pawn has no verdict on, where \"Also higher item level gear\" below is on.", nil, { "showUpgradeIcon", "showItemLevelUpgrades" }),
+        Entry("upgradePawn", "Pawn says so", "The Pawn addon rates the piece an upgrade over what you have equipped, by the stat weights of your scale.", nil, { "showUpgradeIcon", NeedsPawn }),
+        Entry("upgradeOtherSpec", "Another spec or gear set", "An upgrade for a gear set you are not wearing or for another of your specializations. Shown with \"Also for gear I am not wearing\" below.", nil, { "showUpgradeIcon", "showOtherSpecUpgrades" }),
+        Entry("lowSkill", "Not until its level", "An upgrade the toon is not yet of the level to wear.", nil, { "showUpgradeIcon" }),
+        Entry("own", "Also a look to learn", "On an item that has a look to learn as well, the arrow is small on that icon.", "upgrade", { "showUpgradeIcon" }),
+        Entry("equal", "Same item level", "A piece of the item level you have equipped. Shown where \"Same item level as equipped\" below is set to the neutral icon.", nil, { NeedsNeutralSameLevel }),
     })
     local showUpgrade = self:AddCheckbox({ key = "showUpgradeIcon", text = "Show the upgrade arrow", tooltip = "Shows the arrow when Pawn calls an item an upgrade or, without a Pawn verdict, when its item level is higher than what is equipped.", configSection = "Icon", configValue = "ShowUpgradeIcon" })
     self:AddCheckbox({ key = "showUpgradeInBankAndBags", text = "In bags and bank", tooltip = "Show the arrow on items in your bags and bank. Everywhere else it follows the option above.", configSection = "Icon", configSubsection = "ShowUpgrades", configValue = "BankAndBags" },
@@ -444,13 +572,13 @@ function CaerdonWardrobeConfigIcons:Register()
         return PawnShouldItemLinkHaveUpgradeArrowUnbudgeted == nil
     end
     local WITHOUT_PAWN = "Without the Pawn addon the arrow always goes by item level."
-    local showItemLevel = self:AddCheckbox({ key = "showItemLevelUpgrades", text = "Also higher item level gear", tooltip = "With Pawn: also shows the arrow, in green, on gear with a higher item level than what is equipped when Pawn has no verdict on it (a trinket, a piece Pawn has no values for, a row of the auction house's list, whose stats the game does not give until it is opened).", forcedTooltip = WITHOUT_PAWN, configSection = "Icon", configValue = "ShowItemLevelUpgrades" },
+    local showItemLevel = self:AddCheckbox({ key = "showItemLevelUpgrades", text = "Also higher item level gear", tooltip = "With Pawn: also shows the arrow, in its form for a higher item level, on gear with a higher item level than what is equipped when Pawn has no verdict on it (a trinket, a piece Pawn has no values for, a row of the auction house's list, whose stats the game does not give until it is opened).", forcedTooltip = WITHOUT_PAWN, configSection = "Icon", configValue = "ShowItemLevelUpgrades" },
         { indent = 1, dependsOn = showUpgrade, forcedOn = WithoutPawn })
     self:AddCheckbox({ key = "itemLevelOverPawn", text = "Even when Pawn rates the equipped piece higher", tooltip = "For when item level is what counts (a gear score to reach, a game mode that goes by item level): a higher item level is then always an upgrade.", forcedTooltip = WITHOUT_PAWN, configSection = "Icon", configValue = "ItemLevelOverPawn" },
         { indent = 2, dependsOn = showItemLevel, forcedOn = WithoutPawn })
     -- What the toon keeps beside what it wears: the switch, and under it the gear sets and
     -- specs it is for (AddLoadoutList).
-    local showOtherSpecs = self:AddCheckbox({ key = "showOtherSpecUpgrades", text = "Also for gear I am not wearing", tooltip = "Shows the arrow, in red, on gear that is an upgrade for a gear set you are not wearing or for another of your specializations: the ones ticked below. With Pawn a piece is scored on the scale of the gear set or spec, against that set's pieces, or against what you are wearing for a spec with no gear set. The gear set of the spec you are playing counts the same way for a slot where you are not wearing its piece.", configSection = "Icon", configValue = "ShowOtherSpecUpgrades" },
+    local showOtherSpecs = self:AddCheckbox({ key = "showOtherSpecUpgrades", text = "Also for gear I am not wearing", tooltip = "Shows the arrow, in its form for another spec or gear set, on gear that is an upgrade for a gear set you are not wearing or for another of your specializations: the ones ticked below. With Pawn a piece is scored on the scale of the gear set or spec, against that set's pieces, or against what you are wearing for a spec with no gear set. The gear set of the spec you are playing counts the same way for a slot where you are not wearing its piece.", configSection = "Icon", configValue = "ShowOtherSpecUpgrades" },
         { indent = 1, dependsOn = showUpgrade })
     self:AddLoadoutList(showOtherSpecs)
     self:AddCheckbox({ key = "showUpgradeLevelDelta", text = "Show the item level gain", tooltip = "Displays the item level difference, such as +5, on an upgrade.", configSection = "Icon", configValue = "ShowUpgradeLevelDelta" })
@@ -481,9 +609,15 @@ function CaerdonWardrobeConfigIcons:Register()
     ---------------------------------------------------------------------------------------------
     self:AddIconHeader({
         title = "Needed for a quest",
+        art = "quest",
         description = "A quest item, or anything a quest will ask you to hand in.",
+        needs = { "showQuestItems" },
         texture = "Interface\\MINIMAP\\MapQuestHub_Icon32",
         coords = ARROW_COORDS
+    })
+    self:AddLegend({
+        Entry("quest", "A quest you can do again", "A quest item that only a quest you can do again still takes, and that has nothing else to it: the quest icon with the sellable or the auction icon small on it.", "sellable", { "showQuestItems" }),
+        Entry("quest", "Can be read", "A copy in your bags that can be read: the quest icon with that icon small on it.", "readable", { "showQuestItems" }),
     })
     local showQuest = self:AddCheckbox({ key = "showQuestItems", text = "Show the quest icon", tooltip = "Marks quest items and items that a quest in your log takes. It comes before the learnable icons, because the item has to be in your bags when you hand the quest in. One switch for every window.", configSection = "Icon", configValue = "ShowQuestItems" })
     local showUpcoming = self:AddCheckbox({ key = "showUpcomingQuestItems", text = "Also for quests I have not picked up yet (needs QuestieDB or AllTheThings)", tooltip = "Also marks items that a quest you have not picked up yet will ask for. Uses the data of the QuestieDB or the AllTheThings addon, whichever is installed; without either only the quests in your log are checked.", configSection = "Icon", configValue = "ShowUpcomingQuestItems" },
@@ -497,7 +631,8 @@ function CaerdonWardrobeConfigIcons:Register()
     }, { indent = 2, dependsOn = showUpcoming })
     self:AddCheckbox({ key = "includeTrivialQuests", text = "Also quests that have turned gray for this character", tooltip = "A quest turns gray once it is so far below your level that it gives almost no experience. Quests below your level that are not gray yet always count; this adds the gray ones, for those who do every quest.", configSection = "Icon", configValue = "IncludeTrivialQuests" },
         { indent = 2, dependsOn = showUpcoming })
-    self:AddLabel("Quests below your level count until they turn gray. A later quest of a chain you are on always counts, whatever its level.", { indent = 2 })
+    self:AddLabel("A later quest of a chain you are on always counts.", { indent = 2,
+        tooltip = "Whatever its level. Quests below your level count until they turn gray; the option above adds the gray ones." })
     -- Two switches: the count is a row more, another addon may name the quests already, and the
     -- count alone says how many to keep.
     self:AddCheckbox({ key = "showQuestNames", text = "List the quests in the item's tooltip", tooltip = "Adds a row for each quest to the tooltip of an item a quest takes or starts: the quest's level and name, in the color your quest log gives a quest of that level, and how many of the item it takes. A quest in your log has a question mark in front, one you have not picked up this icon. With more than three quests, the first three. A quest item that keeps this icon for a quest you can do again, an event's quest or one that asks for a reputation has that quest listed too, with the faction it is for and where you stand with it below.", configSection = "Tooltip", configValue = "ShowQuestNames" },
@@ -511,17 +646,20 @@ function CaerdonWardrobeConfigIcons:Register()
     end
     self:AddCheckbox({ key = "showQuestItemsInAuction", text = "Show in the auction house", tooltip = "Also show the icon on auction house listings: an item one of your quests takes is one to buy.", configSection = "Icon", configValue = "ShowQuestItemsInAuction" },
         { indent = 1, dependsOn = showQuest })
-    self:AddLabel("An item that starts a quest you have not taken yet is one to use: it shows the \"Learnable by this toon\" star with this icon small on it, or the \"Learnable later\" gear while the quest is above your level. It has the quest icon once its quest is in your log.", { indent = 1 })
     -- No switch: the choice is made in the game's own window, per character and per faction.
     -- Said here, since an icon that is missing for it has no other explanation on screen.
-    self:AddLabel("A faction you have moved to Inactive in the game's reputation window counts as one this character is not working on. A quest that is only a way to gain that faction's reputation (one offered up to a standing, or one you can do again for it) then gives its items no quest icon" ..
+    self:AddLabel("Factions you set to Inactive in the reputation window do not count.", { indent = 1,
+        tooltip = "A faction you have moved to Inactive in the game's reputation window counts as one this character is not working on. A quest that is only a way to gain that faction's reputation (one offered up to a standing, or one you can do again for it) then gives its items no quest icon" ..
         (CaerdonCrates:IsAvailable() and ", and Waylaid Crates and their goods have none while the faction you hand the crates in for is inactive" or "") ..
-        ". A quest item that no other quest is left for is then marked to sell, or to mail where another of your toons is still working on that faction. Quests you do once and quests in your log are not affected. Make the faction active again to have the icons back.", { indent = 1 })
+        ". A quest item that no other quest is left for is then marked to sell, or to mail where another of your toons is still working on that faction. Quests you do once and quests in your log are not affected. Make the faction active again to have the icons back." })
 
     ---------------------------------------------------------------------------------------------
     self:AddIconHeader({
         title = "Worth auctioning",
-        description = "Sells for enough more on the auction house than at a vendor to be worth the trip. Needs Auctionator or Daylight UI's Auction House for the prices; with both, the one that saw the item last.",
+        art = "auction",
+        needs = { "showAuctionValue" },
+        description = "Sells for enough more at auction than at a vendor to be worth the trip. Needs Auctionator or Daylight UI's Auction House.",
+        tooltip = "The prices are Auctionator's or Daylight UI's Auction House's; with both, the one that saw the item last. At the auction house this icon is as large as \"Learnable by this toon\" and is the one that moves.",
         atlas = "Auctioneer",
         texture = "Interface\\MoneyFrame\\UI-GoldIcon",
         goldRing = 0.86
@@ -568,9 +706,8 @@ function CaerdonWardrobeConfigIcons:Register()
             (CaerdonCrates:IsAvailable() and ", and with Daylight UI's on so are the prices in a Waylaid Crate's rows" or "") ..
             ". To have the ones here instead, switch off " .. table.concat(switches, " and ") .. "."
     end
-    self:AddCheckbox({ key = "showPricesInTooltip", text = "Show the auction and vendor price in every item's tooltip", tooltip = "Adds two rows at the bottom of every item's tooltip, each with its icon: what the pile goes for at auction, by the same prices this icon goes by, and what a vendor pays for it. A bound item has the vendor's alone. An item with this icon has the icon's own row for the auction price.\n\nOff unless you switch it on: Auctionator and Daylight UI add price lines of their own. While theirs are on these rows are left out, and this option cannot be changed.", configSection = "Tooltip", configValue = "ShowPrices" },
+    self:AddCheckbox({ key = "showPricesInTooltip", text = "Show the auction and vendor price in every item's tooltip", tooltip = "Adds two rows at the bottom of every item's tooltip, each with its icon: what the pile goes for at auction, by the same prices this icon goes by, and what a vendor pays for it. A bound item has the vendor's alone. An item with this icon has the icon's own row for the auction price.\n\nBoth are for the whole pile; hold Shift for the price of one. The vendor row takes the place of the game's own sell price line.\n\nOff unless you switch it on: Auctionator and Daylight UI add price lines of their own. While theirs are on these rows are left out, and this option cannot be changed.", configSection = "Tooltip", configValue = "ShowPrices" },
         { usable = function() return #OtherPriceLines() == 0 end })
-    self:AddLabel("Both are for the whole pile; hold Shift for the price of one. The vendor row takes the place of the game's own sell price line.", { indent = 1 })
     self:AddNotice(function()
         local text = PriceLinesNotice(OtherPriceLines())
         return text, text ~= nil
@@ -581,7 +718,9 @@ function CaerdonWardrobeConfigIcons:Register()
     self:AddAnchor("sellable")
     self:AddIconHeader({
         title = "Sellable",
+        art = "sellable",
         description = "Something this toon has no further use for and can sell to a vendor.",
+        tooltip = "At a vendor this icon is as large as \"Learnable by this toon\" and is the one that moves.",
         texture = "Interface\\Store\\category-icon-bag",
         coords = STORE_ICON_COORDS
     })
@@ -600,11 +739,13 @@ function CaerdonWardrobeConfigIcons:Register()
     self:AddCheckbox({ key = "showOutgrownIngredients", text = "Ingredients my recipes have outgrown", tooltip = "Shows the sellable icon on an ingredient that recipes of this toon's take when it keeps it for none of them. Which recipes it keeps materials for is chosen per profession on the Toons page; left alone, that is every recipe that would still give skill, and at the profession's highest rank the recipes it knows that are not gray. Each profession has to have been opened once so its recipes are recorded. Never on an ingredient no recipe of yours takes, one that another toon gets the mail icon for, or food kept for a hunter's pet.", configSection = "Icon", configValue = "ShowOutgrownIngredients" })
     self:AddCheckbox({ key = "showUnlearnableRecipes", text = "Soulbound recipes of a profession I do not have", tooltip = "Shows the sellable icon on a recipe that is bound to this toon and belongs to a profession it has not learned, once both of its primary profession slots are taken. Never while a slot is free, and never for cooking, first aid or fishing, which can always be learned. Switch this off if you keep such recipes for a change of profession.", configSection = "Icon", configValue = "ShowUnlearnableRecipes" })
     self:AddCheckbox({ key = "showSpareBags", text = "Bags no bigger than the ones I have equipped", tooltip = "Shows the sellable icon on a bag when every bag slot it fits is filled and it would improve none of them. Never while such a slot is empty, and never when the comparison is unclear, such as a herb bag against a reagent bag. A quiver is only marked when you have one of its kind equipped that is at least as big. Where the bank has bag slots of its own, an ordinary bag is never marked while there is a place for it there: a slot you bought that is empty or holds a smaller bag, or a slot you have not bought yet when the bag is as big as the smallest bag you wear.", configSection = "Icon", configValue = "ShowSpareBags" })
-    self:AddLabel("Your own rule for an item (Items page) comes before all of this.")
+    self:AddLabel("Your own rule for an item: the Items page.",
+        { tooltip = "A rule of your own for an item (keep it, sell it, mail it to one toon) comes before everything here." })
 
     ---------------------------------------------------------------------------------------------
     self:AddIconHeader({
         title = "From an older expansion",
+        art = "oldexpansion",
         description = "Left over from an earlier expansion, to help clear out the bags.",
         texture = "Interface\\Store\\category-icon-wow",
         coords = STORE_ICON_COORDS
@@ -639,6 +780,28 @@ function CaerdonWardrobeConfigIcons:Register()
         { key = "showGearSets", text = "Gear set names", tooltip = "Shows the gear set's name on items that belong to a saved gear set.", configSection = "Binding", configValue = "ShowGearSets" },
         { key = "showGearSetsAsIcon", text = "Gear set icon", tooltip = "Shows an icon on items that belong to a saved gear set.", configSection = "Binding", configValue = "ShowGearSetsAsIcon" },
     })
+
+    ---------------------------------------------------------------------------------------------
+    -- The icons with no options of their own: what each is, and nothing to choose.
+    self:AddSection("Other icons")
+    local otherIcons = {
+        Entry("openable", "Can be opened", "Something in your bags that opens to give what is inside it: a bag of loot, a clam, a crate."),
+        Entry("locked", "Locked", "A lockbox that has to be unlocked before it can be opened."),
+        Entry("readable", "Can be read", "Something in your bags that can be read: a book, a letter, a note."),
+        Entry("refundable", "Can still be refunded", "Bought from a vendor that still takes it back for what it cost."),
+        Entry("canCombine", "A pile to combine", "Pieces that combine into something once you have enough of them."),
+        Entry("readyToCombine", "Ready to combine", "You have enough of these: use one to combine them."),
+        Entry("gearSet", "In a gear set", "A piece of a gear set you saved. Shown with \"Gear set icon\" under \"Binding text\" above.", nil, { "showGearSetsAsIcon" }),
+        Entry("waiting", "Still loading", "The game has not said yet what the item is."),
+    }
+    -- Only on a client that has housing.
+    if CaerdonHousingMixin and CaerdonHousingMixin.IsSupported() then
+        table.insert(otherIcons, #otherIcons, Entry("housing", "Housing item you own",
+            "A housing item you already own and can still hold more of. One you do not own yet has \"Learnable by this toon\".\n\nIn the Classic theme it is the item's own picture from the housing catalogue."))
+    end
+    self:AddLegend(otherIcons)
+    self:AddLabel("An ingredient kept for a recipe has its profession's icon: the Toons page.",
+        { tooltip = "Whether a kept ingredient is marked at all, and which recipes a toon keeps materials for, is chosen on the Toons page." })
 
     self:FinishLayout()
     -- For the sell list's window, whose Settings button opens this page.

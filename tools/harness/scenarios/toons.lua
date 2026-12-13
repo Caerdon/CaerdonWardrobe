@@ -76,6 +76,10 @@ return function(H, S)
             world.registrants[#world.registrants + 1] = registrant
         end)
         game:Set("PlaySound", function() end)
+        -- The client's name and icon for a profession by its skill line, the toon's or not.
+        local LINE_NAMES = { [185] = "Cooking", [129] = "First Aid", [197] = "Tailoring", [182] = "Herbalism" }
+        game:Set("C_TradeSkillUI.GetTradeSkillDisplayName", function(skillLine) return LINE_NAMES[skillLine] or "" end)
+        game:Set("C_TradeSkillUI.GetTradeSkillTexture", function(skillLine) return LINE_NAMES[skillLine] and 136000 + skillLine or nil end)
         game:Set("UIDropDownMenu_SetWidth", function() end)
         game:Set("UIDropDownMenu_CreateInfo", function() return {} end)
         game:Set("UIDropDownMenu_AddButton", function(info) world.menu[#world.menu + 1] = info end)
@@ -118,6 +122,17 @@ return function(H, S)
             if template == "UIDropDownMenuTemplate" or template == "InterfaceOptionsCheckButtonTemplate" then
                 rawset(frame, "Text", newFrame("FontString", nil, frame))
             end
+            -- A picture that is kept, with its cut.
+            local newTexture = frame.CreateTexture
+            rawset(frame, "CreateTexture", function(self, ...)
+                local texture = newTexture(self, ...)
+                local file, cut
+                rawset(texture, "SetTexture", function(_, value) file = value end)
+                rawset(texture, "GetTexture", function() return file end)
+                rawset(texture, "SetTexCoord", function(_, ...) cut = table.concat({ ... }, " ") end)
+                rawset(texture, "GetCut", function() return cut end)
+                return texture
+            end)
             if frameType == "CheckButton" then
                 -- A tick that is kept, as the page sets and reads it.
                 local checked = false
@@ -294,6 +309,46 @@ return function(H, S)
         Equal(Rows(mira), "Tailoring: Default: Leveling, then its best", Label("page: no rank where the profession has none of its own"))
         Equal(Rows(vex), "Cooking (40): Default: Leveling, then its best", Label("page: the rank of its recording where no rank is saved"))
         Equal(Rows(olaf), "", Label("page: no row for a toon without a profession"))
+
+        -- A profession's picture before its name: which profession a saved name is, by the
+        -- recording's skill line or by the name the client has for each profession.
+        local function Lines()
+            local parts = {}
+            for _, toon in ipairs(toons:GetToons()) do
+                for _, profession in ipairs(toon.professions) do
+                    parts[#parts + 1] = toon.name .. " " .. profession.name .. "=" .. tostring(profession.skillLine) .. "/" ..
+                        tostring(profession.icon)
+                end
+            end
+            return table.concat(parts, ", ")
+        end
+        Equal(Lines(), "Zzyxa Cooking=185/136185, Zzyxa First Aid=129/136129, Dorn Cooking=185/136185, Dorn Tailoring=197/136197, " ..
+            "Mira Tailoring=197/136197, Vex Cooking=185/136185", Label("icons: each profession's skill line and the game's icon of it"))
+        -- What was saved with the toon's records says it before the name does: a name is in
+        -- the language the toon was last played in.
+        local vexCooking = env.CaerdonRecipeData.Farrealm.Vex.recipes.Cooking
+        local dornTailoring = env.CaerdonProfessionData.Farrealm.Dorn.Tailoring
+        vexCooking.skillLine, dornTailoring.skillLineID = 129, 182
+        Check(Lines():find("Vex Cooking=129/136129", 1, true) ~= nil, Label("icons: the recording's skill line comes before the name"))
+        Check(Lines():find("Dorn Tailoring=182/136182", 1, true) ~= nil, Label("icons: and so does the saved rank's"))
+        vexCooking.skillLine, dornTailoring.skillLineID = COOKING, nil
+        local function Icon(block, text)
+            local row = Row(block, text)
+            return row and row.icon:IsShown() and (tostring(row.icon:GetTexture()) .. " " .. tostring(row.icon:GetCut())) or nil
+        end
+        local TRIMMED = table.concat({ 4 / 64, 60 / 64, 4 / 64, 60 / 64 }, " ")
+        Equal(Icon(own, "Cooking (150)"), "136185 " .. TRIMMED, Label("icons: Classic: the game's icon before the name, without its border"))
+        Equal(Icon(dorn, "Tailoring (80)"), "136197 " .. TRIMMED, Label("icons: another toon's profession, which this toon has not"))
+        Equal(Icon(mira, "Tailoring"), "136197 " .. TRIMMED, Label("icons: one with no rank of its own"))
+        env.CaerdonWardrobeConfig.Icon.Theme = "emblem"
+        list.caerdonRefresh()
+        Equal(Icon(own, "Cooking (150)"), "Interface\\AddOns\\CaerdonWardrobe\\art\\emblem\\profCooking-s.tga 0 1 0 1",
+            Label("icons: an icon theme: its small picture of the profession, whole"))
+        Equal(Icon(dorn, "Tailoring (80)"), "Interface\\AddOns\\CaerdonWardrobe\\art\\emblem\\profTailoring-s.tga 0 1 0 1",
+            Label("icons: another toon's too"))
+        env.CaerdonWardrobeConfig.Icon.Theme = "classic"
+        list.caerdonRefresh()
+        Equal(Icon(own, "Cooking (150)"), "136185 " .. TRIMMED, Label("icons: Classic again: the game's again"))
         Check(olaf.note:IsShown() and olaf.note:GetText() == "No professions recorded.", Label("page: which the block says"))
         Check(not dorn.note:IsShown(), Label("page: and no such line where there are some"))
         Check(not own.button:IsShown(), Label("page: the played toon cannot be forgotten"))
@@ -326,8 +381,14 @@ return function(H, S)
         Equal(Titles(Menu(cooking)), "Default: Leveling, then its best* | Leveling, then its best | Leveling, then its favorites | " ..
             "Every recipe it knows | Every recipe, known or not | Only its favorites | Nothing",
             Label("page: the dropdown has the default and every choice, the one in use ticked"))
-        Check(Says(world.menu[7].tooltipText, "The profession counts for nothing"), Label("page: each with what it means"))
-        Check(Says(world.menu[1].tooltipText, "Follows the default at the top of this page"), Label("page: the first being no choice of its own"))
+        Check(Says(world.menu[7].tooltipText, "It counts for nothing"), Label("page: each with what it means"))
+        Check(Says(world.menu[2].tooltipText, "counts as still leveling") and Says(world.menu[2].tooltipText, "the bolt keeps the cloth") and
+            Says(world.menu[6].tooltipText, "choose Set Favorite"),
+            Label("page: in full, since the page says it nowhere else"))
+        Check(Says(world.menu[1].tooltipText, "Follows the default above the list"), Label("page: the first being no choice of its own"))
+        Check(Says(Hover(dorn.titleHover), "as of its last session") and dorn.titleHover:IsMouseEnabled(),
+            Label("page: another toon's heading says how old its record is"))
+        Check(not own.titleHover:IsMouseEnabled(), Label("page: the played toon's has nothing to say"))
         Check(Says(Hover(olaf.button), "Removes everything this addon has saved about Olaf"),
             Label("page: and the button's tooltip says what is removed"))
 
@@ -447,6 +508,12 @@ return function(H, S)
         Check(made.CaerdonWardrobeshowKeptIngredients < made.CaerdonWardrobeshowIngredientKeptFor and
             made.CaerdonWardrobeshowIngredientKeptFor < made.CaerdonWardrobetoonsDefaultMode,
             Label("kept: both above the default and the list of toons"))
+        -- The default's name says what it is while the pointer is on it.
+        local defaultHover = defaultDropdown.caerdonLabel and defaultDropdown.caerdonLabel.caerdonHover
+        Check(defaultHover ~= nil and Says(Hover(defaultHover), "Every profession follows this until you choose something for it"),
+            Label("default: its name's hover text says what it does"))
+        Check(Says(Hover(markBox), "the icon of the profession it is kept for") and Says(Hover(rowsBox), "A row in the ingredient's tooltip"),
+            Label("kept: each switch says what it shows while the pointer is on it"))
         Equal(markBox:GetChecked() and true or false, false, Label("kept: the mark is off as the addon comes"))
         Equal(rowsBox:GetChecked() and true or false, true, Label("kept: the tooltip's rows are on"))
         world.refreshes, world.details = {}, {}

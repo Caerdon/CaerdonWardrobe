@@ -390,6 +390,10 @@ function ItemList.Create(parent, name, width, height, options)
         row.item = item
 
         list.rows[index] = row
+        -- A list in a window of the addon's own: its rows are dressed as the window is.
+        if options.window then
+            NS.Windows:AddPart(row, options.window)
+        end
         return row
     end
 
@@ -735,6 +739,7 @@ function Picker:Build()
         itemsOf = function()
             return self.sitting
         end,
+        window = frame,
     })
     list:SetPoint("TOPLEFT", frame, "TOPLEFT", 10, -62)
     status.list = list
@@ -752,6 +757,8 @@ function Picker:Build()
     frame:SetScript("OnMouseUp", Drop)
 
     self.frame, self.list, self.status, self.back = frame, list, status, back
+    -- Dressed as the windows of an interface addon are, where one says how (NS.Windows).
+    NS.Windows:Add(frame, "items")
 end
 
 -- The item on the pointer goes on the list by the rule chosen for new items, and is the

@@ -10,6 +10,8 @@
 	<Script file="ItemDataMixin.lua" />
 	<Script file="CaerdonRefresh.lua" />
 	<Script file="CaerdonLevelBonuses.lua" />
+	<Script file="CaerdonIconThemes.lua" />
+	<Script file="CaerdonPlace.lua" />
 	<Script file="CaerdonWardrobe.lua" />
 
 	<Frame name="CaerdonWardrobe" secureMixin="CaerdonWardrobeMixin">
@@ -45,6 +47,7 @@
 	<Script file="CaerdonButtonGeometry.lua" />
 	<Script file="CaerdonIntegrations.lua" />
 	<Script file="CaerdonAPI.lua" />
+	<Script file="CaerdonWindows.lua" />
 	<Script file="CaerdonSellWindow.lua" />
 	<Script file="CaerdonMailWindow.lua" />
 

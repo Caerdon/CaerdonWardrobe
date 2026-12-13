@@ -353,6 +353,11 @@ function TooltipMixin:GetRowIcon(kind, size)
     if not icon then
         return format("|T%s:%d:%d|t ", ROW_NO_ICON, size, size)
     end
+    -- The player's icon theme has a picture of its own for each.
+    local themed = NS.IconThemes and NS.IconThemes:GetInline(kind, size)
+    if themed then
+        return themed .. " "
+    end
     if icon.atlas and C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(icon.atlas) then
         return format("|A:%s:%d:%d|a ", icon.atlas, size, size)
     elseif icon.coords then
@@ -558,9 +563,13 @@ function TooltipMixin:AddIngredientKeptFor(tooltip, copyItem)
             right = L["not learned"]
         end
         local icon = CaerdonIngredients:GetProfessionIcon(kept.professionName)
+        -- An icon theme's own picture of the profession, where it has one.
+        local themed = NS.IconThemes and NS.IconThemes:GetInline(
+            NS.IconThemes:GetProfessionArt(CaerdonIngredients:GetProfessionSkillLine(kept.professionName)), size)
         -- Without the border the client draws into its square icons, as an icon in a line
         -- of text is drawn.
-        local mark = icon and format("|T%s:%d:%d:0:0:64:64:4:60:4:60|t ", tostring(icon), size, size) or
+        local mark = (themed and themed .. " ") or
+            (icon and format("|T%s:%d:%d:0:0:64:64:4:60:4:60|t ", tostring(icon), size, size)) or
             self:GetRowIcon(nil, size)
         tooltip:AddDoubleLine(mark .. left, right, 1, 1, 1, TOON_GRAY[1], TOON_GRAY[2], TOON_GRAY[3])
     end
@@ -1156,6 +1165,15 @@ local QUEST_ICON = "Interface\\MINIMAP\\MapQuestHub_Icon32"
 local QUEST_IN_LOG_ICON = "Interface\\GossipFrame\\ActiveQuestIcon"
 -- As wide as an icon, for a row that is no quest's.
 local QUEST_NO_ICON = ROW_NO_ICON
+-- The quest icon as text for a row, with the space after it: the game's, cut as below, or the
+-- one of the player's icon theme.
+local function QuestIconText(size)
+    local themed = NS.IconThemes and NS.IconThemes:GetInline("quest", size)
+    if themed then
+        return themed .. " "
+    end
+    return nil
+end
 -- The right side of a quest's row that has no count: nothing to see, and not nothing.
 local QUEST_NO_COUNT = ROW_BLANK
 -- An icon's height as a share of the text's, and the least it is.
@@ -1354,9 +1372,9 @@ function TooltipMixin:AddQuestNames(tooltip, item)
             local isReady, status = item:GetCaerdonStatus()
             if isReady and status == "quest" then
                 local size = self:GetQuestRowIconSize(tooltip)
-                tooltip:AddDoubleLine(format("|T%s:%d:%d:0:0:%d:%d:%d:%d:%d:%d|t ", QUEST_ICON, size, size, QUEST_ICON_FILE,
+                tooltip:AddDoubleLine((QuestIconText(size) or format("|T%s:%d:%d:0:0:%d:%d:%d:%d:%d:%d|t ", QUEST_ICON, size, size, QUEST_ICON_FILE,
                     QUEST_ICON_FILE, -QUEST_ICON_MARGIN, QUEST_ICON_FILE + QUEST_ICON_MARGIN, -QUEST_ICON_MARGIN,
-                    QUEST_ICON_FILE + QUEST_ICON_MARGIN) .. L["Quest unknown"], QUEST_NO_COUNT,
+                    QUEST_ICON_FILE + QUEST_ICON_MARGIN)) .. L["Quest unknown"], QUEST_NO_COUNT,
                     0.6, 0.6, 0.6, 1, 1, 1)
             end
         end
@@ -1414,7 +1432,7 @@ function TooltipMixin:AddQuestNames(tooltip, item)
     end
     local function Icon(texture)
         if texture == QUEST_ICON then
-            return format("|T%s:%d:%d:0:0:%d:%d:%d:%d:%d:%d|t ", texture, size, size, QUEST_ICON_FILE, QUEST_ICON_FILE,
+            return QuestIconText(size) or format("|T%s:%d:%d:0:0:%d:%d:%d:%d:%d:%d|t ", texture, size, size, QUEST_ICON_FILE, QUEST_ICON_FILE,
                 -QUEST_ICON_MARGIN, QUEST_ICON_FILE + QUEST_ICON_MARGIN, -QUEST_ICON_MARGIN,
                 QUEST_ICON_FILE + QUEST_ICON_MARGIN)
         end
@@ -1503,7 +1521,7 @@ local CRATE_LINES = 3
 
 local function CrateRowIcon(texture, size)
     if texture == QUEST_ICON then
-        return format("|T%s:%d:%d:0:0:%d:%d:%d:%d:%d:%d|t ", texture, size, size, QUEST_ICON_FILE, QUEST_ICON_FILE,
+        return QuestIconText(size) or format("|T%s:%d:%d:0:0:%d:%d:%d:%d:%d:%d|t ", texture, size, size, QUEST_ICON_FILE, QUEST_ICON_FILE,
             -QUEST_ICON_MARGIN, QUEST_ICON_FILE + QUEST_ICON_MARGIN, -QUEST_ICON_MARGIN,
             QUEST_ICON_FILE + QUEST_ICON_MARGIN)
     end
@@ -1585,13 +1603,18 @@ end
 -- case (author decision: it is the one that knows the gear sets, and the one to be taught
 -- more), and Pawn's note for the same scale gives way to it (below).
 --
--- The line is built like the one Pawn adds for a scale it shows, which sits in the same
--- tooltip (author decision): icon, name, an arrow, "+16% upgrade", the percentage a whole
--- number. The icon and the name are the gear set's where its piece was the one to beat, the
--- spec's otherwise; the name is in the scale's colour as Pawn has it. The arrow and the gain
--- are the arrow the addon draws on the piece's button, in the button's colour for that kind of
--- upgrade (yellow for what is worn, red for other gear; the upgrade arrow in
+-- The line is a row with two sides, as the addon's other rows are (author decision): the
+-- icon and the name on the left, an arrow and "+16% upgrade" on the right, the percentage a
+-- whole number. The icon and the name are the gear set's where its piece was the one to
+-- beat, the spec's otherwise; the name is in the scale's colour as Pawn has it. The arrow and
+-- the gain are the arrow the addon draws on the piece's button, in the button's colour for
+-- that kind of upgrade (yellow for what is worn, red for other gear; the upgrade arrow in
 -- CaerdonWardrobe.lua), so that the line and the icon read as one thing.
+-- It was one text once, built like the line Pawn adds for a scale. A host that draws
+-- tooltips itself and repaints other addons' lines (Daylight UI's cards) takes a short
+-- coloured text with no right side that has lines under it for an addon's title: of two
+-- upgrade lines the first stood there small, in capitals, with neither icon nor arrow. A
+-- line with a right side is a row there. What a note says follows the gain, on the right.
 -- Tooltip.ShowLoadoutUpgrades turns the lines off; those for other gear are not said where
 -- their arrows are off (Icon.ShowOtherSpecUpgrades).
 local LOADOUT_ARROW = "|TInterface\\Buttons\\JumpUpArrow:0:0:0:0:32:32:0:32:0:32:255:89:89|t"
@@ -1643,10 +1666,16 @@ end
 -- gain (author decision).
 local LATER_MARK = "|TInterface\\WorldMap\\Gear_64Grey:0:0:0:0:64:64:6:58:6:58|t"
 local function GainMark(upgrade)
+    -- The player's icon theme has its own: the mark for "not yet", the arrow in the colour
+    -- of an upgrade by a scale and of one for another spec.
+    local themes = NS.IconThemes
     if type(upgrade.atLevel) == "number" then
-        return LATER_MARK
+        return themes and themes:GetInline("lowSkill", 0) or LATER_MARK
     end
-    return IsWornGain(upgrade) and WORN_ARROW or LOADOUT_ARROW
+    if IsWornGain(upgrade) then
+        return themes and themes:GetInline("upgradePawn", 0) or WORN_ARROW
+    end
+    return themes and themes:GetInline("upgradeOtherSpec", 0) or LOADOUT_ARROW
 end
 local function LaterNote(upgrade)
     if type(upgrade.atLevel) ~= "number" then
@@ -1690,15 +1719,19 @@ local function HandNote(upgrade)
     return text and format("  |cff%s%s|r", NOTE_COLOUR, text) or ""
 end
 
+-- The left side of a row about one scale: the spec's or the gear set's icon and its name.
+local function ScaleName(entry)
+    local icon = entry.icon and format("|T%s:0|t ", tostring(entry.icon)) or ""
+    return format("|cff%s%s%s|r", entry.colour or LOADOUT_NAME_COLOUR, icon, tostring(entry.name))
+end
+
 local function AddUpgradeLine(tooltip, upgrade)
-    local icon = upgrade.icon and format("|T%s:0|t ", tostring(upgrade.icon)) or ""
     -- No percentage against a piece the scale gives no value.
     local gain = upgrade.percent and format(L["+%d%% upgrade"], upgrade.percent) or L["upgrade"]
     local worn = IsWornGain(upgrade)
-    tooltip:AddLine(format("|cff%s%s%s:|r  %s|cff%s%s|r%s%s%s%s%s", upgrade.colour or LOADOUT_NAME_COLOUR, icon,
-        tostring(upgrade.name), GainMark(upgrade),
+    tooltip:AddDoubleLine(ScaleName(upgrade), format("%s|cff%s%s|r%s%s%s%s%s", GainMark(upgrade),
         worn and WORN_GAIN_COLOUR or LOADOUT_GAIN_COLOUR, gain, PairNote(upgrade), HandNote(upgrade),
-        PvpNote(upgrade), OtherSpecNote(upgrade), LaterNote(upgrade)), 1, 1, 1, true)
+        PvpNote(upgrade), OtherSpecNote(upgrade), LaterNote(upgrade)), 1, 1, 1, 1, 1, 1)
 end
 
 -- The lines by themselves, with Pawn's own lines left as they are: one is left out where
@@ -1719,7 +1752,8 @@ end
 -- What wearing the piece would do to the bonuses of the item sets the toon wears pieces of (a
 -- tier set's and the like; CaerdonSetBonuses): a line for each bonus it would bring or end
 -- (author decision: a warning in both directions, the upgrade's arrow is not held back for
--- it). The set's name in the colour the client writes it in, then what happens: green for a
+-- it). A row with two sides, as an upgrade's line is and for its reason (AddUpgradeLine): the
+-- set's name in the colour the client writes it in, and on the right what happens: green for a
 -- bonus gained, the client's red for one lost, and "may lose" where the pieces a bonus begins
 -- at are not yet known. A piece that can go in two places and would not do the same in both
 -- says for each line which worn piece it is about.
@@ -1749,8 +1783,9 @@ function TooltipMixin:AddSetBonusChanges(tooltip, item)
         end
         local note = change.inPlaceOf and format(L["(in place of %s)"], change.inPlaceOf) or
             change.emptySlot and L["(in the empty slot)"] or nil
-        tooltip:AddLine(format("|cff%s%s:|r  |cff%s%s|r%s", SET_NAME_COLOUR, tostring(change.set), colour, text,
-            note and format("  |cff%s%s|r", NOTE_COLOUR, note) or ""), 1, 1, 1, true)
+        tooltip:AddDoubleLine(format("|cff%s%s|r", SET_NAME_COLOUR, tostring(change.set)),
+            format("|cff%s%s|r%s", colour, text, note and format("  |cff%s%s|r", NOTE_COLOUR, note) or ""),
+            1, 1, 1, 1, 1, 1)
     end
 end
 
@@ -1844,15 +1879,19 @@ local pawnAddsValues = nil
 
 -- A host addon that draws tooltips itself (Daylight UI's cards) has the client's stat changes
 -- in a form of its own, and this addon's line among the lines of other addons, apart from
--- them. For an integration that puts it with the changes there, the text of each line last
--- added to a comparison tooltip is kept with its gain (GetReplacementGainOfLine), and a gain
--- can be had in plain words (GetPlainGain). A few dozen texts: the same gain is the same text.
+-- them. For an integration that puts it with the changes there, the two sides of each line
+-- last added to a comparison tooltip are kept with its gain (GetReplacementGainOfLine), and a
+-- gain can be had in plain words (GetPlainGain). A few dozen texts: the same gain is the same
+-- text.
 local REPLACEMENT_LINES_KEPT = 40
 local replacementLines, replacementLineCount = {}, 0
 
 local LOSS_COLOUR = "808080"
+local function ReplacementKey(left, right)
+    return left .. "\n" .. right
+end
+-- A row as an upgrade's is in the tooltip of the piece itself (AddUpgradeLine).
 local function AddReplacementLine(tooltip, gain)
-    local icon = gain.icon and format("|T%s:0|t ", tostring(gain.icon)) or ""
     local text
     if gain.upgrade then
         local worn = IsWornGain(gain)
@@ -1864,8 +1903,9 @@ local function AddReplacementLine(tooltip, gain)
         text = format("|cff%s%s|r%s%s", LOSS_COLOUR, gain.percent and format("%+d%%", gain.percent) or L["no upgrade"],
             PairNote(gain), PvpNote(gain))
     end
-    local line = format("|cff%s%s%s:|r  %s", gain.colour or LOADOUT_NAME_COLOUR, icon, tostring(gain.name), text)
-    tooltip:AddLine(line, 1, 1, 1, true)
+    local name = ScaleName(gain)
+    tooltip:AddDoubleLine(name, text, 1, 1, 1, 1, 1, 1)
+    local line = ReplacementKey(name, text)
     if replacementLines[line] == nil then
         if replacementLineCount >= REPLACEMENT_LINES_KEPT then
             wipe(replacementLines)
@@ -1876,13 +1916,15 @@ local function AddReplacementLine(tooltip, gain)
     replacementLines[line] = gain
 end
 
--- The gain of a line this addon added to a comparison tooltip, by the line's text as it was
--- written, or nil for any other text. The text is compared with what was written and not read.
-function TooltipMixin:GetReplacementGainOfLine(text)
-    if text == nil or issecretvalue(text) or type(text) ~= "string" then
+-- The gain of a line this addon added to a comparison tooltip, by the line's two sides as
+-- they were written, or nil for any other text. The texts are compared with what was written
+-- and not read.
+function TooltipMixin:GetReplacementGainOfLine(left, right)
+    if left == nil or issecretvalue(left) or type(left) ~= "string" or
+        right == nil or issecretvalue(right) or type(right) ~= "string" then
         return nil
     end
-    return replacementLines[text]
+    return replacementLines[ReplacementKey(left, right)]
 end
 
 -- A gain in plain words, with no colour or icon in them: "+12% Main" (or "Main: upgrade"
@@ -1912,10 +1954,10 @@ end
 -- notes that say what the number is by. Without it Pawn's "+35% upgrade" stood there alone
 -- and read as the addon's view too.
 local function AddLossLine(tooltip, loss)
-    local icon = loss.icon and format("|T%s:0|t ", tostring(loss.icon)) or ""
-    tooltip:AddLine(format("|cff%s%s%s:|r  |cff%s%s|r%s%s%s", loss.colour or LOADOUT_NAME_COLOUR, icon, tostring(loss.name),
+    -- A row as an upgrade's is (AddUpgradeLine), among which it stands.
+    tooltip:AddDoubleLine(ScaleName(loss), format("|cff%s%s|r%s%s%s",
         LOSS_COLOUR, loss.percent and format("%+d%%", loss.percent) or L["no upgrade"],
-        PairNote(loss), HandNote(loss), PvpNote(loss)), 1, 1, 1, true)
+        PairNote(loss), HandNote(loss), PvpNote(loss)), 1, 1, 1, 1, 1, 1)
 end
 
 -- For a list a window draws itself (the auction house's listings of one item): a gain as the
