@@ -80,7 +80,7 @@ Everything new can be switched or set in the settings (`/caerdon`). The page and
 
 ## WoW Forever
 
-- **Waylaid Crates** get the quest icon, and a star once you have everything to fill one. The goods kept for a crate get the quest icon too, and the tooltips list what each crate needs and what you already have. *Settings:* Icons page, quest block, "Waylaid Crates, and the goods that fill them" (on).
+- **Waylaid Crates** get the quest icon, and a star once you have everything to fill one. The goods kept for a crate get the quest icon too, and the tooltips list what each crate needs and what you already have. While the faction the crates are handed in to is set to Inactive, neither the crates nor their goods get the quest icon. *Settings:* Icons page, quest block, "Waylaid Crates, and the goods that fill them" (on).
 - **A weapon to train your weapon skill with:** the best weapon of a skill you have not maxed and are not wearing is marked with crossed swords instead of the sell icon. *Settings:* Icons page, "Such a weapon:" (mark it, keep it with no icon, or judge it like any other weapon) and "Say in its tooltip which skill it is kept for".
 - **Bags for the bank's bag slots:** a spare bag that would fill an empty bank bag slot, or replace a smaller bag there, gets the star instead of the sell icon. A bag kept for a slot you have yet to buy has no icon. *Settings:* "Bags that fill or improve one of my bag slots" and, in the Sellable block, "Bags no bigger than the ones I have equipped".
 - Toons are shown and saved by both their names. Your existing records carry over the first time you log in to each toon.
