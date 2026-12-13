@@ -214,6 +214,9 @@ Keys.SEAMS = {
     -- What the saved recordings of every toon's recipes say about one item: saved variables,
     -- which no recording of a client's answers holds.
     "CaerdonIngredients.GetRecordedUses",
+    -- And of whether an item is one no recipe has a place for (how many professions are
+    -- still to read, an optional slot that takes it): the same saved variables.
+    "CaerdonIngredients.GetUnusedFacts",
     -- What each other toon of the realm said of an item that teaches: saved variables too.
     "CaerdonLearners.GetSavedAnswers",
 }

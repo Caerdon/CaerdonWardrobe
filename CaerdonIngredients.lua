@@ -18,8 +18,11 @@
 --   "ingredient": a recipe of this toon's counts for it, and the player asked for a mark on
 --                 what is kept: the icon of the profession most of those recipes are of.
 -- Without that option an ingredient a recipe of this toon's counts for is kept with no icon.
--- One no recorded recipe of this toon's takes is never called sellable: nothing says what
--- else it is good for.
+-- One no recorded recipe of this toon's takes is not called sellable: nothing says what else
+-- it is good for. But where the player asked for that (off by default): a trade good that no
+-- recipe of this toon's takes and none of another toon's counts for is "sellable" too, once
+-- every profession of every toon of the realm has a recording that says so (GetUnusedFacts,
+-- GetUnreadProfessions): until then "no recipe takes it" is only what was not read.
 --
 -- The data is types/RecipeMixin.lua's: every recipe of a profession with what it takes and
 -- what the client said about it, written down whenever that profession's window is open (the
@@ -62,6 +65,10 @@ local indexBuilds, indexKept = 0, 0
 -- data does not change while this one is played. What the player says of a toon on the Toons
 -- page does, and that drops it (OnToonsChanged).
 local othersIndex
+-- The professions that keep "no recipe takes it" from being said (GetUnreadProfessions), and
+-- the items an optional slot of a recorded recipe takes ({ [itemID] = true }). Both made when
+-- first asked for and dropped with what they are made from.
+local unread, optionalItems
 
 -- The toon's professions right now: { [name] = true }, { [skill line] = name },
 -- { [name] = rank }, { [name] = the rank's cap }, { [name] = the profession's icon },
@@ -382,6 +389,8 @@ local function GetIndex()
     if not index then
         index = BuildIndex()
         indexBuilds = indexBuilds + 1
+        -- The toon's professions are part of what is still to read.
+        unread = nil
     end
     return index
 end
@@ -492,6 +501,129 @@ function CaerdonIngredients:GetRecordedUses(itemID)
     return uses
 end
 
+-- Why a recording is no word on every recipe of its profession, nil where it is one:
+--   "filtered": it was made from a list with a filter on, which leaves recipes out,
+--   "old":      it is from before a recipe's optional slots were written down.
+local function RecordingGap(entry)
+    if entry.complete ~= true then
+        return "filtered"
+    end
+    local version = CaerdonRecipe.GetOptionalSlotsVersion and CaerdonRecipe:GetOptionalSlotsVersion() or 0
+    if type(entry.version) ~= "number" or entry.version < version then
+        return "old"
+    end
+    return nil
+end
+
+local function SortUnread(a, b)
+    if a.isPlayer ~= b.isPlayer then
+        return a.isPlayer
+    elseif a.toon ~= b.toon then
+        return a.toon < b.toon
+    end
+    return a.professionName < b.professionName
+end
+
+-- The professions of the realm's toons whose recipes are not all known here, which is what
+-- keeps a trade good from being called one that no recipe takes:
+--   { { toon, isPlayer, professionName, why = "never" | "filtered" | "old" } ... }
+-- the played toon first, then by name. "never": the toon has the profession and no recording
+-- of it; the other two are RecordingGap's. A profession the player chose "nothing" for counts
+-- for nothing and is not asked for. A toon's professions are the ones its saved ranks name
+-- (CaerdonToons:GetToons), and the played toon's also the ones the client names now.
+-- Names toons, so it is for the settings page and the export; a verdict reads the number
+-- alone (GetUnusedFacts).
+function CaerdonIngredients:GetUnreadProfessions()
+    -- The played toon's professions as they are now, which drops the list where they are
+    -- no longer what it was made from.
+    local built = GetIndex()
+    if unread then
+        return unread
+    end
+    local found, seen = {}, {}
+    local realm = CaerdonRecipe and CaerdonRecipe.GetRealmRecordedRecipes and CaerdonRecipe:GetRealmRecordedRecipes() or {}
+    local function Consider(toonName, isPlayer, professionName)
+        local key = tostring(toonName) .. "\n" .. tostring(professionName)
+        if seen[key] then
+            return
+        end
+        seen[key] = true
+        local recordings = realm[toonName]
+        local entry = type(recordings) == "table" and recordings[professionName] or nil
+        local why = "never"
+        if type(entry) == "table" and type(entry.recipes) == "table" then
+            why = RecordingGap(entry)
+        end
+        if why then
+            found[#found + 1] = { toon = toonName, isPlayer = isPlayer == true, professionName = professionName, why = why }
+        end
+    end
+    local playerName = CaerdonAPI:GetToonKey()
+    if CaerdonToons and CaerdonToons.GetToons then
+        for _, toon in ipairs(CaerdonToons:GetToons()) do
+            for _, profession in ipairs(toon.professions) do
+                if profession.counts then
+                    Consider(toon.name, toon.isPlayer, profession.name)
+                end
+            end
+        end
+    end
+    -- The played toon as the client has it now: a profession learned this session, and one
+    -- whose recording is filed under the name it has now.
+    if playerName then
+        for _, professionName in ipairs(built.notRecorded) do
+            Consider(playerName, true, professionName)
+        end
+        for professionName, entry in pairs(built.recorded) do
+            local key = playerName .. "\n" .. professionName
+            if built.modes[professionName] ~= "none" and not seen[key] then
+                seen[key] = true
+                local why = RecordingGap(entry)
+                if why then
+                    found[#found + 1] = { toon = playerName, isPlayer = true, professionName = professionName, why = why }
+                end
+            end
+        end
+    end
+    table.sort(found, SortUnread)
+    unread = found
+    return unread
+end
+
+local function GetOptionalItems()
+    if not optionalItems then
+        optionalItems = {}
+        local realm = CaerdonRecipe and CaerdonRecipe.GetRealmRecordedRecipes and CaerdonRecipe:GetRealmRecordedRecipes() or {}
+        for _, professions in pairs(realm) do
+            for _, entry in pairs(professions) do
+                if type(entry) == "table" and type(entry.recipes) == "table" then
+                    for _, recipe in pairs(entry.recipes) do
+                        if type(recipe) == "table" and type(recipe.optional) == "table" then
+                            for itemID in pairs(recipe.optional) do
+                                optionalItems[itemID] = true
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return optionalItems
+end
+
+-- What the saved recordings say of whether an item is one no recipe has a place for, beyond
+-- the recipes that need it (GetRecordedUses):
+--   { heldBack = how many professions are still to read (GetUnreadProfessions): above 0
+--                nothing is said of any item,
+--     optional = an optional slot of a recorded recipe takes it, whichever toon's and
+--                whether or not its profession counts: no recipe needs it, and it is not an
+--                item that no recipe has a place for }
+-- Read from saved variables like GetRecordedUses, and kept by the recorder the same way
+-- (CaerdonWardrobe_Tests/RecordKeys.lua, SEAMS): it names no toon.
+function CaerdonIngredients:GetUnusedFacts(itemID)
+    return { heldBack = #self:GetUnreadProfessions(), optional = GetOptionalItems()[itemID] == true }
+end
+
 -- The toons an ingredient is for, the one it would be sent to first (author decision): those
 -- a recipe that takes it would give skill, the highest rank of the profession first; then
 -- those it merely counts for, the same way. Ties by name. The tooltip's rows and the mail
@@ -543,6 +675,8 @@ end
 --                   name, then by name; nil where none counts,
 --     undecided = how many nothing says of whether they count,
 --     isOutgrown = this toon's recipes take it and none of them counts,
+--     isUnused = no recipe of this toon's takes it and none of another toon's counts for it
+--                   or is undecided: only recipes that count for nothing take it,
 --     others = { other toons': { toon, toonRank, professionName, recipeID, name, quantity,
 --                   learned, favorite, mode, state, isUse, reading } ... },
 --     wantedBy = { { name, professionName, rank, recipe = the first of its recipes that counts,
@@ -635,8 +769,12 @@ function CaerdonIngredients:GetItemInfo(itemID)
     end
 
     local wanted = {}
+    local othersUndecided = 0
     for _, fact in ipairs(uses.others or {}) do
         local isUse, state, _, reading, mode = Judge(fact)
+        if mode ~= "none" and isUse == nil then
+            othersUndecided = othersUndecided + 1
+        end
         local list = mode == "none" and info.othersSetAside or info.others
         list[#list + 1] = {
             toon = fact.toon,
@@ -667,6 +805,7 @@ function CaerdonIngredients:GetItemInfo(itemID)
         end
     end
     table.sort(info.wantedBy, SortToons)
+    info.isUnused = #info.recipes == 0 and #info.wantedBy == 0 and othersUndecided == 0
     return info
 end
 
@@ -733,6 +872,7 @@ end
 -- kept for the session.
 function CaerdonIngredients:OnToonsChanged()
     index, indexUnchecked, othersIndex = nil, false, nil
+    unread, optionalItems = nil, nil
 end
 
 -- types/RecipeMixin.lua wrote a recording, or marked a recorded recipe as learned or as a
@@ -741,9 +881,32 @@ end
 -- of them is no longer what the last one said: in practice a profession's first recording.
 -- With no index there is nothing to compare, and neither with one no item was asked of since
 -- the last refresh: no verdict on screen was made from it.
+-- The same for what is still to read (GetUnreadProfessions), where that was asked for: the
+-- recording that leaves nothing to read is what lets a trade good be called unused, and one
+-- that names an item in an optional slot takes that from it.
 function CaerdonIngredients:OnRecipesRecorded()
     local before = not indexUnchecked and index or nil
+    local unreadBefore, optionalBefore = unread, optionalItems
     index, indexUnchecked = nil, false
+    unread, optionalItems = nil, nil
+    if unreadBefore then
+        local detail
+        local left = #self:GetUnreadProfessions()
+        if (#unreadBefore > 0) ~= (left > 0) then
+            detail = string.format("professions still to read: %d -> %d", #unreadBefore, left)
+        elseif optionalBefore and left == 0 then
+            for itemID in pairs(GetOptionalItems()) do
+                if not optionalBefore[itemID] then
+                    detail = string.format("item %s: in an optional slot", tostring(itemID))
+                    break
+                end
+            end
+        end
+        if detail and CaerdonWardrobe and CaerdonWardrobe.RefreshItems then
+            CaerdonWardrobe:RefreshItems("recipes recorded", detail)
+            return
+        end
+    end
     if not before then
         return
     end

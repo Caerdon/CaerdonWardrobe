@@ -1165,7 +1165,8 @@ eventFrame:SetScript("OnEvent", function()
     -- The ingredient rule reads the kinds kept for the pet as well (IsKeptForPet).
     local iconConfig = CaerdonWardrobeConfig and CaerdonWardrobeConfig.Icon
     if not (iconConfig and (iconConfig.ShowOutdatedFood or iconConfig.ShowOutgrownPotions or iconConfig.ShowOutgrownBandages or
-            iconConfig.ShowOutgrownIngredients or iconConfig.ShowIngredientsForOtherToons)) then
+            iconConfig.ShowOutgrownIngredients or iconConfig.ShowUnusedTradeGoods or
+            iconConfig.ShowIngredientsForOtherToons)) then
         return
     end
     local previous = carried

@@ -1189,7 +1189,7 @@ return function(H, S)
             local toons = capped.env.CaerdonToons
             local own = capped.env.UnitName("player")
             local saved = capped.Saved().Cooking
-            Equal(saved.version, 2, "modes: a recording says which version it is")
+            Equal(saved.version, 3, "modes: a recording says which version it is")
             Equal(saved.recipes[STOCK].output, STOCKPOT, "modes: it has what a recipe makes")
             Equal(saved.recipes[PIE].output, false, "modes: and that a recipe makes no item the client names")
             Equal(saved.recipes[PIE].favorite, nil, "modes: no recipe is a favorite yet")
@@ -1788,5 +1788,198 @@ return function(H, S)
         Check(world.Info(WOLF).hasUse == true, "lines: the profession's rank is not held against a recipe's gray rank")
         Check(Has(world.Section(WOLF), "said at rank 150; read by the recorded colour"), "lines: and the export says how it was read")
         world.Errors("lines")
+    end
+    ------------------------------------------------------------------------------------
+    -- A trade good no toon has a use for: sold where the player asked for that, and only
+    -- once every profession of every toon is read
+    ------------------------------------------------------------------------------------
+    do
+        -- A material as a WoW Forever client has it (Raptor Hide 4461, a recorded fixture):
+        -- class Trade Goods, a crafting reagent to the client, a vendor price, no use.
+        local function Material(name)
+            return { name = name, quality = 1, level = 30, minLevel = 0, type = "Trade Goods", subType = "Leather",
+                stack = 10, equipLoc = "INVTYPE_NON_EQUIP_IGNORE", price = 208, classID = 7, subClassID = 6,
+                craftingReagent = true }
+        end
+        local RAPTOR, BOMB, PELT, FREE, SALT, LARD, TALLOW, FAT = 970021, 970022, 970023, 970024, 970025, 970026, 970027, 970028
+        ITEMS[RAPTOR], ITEMS[SALT], ITEMS[LARD] = Material("Raptor Hide"), Material("Coarse Salt"), Material("Lard")
+        ITEMS[TALLOW], ITEMS[FAT] = Material("Tallow"), Material("Bear Fat")
+        -- A trade good with a use of its own, one the client does not call a crafting
+        -- reagent, and one no vendor pays for.
+        ITEMS[BOMB] = Material("Rough Bomb")
+        ITEMS[BOMB].spell = { name = "Rough Bomb", id = 4064 }
+        ITEMS[PELT] = Material("Odd Pelt")
+        ITEMS[PELT].craftingReagent = nil
+        ITEMS[FREE] = Material("Worthless Scale")
+        ITEMS[FREE].price = 0
+        -- A crafting reagent to the client that is of another class: a gem to socket.
+        local GEM = 970029
+        ITEMS[GEM] = Material("Plain Gem")
+        ITEMS[GEM].type, ITEMS[GEM].subType, ITEMS[GEM].classID, ITEMS[GEM].subClassID = "Gem", "Red", 3, 0
+
+        local saved = {
+            globalRecipeNameToID = {},
+            Farrealm = {
+                -- Another toon's whole list, from before optional slots were written down:
+                -- a recipe gray to it, and one that still gives it skill.
+                Dorn = { knownRecipes = {}, scannedProfessions = {}, tools = {}, recipes = {
+                    Cooking = { skillLine = COOKING, rank = 100, maxRank = 225, line = "Cooking", complete = true,
+                        build = "70938", version = 2, recipes = {
+                            [9501] = { name = "Tallow Candle", learned = true, difficulty = GRAY, maxTrivialLevel = 60,
+                                reagents = { [TALLOW] = 1 } },
+                            [9502] = { name = "Bear Stew", learned = true, difficulty = GREEN, maxTrivialLevel = 160,
+                                reagents = { [FAT] = 1 } },
+                        } },
+                } },
+            },
+        }
+        -- And a profession it has that was never opened.
+        local professions = { Farrealm = { Dorn = { Cooking = { skillLevel = 100 }, Leatherworking = { skillLevel = 50 } } } }
+        local world = Start({ flavor = "forever", label = "unused", saved = saved, professions = professions })
+        local env = world.env
+        local iconConfig = env.CaerdonWardrobeConfig.Icon
+        local ingredients, toons = env.CaerdonIngredients, env.CaerdonToons
+        local player = env.CaerdonAPI:GetToonKey()
+        -- An optional slot that takes a material, and a gray recipe of the toon's own.
+        world.recipes[RIBS].slots[2] = Slot({ SALT }, 1, MODIFYING, false)
+        world.recipes[ROAST].slots[2] = Slot({ LARD }, 1)
+
+        local function Judged(itemID)
+            local item = world.Item(itemID)
+            local ready, status, result
+            world.client:TickUntil(function()
+                ready, status, _, result = item:GetCaerdonStatus()
+                return ready
+            end, 10)
+            return status, result or {}
+        end
+        local function Refresh()
+            env.CaerdonWardrobe:RefreshItems("test")
+        end
+        -- What is still to read, as "toon: profession (why)" in its order.
+        local function Unread()
+            local parts = {}
+            for _, entry in ipairs(ingredients:GetUnreadProfessions()) do
+                parts[#parts + 1] = string.format("%s: %s (%s)", entry.isPlayer and "player" or entry.toon, entry.professionName, entry.why)
+            end
+            return table.concat(parts, "; ")
+        end
+
+        Equal(iconConfig.ShowUnusedTradeGoods, false, "unused: off by default")
+        Equal(Judged(RAPTOR), "", "unused: off, a material no recipe takes has no status")
+        Equal(world.Info(RAPTOR), nil, "unused: no recorded recipe takes it")
+
+        iconConfig.ShowUnusedTradeGoods = true
+        Refresh()
+        Equal(Unread(), "player: Cooking (never); player: First Aid (never); Dorn: Cooking (old); Dorn: Leatherworking (never)",
+            "unused: every profession of every toon that is not read whole is named, the played toon's first")
+        Equal(ingredients:GetUnusedFacts(RAPTOR).heldBack, 4, "unused: and a verdict gets their number")
+        Equal(Judged(RAPTOR), "", "unused: nothing is said while a profession is still to read")
+
+        -- The two ways out for a profession: the player says it counts for nothing, or its
+        -- window is opened. Dorn's Leatherworking and this toon's First Aid go the first way.
+        Equal(toons:SetProfessionMode("Dorn", "Leatherworking", "none"), true, "unused: a profession is set aside")
+        Equal(toons:SetProfessionMode(player, "First Aid", "none"), true, "unused: and one of the played toon's")
+        Equal(Unread(), "player: Cooking (never); Dorn: Cooking (old)", "unused: a profession that counts for nothing is not waited for")
+        -- Dorn's list as its next session with the window open leaves it.
+        env.CaerdonRecipeData.Farrealm.Dorn.recipes.Cooking.version = 3
+        ingredients:OnToonsChanged()
+        Refresh()
+        Equal(Unread(), "player: Cooking (never)", "unused: a recording with its optional slots is read")
+        Equal(Judged(RAPTOR), "", "unused: still nothing with one profession left")
+
+        -- The window opens on the last one: the items are judged again for that.
+        local before = world.reasons["recipes recorded"] or 0
+        world.Open()
+        Equal(world.Saved().Cooking.version, 3, "unused: a recording says it has the optional slots")
+        Equal(world.Saved().Cooking.recipes[RIBS].optional and world.Saved().Cooking.recipes[RIBS].optional[SALT], true,
+            "unused: an optional slot's item is written down with its recipe")
+        Equal(world.Saved().Cooking.recipes[RIBS].reagents[SALT], nil, "unused: and is not what the recipe takes")
+        Equal(world.Saved().Cooking.recipes[STEAK].optional, nil, "unused: a recipe with no optional slot has none")
+        Equal(Unread(), "", "unused: nothing is left to read")
+        Equal((world.reasons["recipes recorded"] or 0) - before, 1, "unused: the recording that leaves nothing to read asks again")
+        Equal(world.details["recipes recorded"], "professions still to read: 1 -> 0", "unused: and says why")
+
+        local status, result = Judged(RAPTOR)
+        Equal(status, "sellable", "unused: a material no toon has a use for is one to sell")
+        Equal(result.spareRule, "ingredientUnused", "unused: by its own rule")
+        Equal((env.CaerdonItem:GetSpareRuleText(result.spareRule)), "No toon of yours has a use for it", "unused: which has its words")
+        -- Another toon's recipe takes it and is gray to it: no toon has a use for it.
+        status, result = Judged(TALLOW)
+        Equal(status, "sellable", "unused: one only a recipe that does not count takes")
+        Equal(result.spareRule, "ingredientUnused", "unused: by the same rule")
+        -- One that still counts for another toon is that toon's.
+        Equal(Judged(FAT), "send", "unused: one another toon has a use for is one to send")
+        iconConfig.ShowIngredientsForOtherToons = false
+        Refresh()
+        Equal(Judged(FAT), "", "unused: and not one to sell with the mail icon off")
+        iconConfig.ShowIngredientsForOtherToons = true
+        -- A recipe of the toon's own takes it and is gray: the other option's to say.
+        status, result = Judged(LARD)
+        Equal(status, "sellable", "unused: one the toon's own recipes have outgrown is one to sell")
+        Equal(result.spareRule, "ingredientOutgrown", "unused: by the rule for those")
+        iconConfig.ShowOutgrownIngredients = false
+        Refresh()
+        Equal(Judged(LARD), "", "unused: and has no status with that option off")
+        iconConfig.ShowOutgrownIngredients = true
+        -- What the rule leaves alone.
+        Equal(ingredients:GetUnusedFacts(SALT).optional, true, "unused: an optional slot of a recipe takes it")
+        Equal(Judged(SALT), "", "unused: which is a place for it")
+        Equal(Judged(BOMB), "", "unused: a trade good with a use of its own")
+        Equal(Judged(PELT), "", "unused: one the client does not call a crafting reagent")
+        Equal(Judged(FREE), "", "unused: one no vendor pays for")
+        Equal(Judged(GEM), "", "unused: a crafting reagent that is no trade good")
+        Equal(Judged(WOLF), "", "unused: one a recipe of the toon's counts for")
+
+        local section = world.Section(RAPTOR)
+        Check(Has(section, "  Show Unused Trade Goods: true") and Has(section, "  Status From This Rule: sellable (unused)") and
+            Has(section, "  In An Optional Slot Of A Recorded Recipe: false") and
+            Has(section, "  Professions Still To Read (any toon): none"), "unused: the export says all of it (" .. tostring(section) .. ")")
+
+        -- A profession learned since: waited for again, and the items are as before.
+        world.professions[#world.professions + 1] = { "Alchemy", 171 }
+        Refresh()
+        Equal(Unread(), "player: Alchemy (never)", "unused: a profession the toon learned is still to read")
+        Equal(Judged(RAPTOR), "", "unused: and nothing is said again")
+        section = world.Section(RAPTOR)
+        Check(Has(section, "  Professions Still To Read (any toon): 1") and Has(section, "    - this toon: Alchemy (no recording)"),
+            "unused: the export names it (" .. tostring(section) .. ")")
+        world.Errors("unused")
+    end
+
+    ------------------------------------------------------------------------------------
+    -- A filtered list over a recording from before the optional slots: still an old one
+    ------------------------------------------------------------------------------------
+    do
+        local saved = {
+            globalRecipeNameToID = {},
+            Farrealm = {
+                Zzyxa = { knownRecipes = {}, scannedProfessions = {}, tools = {}, recipes = {
+                    Cooking = { skillLine = COOKING, rank = 150, maxRank = 225, line = "Cooking", complete = true,
+                        build = "70938", version = 2, recipes = {
+                            [ROAST] = { name = "Roasted Boar", learned = true, difficulty = GRAY, maxTrivialLevel = 90,
+                                reagents = { [BOAR] = 1 } },
+                        } },
+                } },
+            },
+        }
+        local world = Start({ flavor = "forever", label = "old recording", fullList = false, saved = saved })
+        world.professions = { { "Cooking", COOKING } }
+        world.filtered = true
+        world.listed = { STEAK }
+        world.Open()
+        local cooking = world.Saved().Cooking
+        Equal(cooking.complete, true, "old recording: a filtered list leaves it the whole one")
+        Equal(cooking.version, 2, "old recording: and of the version it was, the hidden recipes being as they were")
+        Check(cooking.recipes[ROAST] ~= nil and cooking.recipes[STEAK] ~= nil, "old recording: with the shown recipe read")
+        local unread = world.env.CaerdonIngredients:GetUnreadProfessions()
+        Check(#unread == 1 and unread[1].professionName == "Cooking" and unread[1].why == "old",
+            "old recording: so its profession is still to read")
+        world.filtered = false
+        world.listed = { STEAK, ROAST, CAKE, RIBS, MYSTERY }
+        world.Open()
+        Equal(world.Saved().Cooking.version, 3, "old recording: the whole list makes it a new one")
+        Equal(#world.env.CaerdonIngredients:GetUnreadProfessions(), 0, "old recording: and nothing is left to read")
+        world.Errors("old recording")
     end
 end

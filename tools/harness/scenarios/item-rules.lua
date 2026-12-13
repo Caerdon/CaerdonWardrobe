@@ -296,6 +296,9 @@ return function(H, S)
             client:LoadAddonFile("CaerdonWardrobe", H.addonDir, "config/Items.lua", namespace)
         end
         rawset(client.env, "CaerdonWardrobeConfig", H.DeepCopy(namespace:GetDefaultConfig()))
+        -- The row that says why a copy is one to sell is checked where it is asked for
+        -- ("why sold"); the other rows here are read alone.
+        client.env.CaerdonWardrobeConfig.Tooltip.ShowSellReason = false
         rawset(client.env, "CaerdonRecipeData", H.DeepCopy(SAVED))
         rawset(client.env, "CaerdonProfessionData", H.DeepCopy(PROFESSIONS))
         if options.keep then
@@ -565,6 +568,17 @@ return function(H, S)
                 section:find("This Item: not on the list", 1, true) ~= nil,
                 label .. "export: an item that is not on the list (" .. section .. ")")
             Equal(world.Tooltip(SUPERIOR, 0, 2), "", label .. "tooltip: an item that is not on the list has no row")
+
+            -- Why it is one to sell: the rule's words, on the copy's tooltip, where asked for.
+            local tooltipConfig = world.env.CaerdonWardrobeConfig.Tooltip
+            tooltipConfig.ShowSellReason = true
+            Equal(world.Tooltip(SUPERIOR, 0, 2), "(sellable) Sell => A potion you have outgrown",
+                label .. "why sold: the icon, a word, and the rule's words")
+            Equal(table.concat(world.rows[1].right, " "), "0.6 0.6 0.6", label .. "why sold: the rule's words in gray")
+            Equal(world.Tooltip(SUPERIOR), "", label .. "why sold: a tooltip of the link has no row: no icon is drawn there")
+            Equal(world.Tooltip(MAJOR, 0, 1), "", label .. "why sold: a copy that is not one to sell has none")
+            tooltipConfig.ShowSellReason = false
+            Equal(world.Tooltip(SUPERIOR, 0, 2), "", label .. "why sold: switched off, no row")
 
             -- The potion kept whole: no pile of it is one to sell, wherever it lies.
             local before = world.KeepRefreshes()

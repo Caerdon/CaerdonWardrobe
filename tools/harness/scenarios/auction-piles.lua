@@ -178,6 +178,9 @@ return function(H, S)
         local namespace = H.LoadAddon(client, "CaerdonWardrobe", H.addonDir)
         client:LoadAddonFile("CaerdonWardrobe", H.addonDir, "config/Config.lua", namespace)
         rawset(client.env, "CaerdonWardrobeConfig", H.DeepCopy(namespace:GetDefaultConfig()))
+        -- Read alone: the row that says why a copy is one to sell is item-rules.lua's to check,
+        -- and the one case here, above the auction row, is asked for where it is.
+        client.env.CaerdonWardrobeConfig.Tooltip.ShowSellReason = false
         client:Fire("ADDON_LOADED", "CaerdonWardrobe")
         client:Fire("VARIABLES_LOADED")
         client:Fire("PLAYER_LOGIN")
@@ -325,6 +328,12 @@ return function(H, S)
             label .. "tooltip: the row of a spare pile has the spare piles' number")
         Equal(world.rightColour, "0.1 1.0 0.1", label .. "tooltip: the gain in green")
         Equal(world.Tooltip(SUPERIOR, 0, 2), "", label .. "tooltip: a kept pile has no row")
+        -- Why the pile is spare stands above the price, with the icon the button shows.
+        world.config.Tooltip.ShowSellReason = true
+        Equal(world.Tooltip(SUPERIOR, 0, 4), "(auction) Sell => A potion you have outgrown | (auction) Auction 6 at 6s each => +16s 95c over vendor",
+            label .. "tooltip: why it is spare, above the price")
+        Equal(world.Tooltip(SUPERIOR, 0, 2), "", label .. "tooltip: and a kept pile has neither")
+        world.config.Tooltip.ShowSellReason = false
         Equal(world.Tooltip(SUPERIOR), "", label .. "tooltip: nor has a link that is no copy")
         world.config.Tooltip.ShowAuctionValue = false
         Equal(world.Tooltip(SUPERIOR, 0, 4), "", label .. "tooltip: switched off, no row")

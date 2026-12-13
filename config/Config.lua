@@ -323,7 +323,7 @@ function CaerdonWardrobeConfigMixin:OnEvent(event, ...)
         -- Which of another toon's recipes an ingredient is sent for was a setting here
         -- (IngredientsForOtherToons); each toon's profession says it now, on the Toons page.
         CaerdonWardrobeConfig.Icon.IngredientsForOtherToons = nil
-        for _, key in ipairs({ "ShowIngredientsForOtherToons", "ShowOutgrownIngredients", "ShowKeptIngredients",
+        for _, key in ipairs({ "ShowIngredientsForOtherToons", "ShowOutgrownIngredients", "ShowUnusedTradeGoods", "ShowKeptIngredients",
             "AuctionTradeGoods", "AuctionConsumables", "ShowQuestItemsForOtherToons" }) do
             if CaerdonWardrobeConfig.Icon[key] == nil then
                 CaerdonWardrobeConfig.Icon[key] = NS:GetDefaultConfig().Icon[key]
@@ -384,6 +384,9 @@ function CaerdonWardrobeConfigMixin:OnEvent(event, ...)
         end
         if CaerdonWardrobeConfig.Tooltip.ShowQuestTotal == nil then
             CaerdonWardrobeConfig.Tooltip.ShowQuestTotal = NS:GetDefaultConfig().Tooltip.ShowQuestTotal
+        end
+        if CaerdonWardrobeConfig.Tooltip.ShowSellReason == nil then
+            CaerdonWardrobeConfig.Tooltip.ShowSellReason = NS:GetDefaultConfig().Tooltip.ShowSellReason
         end
         if CaerdonWardrobeConfig.Tooltip.ShowAuctionValue == nil then
             CaerdonWardrobeConfig.Tooltip.ShowAuctionValue = NS:GetDefaultConfig().Tooltip.ShowAuctionValue
@@ -666,6 +669,10 @@ function NS:GetDefaultConfig()
             -- another toon is still working on one of them.
             ShowQuestItemsForOtherToons = true,
             ShowOutgrownIngredients = outgrownIngredients,
+            -- The sell icon on a trade good that no recipe of any of the player's toons has a
+            -- use for. It rests on what the recordings do not hold, so it is the player's to
+            -- switch on, and held back while a profession of a toon is still to read.
+            ShowUnusedTradeGoods = false,
             -- The mark on an ingredient the toon keeps for a recipe of its own: the icon of
             -- the profession most of those recipes are of. Off: such a one has no icon.
             ShowKeptIngredients = false,
@@ -786,6 +793,9 @@ function NS:GetDefaultConfig()
             ShowQuestNames = true,
             -- The row that says how many of it the toon has of what those quests take.
             ShowQuestTotal = true,
+            -- The row under an item with the sell icon, or the auction icon in its place: which
+            -- of the addon's rules made it one to sell.
+            ShowSellReason = true,
             -- The row under an item with the auction icon: the price it is judged by, for how
             -- many, and how much more than a vendor that pays.
             ShowAuctionValue = true,

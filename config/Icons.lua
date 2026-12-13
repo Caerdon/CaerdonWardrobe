@@ -733,10 +733,56 @@ function CaerdonWardrobeConfigIcons:Register()
         { key = "sellableInBankAndBags", text = "Bags and bank", tooltip = "Show the icon on items in your bags and bank.", configSection = "Icon", configSubsection = "ShowSellable", configValue = "BankAndBags" },
         { key = "sellableInGuildBank", text = "Guild bank", tooltip = "Show the icon on items in the guild bank.", configSection = "Icon", configSubsection = "ShowSellable", configValue = "GuildBank" },
     })
+    self:AddCheckbox({ key = "showSellReason", text = "Say in its tooltip why it is one to sell", tooltip = "Adds a row to the tooltip of an item in your bags or bank that has this icon, or the auction icon in its place: which of the choices below made it one to sell, such as \"Gear that is no upgrade for you\" or \"Food or drink you have outgrown\". An item you have a rule for on the Items page has the rule's own row instead.", configSection = "Tooltip", configValue = "ShowSellReason" })
     self:AddCheckbox({ key = "showOutdatedFood", text = "Food and drink I have outgrown", tooltip = "Shows the sellable icon on food or drink when you carry a better one of the same kind that you can use. Your best food and best drink are never marked; of several that are equally good, the one you carry the most of is kept. Hunters keep food their pet still eats.", configSection = "Icon", configValue = "ShowOutdatedFood" })
     self:AddCheckbox({ key = "showOutgrownPotions", text = "Healing and mana potions I have outgrown", tooltip = "Keeps the best 5 healing potions and the best 5 mana potions you carry and can use, and shows the sellable icon on the stacks after those. Your best potion of each is always kept, however many you carry. Below it whole stacks are kept, the largest first, until there are 5: with 2 of your best potion, a full stack of the next one is kept and a partial stack beside it is marked. Never on a potion that restores both health and mana or does anything else, and never on elixirs or flasks.", configSection = "Icon", configValue = "ShowOutgrownPotions" })
     self:AddCheckbox({ key = "showOutgrownBandages", text = "Bandages I have outgrown", tooltip = "Keeps the best 20 bandages you carry and can use, and shows the sellable icon on the stacks after those. The best is the bandage that asks for the highest rank of its skill. Your best bandage is always kept, however many you carry. Below it whole stacks are kept, the largest first, until there are 20. Never on a bandage you cannot use yet, and never on one that binds to you, such as a battleground's.", configSection = "Icon", configValue = "ShowOutgrownBandages" })
     self:AddCheckbox({ key = "showOutgrownIngredients", text = "Ingredients my recipes have outgrown", tooltip = "Shows the sellable icon on an ingredient that recipes of this toon's take when it keeps it for none of them. Which recipes it keeps materials for is chosen per profession on the Toons page; left alone, that is every recipe that would still give skill, and at the profession's highest rank the recipes it knows that are not gray. Each profession has to have been opened once so its recipes are recorded. Never on an ingredient no recipe of yours takes, one that another toon gets the mail icon for, or food kept for a hunter's pet.", configSection = "Icon", configValue = "ShowOutgrownIngredients" })
+    -- What the option below waits for: the professions whose recipes are not all known
+    -- here, a toon a part ("Name: Alchemy, Cooking; Other: Mining"), and how many they are.
+    -- nil and 0 where nothing is missing. It is said on the option's own row and in its
+    -- hover text, which take no room while there is nothing to say: a line of its own under
+    -- the option kept the room of its longest text, a gap once everything was read.
+    local function UnreadProfessions()
+        local unread = CaerdonIngredients and CaerdonIngredients.GetUnreadProfessions and
+            CaerdonIngredients:GetUnreadProfessions() or {}
+        if #unread == 0 then
+            return nil, 0
+        end
+        local parts, byToon = {}, {}
+        for _, entry in ipairs(unread) do
+            local part = byToon[entry.toon]
+            if not part then
+                part = { toon = entry.toon, names = {} }
+                byToon[entry.toon] = part
+                parts[#parts + 1] = part
+            end
+            part.names[#part.names + 1] = entry.professionName
+        end
+        local shown = {}
+        for index = 1, math.min(#parts, 8) do
+            shown[index] = parts[index].toon .. ": " .. table.concat(parts[index].names, ", ")
+        end
+        return table.concat(shown, "; ") ..
+            (#parts > 8 and string.format("; and %d more toons", #parts - 8) or ""), #unread
+    end
+    local UNUSED_TEXT = "Trade goods none of my toons have a use for"
+    local UNUSED_TOOLTIP = "Shows the sellable icon on a crafting material that none of your toons on this realm keeps for a recipe: no recipe of this toon's takes it, and no recipe that another toon keeps materials for does. Which recipes a toon keeps materials for is chosen per profession on the Toons page.\n\nOnly once the recipes of every profession of every toon are known here, so a material is not marked because a profession was never looked at. Until then this option's row says how many professions it waits for, and this text names them at its end. For each of them, open the profession's window on that toon once with no filter on its list, or choose \"Nothing\" for it on the Toons page.\n\nNever on an item with a use of its own, one a quest takes, one a recipe can take as an optional reagent, or food kept for a hunter's pet. The addon knows recipes and quests, and nothing else a material may be good for: an item you want to keep all the same gets a rule on the Items page."
+    local unusedBox = self:AddCheckbox({ key = "showUnusedTradeGoods", text = UNUSED_TEXT, tooltip = function()
+        local waiting = UnreadProfessions()
+        if not waiting then
+            return UNUSED_TOOLTIP
+        end
+        return UNUSED_TOOLTIP .. "\n\n|cffff8040Not in effect yet.|r It waits for the recipes of " .. waiting .. "."
+    end, configSection = "Icon", configValue = "ShowUnusedTradeGoods" })
+    local refreshUnusedBox = unusedBox.caerdonRefresh
+    unusedBox.caerdonRefresh = function()
+        refreshUnusedBox()
+        local _, count = UnreadProfessions()
+        unusedBox.label:SetText(UNUSED_TEXT .. (count > 0 and string.format("  |cff999999(waits for %d %s)|r", count,
+            count == 1 and "profession" or "professions") or ""))
+    end
+    unusedBox.caerdonRefresh()
     self:AddCheckbox({ key = "showUnlearnableRecipes", text = "Soulbound recipes of a profession I do not have", tooltip = "Shows the sellable icon on a recipe that is bound to this toon and belongs to a profession it has not learned, once both of its primary profession slots are taken. Never while a slot is free, and never for cooking, first aid or fishing, which can always be learned. Switch this off if you keep such recipes for a change of profession.", configSection = "Icon", configValue = "ShowUnlearnableRecipes" })
     self:AddCheckbox({ key = "showSpareBags", text = "Bags no bigger than the ones I have equipped", tooltip = "Shows the sellable icon on a bag when every bag slot it fits is filled and it would improve none of them. Never while such a slot is empty, and never when the comparison is unclear, such as a herb bag against a reagent bag. A quiver is only marked when you have one of its kind equipped that is at least as big. Where the bank has bag slots of its own, an ordinary bag is never marked while there is a place for it there: a slot you bought that is empty or holds a smaller bag, or a slot you have not bought yet when the bag is as big as the smallest bag you wear.", configSection = "Icon", configValue = "ShowSpareBags" })
     self:AddLabel("Your own rule for an item: the Items page.",

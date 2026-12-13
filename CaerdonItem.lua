@@ -113,6 +113,7 @@ local SPARE_RULES = {
     potion = { status = "sellable", text = L["A potion you have outgrown"] },
     bandage = { status = "sellable", text = L["A bandage you have outgrown"] },
     ingredientOutgrown = { status = "sellable", text = L["An ingredient your recipes have outgrown"] },
+    ingredientUnused = { status = "sellable", text = L["No toon of yours has a use for it"] },
     questForToon = { status = "send", text = L["Another toon still hands it in"] },
     taughtForToon = { status = "send", text = L["Another toon can learn it"] },
     recipeForToon = { status = "send", text = L["Another toon can learn it"] },
@@ -1959,26 +1960,37 @@ end
 -- petAside: what the rule would say were the item not kept for the pet. The food module asks
 -- that while it chooses the pet's food (a kind to send is not kept as the second one), so the
 -- pet's food is not asked for here: it is not chosen yet.
+--
+-- And, where the player asked for it, "sellable" for a trade good no toon has a use for: no
+-- recipe of this toon's takes it and none of another toon's counts for it, which is said of
+-- an item no recorded recipe takes at all (no ingredient info). That rests on what is not in
+-- the recordings, so it is held to more than the rest: an item of the class Trade Goods that
+-- the client itself calls a crafting reagent and that has no use of its own (an engineer's
+-- explosives are trade goods), no optional slot of a recorded recipe takes it, and every
+-- profession of every toon of the realm has a recording of all its recipes
+-- (CaerdonIngredients:GetUnusedFacts). The third value is then "unused".
 function CaerdonItemMixin:GetIngredientStatus(petAside)
     local iconConfig = CaerdonWardrobeConfig.Icon
     local showSend = iconConfig.ShowIngredientsForOtherToons == true
     local showOutgrown = iconConfig.ShowOutgrownIngredients == true
     local showKept = iconConfig.ShowKeptIngredients == true
-    if not (showSend or showOutgrown or showKept) then
+    local showUnused = iconConfig.ShowUnusedTradeGoods == true
+    if not (showSend or showOutgrown or showKept or showUnused) then
         return nil, nil
     end
+    local itemID = self:GetItemID()
     local info = self:GetIngredientInfo()
-    if not info then
+    if not itemID or (not info and not showUnused) then
         return nil, nil
     end
-    if (info.hasUse or info.undecided > 0) and not (showKept and info.hasUse) then
+    if info and (info.hasUse or info.undecided > 0) and not (showKept and info.hasUse) then
         return nil, info
     end
-    local _, _, _, _, _, itemClassID = C_Item.GetItemInfoInstant(self:GetItemID())
+    local _, _, _, _, _, itemClassID = C_Item.GetItemInfoInstant(itemID)
     if itemClassID ~= Enum.ItemClass.Tradegoods and not self:GetIsCraftingReagent() then
         return nil, info
     end
-    if info.hasUse then
+    if info and info.hasUse then
         return "ingredient", info
     end
     local questInfo = self:GetQuestItemInfo()
@@ -1989,12 +2001,11 @@ function CaerdonItemMixin:GetIngredientStatus(petAside)
             return nil, info
         end
     end
-    local itemID = self:GetItemID()
     if self:GetProfessionToolInfo() ~= nil or (not petAside and CaerdonFoodDrink:IsKeptForPet(itemID)) then
         return nil, info
     end
 
-    if showSend and not self:IsSoulbound() and self:GetBinding() ~= CaerdonItemBind.BindOnPickup then
+    if info and showSend and not self:IsSoulbound() and self:GetBinding() ~= CaerdonItemBind.BindOnPickup then
         if #info.wantedBy > 0 then
             -- Asked last: it is the one question here that goes to another addon's data.
             local vendorInfo = self:GetVendorInfo()
@@ -2003,11 +2014,23 @@ function CaerdonItemMixin:GetIngredientStatus(petAside)
             end
         end
     end
-    if showOutgrown and info.isOutgrown then
+    if info and showOutgrown and info.isOutgrown then
         local itemLink = self:GetItemLink()
         local sellPrice = itemLink and select(11, C_Item.GetItemInfo(itemLink))
         if sellPrice and sellPrice > 0 then
             return "sellable", info
+        end
+    end
+    if showUnused and (info == nil or info.isUnused) and itemClassID == Enum.ItemClass.Tradegoods and
+        self:GetIsCraftingReagent() and C_Item.GetItemSpell(itemID) == nil then
+        -- Asked last: it walks every toon's professions the first time.
+        local facts = CaerdonIngredients:GetUnusedFacts(itemID)
+        if facts and facts.heldBack == 0 and not facts.optional then
+            local itemLink = self:GetItemLink()
+            local sellPrice = itemLink and select(11, C_Item.GetItemInfo(itemLink))
+            if sellPrice and sellPrice > 0 then
+                return "sellable", info, "unused"
+            end
         end
     end
     return nil, info
@@ -3932,17 +3955,18 @@ function CaerdonItemMixin:GetCaerdonStatus(feature, locationInfo)
     end
 
     -- Ingredients this toon has no use for: one another toon's recipes take is one to send,
-    -- one its own recipes have outgrown is sold or listed (docs/dev-notes.md, Ingredients).
+    -- one its own recipes have outgrown is sold or listed, and so is a trade good no toon
+    -- has a use for where the player asked for that (docs/dev-notes.md, Ingredients).
     -- And one it keeps for a recipe of its own, where the player wants those marked: the
     -- icon of the profession most of the recipes that count are of, kept with the verdict
     -- for the drawing (bindingResult.keptIcon), and the profession's skill line, by which an
     -- icon theme has its own picture of it (bindingResult.keptLine).
     if mogStatus == nil or mogStatus == "" then
-        local ingredientStatus, ingredientInfo = self:GetIngredientStatus()
+        local ingredientStatus, ingredientInfo, ingredientWhy = self:GetIngredientStatus()
         if ingredientStatus == "send" then
             mogStatus = Spare("send", "ingredientForToon", mogStatus)
         elseif ingredientStatus == "sellable" then
-            mogStatus = Spare("sellable", "ingredientOutgrown", mogStatus)
+            mogStatus = Spare("sellable", ingredientWhy == "unused" and "ingredientUnused" or "ingredientOutgrown", mogStatus)
         else
             mogStatus = ingredientStatus or mogStatus
         end

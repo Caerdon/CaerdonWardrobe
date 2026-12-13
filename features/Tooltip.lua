@@ -188,6 +188,8 @@ local function ShowItemTooltip(tooltip)
         xpcall(function() Tooltip:AddWeaponToTrain(tooltip, copyItem) end, geterrorhandler())
         -- The auction line is of the copy too: the icon is one of the bags and the bank, and
         -- a spare pile has a verdict of its own.
+        -- Why the copy has the sell icon, or the auction icon in its place: of the copy as well.
+        xpcall(function() Tooltip:AddSellReason(tooltip, copyItem) end, geterrorhandler())
         local iconRow = false
         xpcall(function() iconRow = Tooltip:AddAuctionValue(tooltip, copyItem) == true end, geterrorhandler())
         -- The item rule's line is of the copy where the rule keeps an amount of the item, and
@@ -822,6 +824,42 @@ function TooltipMixin:AddItemRule(tooltip, copyItem, shownItem, hasAuctionRow)
         -- A pile beyond the amount that is kept.
         Kept(format(L["%s, not this pile"], CaerdonItemRules:GetAmountText(info.amount, stackSize, "keep")), true)
     end
+end
+
+-- A copy that has the sell icon, or the auction icon in its place, by one of the addon's
+-- rules: which rule, in its words, as the sell list at a vendor says it (the verdict's
+-- spareRule; CaerdonItem:GetSpareRuleText). One row, in the form of the others: the icon as on
+-- the button, "Sell", and on the right why: "Gear that is no upgrade for you". With the
+-- auction icon it stands above that icon's own row, which says the price.
+-- Not for a copy the player's own rule makes one to sell, whose row is the rule's (the pin:
+-- AddItemRule), nor for a trade good that has the auction icon for its price alone, which no
+-- rule makes spare and whose row is the auction one. Of the copy alone, as the auction row:
+-- the icon is one of the bags and the bank. Tooltip.ShowSellReason turns it off.
+function TooltipMixin:AddSellReason(tooltip, copyItem)
+    local tooltipConfig = CaerdonWardrobeConfig and CaerdonWardrobeConfig.Tooltip
+    if tooltipConfig and tooltipConfig.ShowSellReason == false then
+        return
+    end
+    if not copyItem or copyItem:IsItemEmpty() then
+        return
+    end
+    local isReady, status, _, result = copyItem:GetCaerdonStatus()
+    if not isReady or not (status == "sellable" or status == "auction") or type(result) ~= "table" then
+        return
+    end
+    local rule = result.spareRule
+    if not rule or rule == "itemRuleSell" then
+        return
+    end
+    local text, ruleStatus = CaerdonItem:GetSpareRuleText(rule)
+    if not text or ruleStatus ~= "sellable" then
+        return
+    end
+    local size = self:GetQuestRowIconSize(tooltip)
+    local gray = TOON_GRAY
+    tooltip:AddDoubleLine(self:GetRowIcon(status == "auction" and "auction" or "sellable", size) .. L["Sell"], text,
+        1, 1, 1, gray[1], gray[2], gray[3])
+    return true
 end
 
 -- An item with the auction icon: what the icon goes by. The icon says the auction house pays

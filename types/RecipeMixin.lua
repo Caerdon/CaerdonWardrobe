@@ -164,6 +164,9 @@ end
 -- modifying and finishing reagents) is left out. A slot that takes one of several items
 -- (retail's quality tiers) names each of them.
 -- Second: the item the recipe makes, false where it makes none (an enchantment).
+-- Third: the items of the slots left out, { [itemID] = true }, nil where there is none. A
+-- recipe can take them and does not need them, so they are no reason to keep or to send an
+-- item, and they are a word that some recipe has a place for it.
 local function ReadRecipeReagents(recipeID)
     local ok, schematic = pcall(C_TradeSkillUI.GetRecipeSchematic, recipeID, false)
     if not ok or type(schematic) ~= "table" or type(schematic.reagentSlotSchematics) ~= "table" then
@@ -173,24 +176,35 @@ local function ReadRecipeReagents(recipeID)
         schematic.outputItemID or false
 
     local basic = Enum.CraftingReagentType and Enum.CraftingReagentType.Basic or 1
-    local reagents = {}
+    local reagents, optional = {}, nil
     for _, slot in ipairs(schematic.reagentSlotSchematics) do
-        if type(slot) == "table" and type(slot.reagents) == "table" and
-            (slot.reagentType == basic or slot.required == true) then
+        if type(slot) == "table" and type(slot.reagents) == "table" then
+            local needed = slot.reagentType == basic or slot.required == true
             for _, reagent in ipairs(slot.reagents) do
                 local itemID = type(reagent) == "table" and reagent.itemID
                 if type(itemID) == "number" and itemID > 0 then
-                    reagents[itemID] = slot.quantityRequired or 1
+                    if needed then
+                        reagents[itemID] = slot.quantityRequired or 1
+                    else
+                        optional = optional or {}
+                        optional[itemID] = true
+                    end
                 end
             end
         end
     end
-    return reagents, output
+    return reagents, output, optional
 end
 
 -- What a recording holds beyond the reagents, as a number: a recording of an older one has its
--- schematics read again. 2: the item each recipe makes.
-local RECORDING_VERSION = 2
+-- schematics read again. 2: the item each recipe makes. 3: the items of its optional slots.
+local RECORDING_VERSION = 3
+
+-- The version from which a recording says what a recipe's optional slots take: one from
+-- before is no word that no recipe has a place for an item (CaerdonIngredients).
+function CaerdonRecipe:GetOptionalSlotsVersion()
+    return 3
+end
 
 -- professionName -> { recipes, schematics, ms }: what the last recording of this session read.
 -- For the export; not saved.
@@ -210,7 +224,9 @@ local recordingStats = {}
 --                                  maxTrivialLevel, sourceType,
 --                                  favorite = the player marked it as a favorite in the list,
 --                                  output = the item it makes (false: none),
---                                  reagents = { [itemID] = quantity } } } }
+--                                  reagents = { [itemID] = quantity },
+--                                  optional = { [itemID] = true }, the items of its
+--                                    optional slots, nil where it has none } } }
 --
 -- infos: recipeID -> the client's recipe info, as GatherRecipes read it.
 -- A recipe's reagents and what it makes are read once per client build: they are the cost of
@@ -239,8 +255,9 @@ local function RecordRecipes(recipeIDs, infos, complete)
         if info then
             local reagents = sameBuild and before[recipeID] and before[recipeID].reagents or nil
             local output = reagents and before[recipeID].output or nil
+            local optional = reagents and before[recipeID].optional or nil
             if not reagents then
-                reagents, output = ReadRecipeReagents(recipeID)
+                reagents, output, optional = ReadRecipeReagents(recipeID)
                 schematics = schematics + 1
             end
             recipes[recipeID] = {
@@ -254,6 +271,7 @@ local function RecordRecipes(recipeIDs, infos, complete)
                 favorite = info.favorite == true or nil,
                 output = output,
                 reagents = reagents,
+                optional = optional,
             }
             count = count + 1
         end
@@ -275,7 +293,11 @@ local function RecordRecipes(recipeIDs, infos, complete)
         line = line,
         complete = complete or (previous ~= nil and previous.complete == true),
         build = build,
-        version = RECORDING_VERSION,
+        -- A filtered list reads only the recipes it shows: the ones it leaves out are as an
+        -- older recording left them, so the recording stays of that one's version until a
+        -- whole list is read.
+        version = (complete or previous == nil) and RECORDING_VERSION or
+            (type(previous.version) == "number" and math.min(previous.version, RECORDING_VERSION) or nil),
         recipes = recipes,
     }
     recordingStats[professionName] = {

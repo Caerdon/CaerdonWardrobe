@@ -246,7 +246,7 @@ function H.StockGame(toon, items)
         end
         return item.name, Link(id), item.quality, item.level, item.minLevel, item.type, item.subType, item.stack,
             item.equipLoc or "", item.icon or 134400, item.price or 0, item.classID, item.subClassID,
-            item.bindType or 0, item.expansion or 0, item.setID, false
+            item.bindType or 0, item.expansion or 0, item.setID, item.craftingReagent == true
     end)
     Set("C_Item.GetItemInfoInstant", function(reference)
         local id, item = ItemID(reference), Item(reference)

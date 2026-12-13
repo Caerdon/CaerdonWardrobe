@@ -661,7 +661,10 @@ local Plates = {
 -- Where a picture's middle is on a plate, and how large it is there.
 local PLATE_FIT = {
     circle = { 0, 0, 0.56 },
-    shield = { 0, -0.07, 0.5 },
+    -- At the shield's centre of area, which is above the middle of its outline: the square
+    -- part weighs more than the point. The picture keeps the other plates' size; shrunk to fit
+    -- the square part alone, it was smaller than every other icon's picture (author's pick).
+    shield = { 0, -0.11, 0.5 },
     scroll = { 0, 0, 0.5 },
     tile = { 0, 0, 0.56 },
     hex = { 0, 0, 0.52 },
@@ -705,22 +708,26 @@ local Hues = {
     grey = hex("#b4bac4"),     -- as good as what is worn; waiting
     rose = hex("#e5484d"),     -- the player's rule
 
-    -- The professions: each in a colour of its trade.
+    -- The professions: each in a colour of its own, and none in the orange-brown of the
+    -- coin, the gavel and the book (hue 17 to 43), which are the icons a bag shows most: a
+    -- profession is told by its picture, and colour is read before shape at a bag's size.
+    -- Engineering, cooking, skinning, leatherworking and archaeology were in that band and
+    -- were moved out by measured distance from every other colour here (author decision).
     alchemy = hex("#9b51d6"),
     blacksmithing = hex("#6a7488"),
     enchanting = hex("#4a5fe0"),
-    engineering = hex("#c8921f"),
+    engineering = hex("#a6c72a"),
     herbalism = hex("#58a336"),
     inscription = hex("#2f8f86"),
     jewelcrafting = hex("#19a7c9"),
-    leatherworking = hex("#9a6238"),
+    leatherworking = hex("#757a2c"),
     mining = hex("#8c8072"),
-    skinning = hex("#b0603f"),
+    skinning = hex("#8a2438"),
     tailoring = hex("#c65aa6"),
-    cooking = hex("#e06a25"),
+    cooking = hex("#2fae6a"),
     fishing = hex("#3b78c2"),
     firstAid = hex("#d9443f"),
-    archaeology = hex("#b59a55"),
+    archaeology = hex("#6a2a7e"),
 }
 
 ------------------------------------------------------------------------------------------

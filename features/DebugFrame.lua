@@ -4095,11 +4095,13 @@ function DebugFrameMixin:BuildClipboardPayload(item)
         end
         addKV(1, "Show Ingredients For Other Toons", CaerdonWardrobeConfig.Icon.ShowIngredientsForOtherToons)
         addKV(1, "Show Outgrown Ingredients", CaerdonWardrobeConfig.Icon.ShowOutgrownIngredients)
+        addKV(1, "Show Unused Trade Goods", CaerdonWardrobeConfig.Icon.ShowUnusedTradeGoods)
         addKV(1, "Auction Icon On Trade Goods", CaerdonWardrobeConfig.Icon.AuctionTradeGoods)
         if item.GetIngredientStatus then
             -- As the status logic asks it. It only stands where nothing before it gave the
             -- item a status, and a quest's item gets none (see [Quest Value]).
-            addKV(1, "Status From This Rule", (item:GetIngredientStatus()) or "none")
+            local ruleStatus, _, ruleWhy = item:GetIngredientStatus()
+            addKV(1, "Status From This Rule", (ruleStatus or "none") .. (ruleWhy and (" (" .. ruleWhy .. ")") or ""))
             addKV(1, "Kept From The Auction Icon", item:IsIngredientKeptFromAuction())
         end
         -- Who sells it, which keeps the mail icon off what any toon buys for itself: each
@@ -4204,6 +4206,25 @@ function DebugFrameMixin:BuildClipboardPayload(item)
             ingredientState.indexBuilds or 0, ingredientState.indexKept or 0))
         if #ingredientState.notRecorded > 0 then
             addKV(1, "Not Recorded (open the profession once)", table.concat(ingredientState.notRecorded, ", "))
+        end
+        -- What keeps a trade good from being called one no toon has a use for: whether a
+        -- recipe has an optional place for this one, and every profession of every toon
+        -- whose recipes are not all known here.
+        if CaerdonIngredients.GetUnusedFacts and CaerdonIngredients.GetUnreadProfessions then
+            local facts = CaerdonIngredients:GetUnusedFacts(item:GetItemID())
+            addKV(1, "In An Optional Slot Of A Recorded Recipe", facts.optional)
+            local unread = CaerdonIngredients:GetUnreadProfessions()
+            if #unread == 0 then
+                addKV(1, "Professions Still To Read (any toon)", "none")
+            else
+                addKV(1, "Professions Still To Read (any toon)", #unread)
+                for _, entry in ipairs(unread) do
+                    addLine(2, string.format("- %s: %s (%s)", entry.isPlayer and "this toon" or tostring(entry.toon),
+                        tostring(entry.professionName),
+                        entry.why == "never" and "no recording" or entry.why == "filtered" and "recorded from a filtered list" or
+                            "recorded before optional slots were written down"))
+                end
+            end
         end
         if #ingredientState.dropped > 0 then
             addKV(1, "Recorded But No Longer A Profession", table.concat(ingredientState.dropped, ", "))

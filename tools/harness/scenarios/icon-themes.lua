@@ -408,6 +408,36 @@ return function(H, S)
             Check(first:find("^the same") == nil and first:find("^same as") == nil and first:find("^as above") == nil and
                 first:find("^likewise") == nil, "legends: a hover text stands alone: " .. entry.text)
         end
+        -- The option for trade goods no toon has a use for says on its own row how many
+        -- professions it waits for, and names them on hover; with none, nothing, and no line
+        -- under it keeps room for a text it does not have.
+        do
+            local box = rawget(world.env, "CaerdonWardrobeshowUnusedTradeGoods")
+            Check(box ~= nil, "unused: the option is on the page")
+            local ingredients = world.env.CaerdonIngredients
+            local unreadOf = ingredients.GetUnreadProfessions
+            ingredients.GetUnreadProfessions = function()
+                return { { toon = "Dorn", professionName = "Mining" }, { toon = "Dorn", professionName = "Skinning" },
+                    { toon = "Mira", professionName = "Tailoring" } }
+            end
+            box.caerdonRefresh()
+            Equal(box.label:GetText(), "Trade goods none of my toons have a use for  |cff999999(waits for 3 professions)|r",
+                "unused: the row says how many it waits for")
+            local hover = box.caerdonInfo.tooltip()
+            Check(hover:find("It waits for the recipes of Dorn: Mining, Skinning; Mira: Tailoring.", 1, true) ~= nil,
+                "unused: and the hover text names them (" .. hover:sub(-90) .. ")")
+            ingredients.GetUnreadProfessions = function() return {} end
+            box.caerdonRefresh()
+            Equal(box.label:GetText(), "Trade goods none of my toons have a use for", "unused: with nothing to wait for, the plain row")
+            Check(box.caerdonInfo.tooltip():find("Not in effect yet", 1, true) == nil, "unused: and no word of waiting on hover")
+            ingredients.GetUnreadProfessions = unreadOf
+            for _, line in ipairs(lines) do
+                local words = line.GetText and line:GetText()
+                Check(type(words) ~= "string" or words:find("^Waits for the recipes of") == nil,
+                    "unused: no line of its own under the option")
+            end
+        end
+
         -- A small mark lies on its icon, not under it.
         local function Levels(file)
             local levels = {}
