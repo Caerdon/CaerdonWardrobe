@@ -1189,7 +1189,7 @@ return function(H, S)
             local toons = capped.env.CaerdonToons
             local own = capped.env.UnitName("player")
             local saved = capped.Saved().Cooking
-            Equal(saved.version, 3, "modes: a recording says which version it is")
+            Equal(saved.version, 4, "modes: a recording says which version it is")
             Equal(saved.recipes[STOCK].output, STOCKPOT, "modes: it has what a recipe makes")
             Equal(saved.recipes[PIE].output, false, "modes: and that a recipe makes no item the client names")
             Equal(saved.recipes[PIE].favorite, nil, "modes: no recipe is a favorite yet")
@@ -1894,7 +1894,7 @@ return function(H, S)
         -- The window opens on the last one: the items are judged again for that.
         local before = world.reasons["recipes recorded"] or 0
         world.Open()
-        Equal(world.Saved().Cooking.version, 3, "unused: a recording says it has the optional slots")
+        Equal(world.Saved().Cooking.version, 4, "unused: a recording says it has the optional slots")
         Equal(world.Saved().Cooking.recipes[RIBS].optional and world.Saved().Cooking.recipes[RIBS].optional[SALT], true,
             "unused: an optional slot's item is written down with its recipe")
         Equal(world.Saved().Cooking.recipes[RIBS].reagents[SALT], nil, "unused: and is not what the recipe takes")
@@ -1981,7 +1981,7 @@ return function(H, S)
         world.filtered = false
         world.listed = { STEAK, ROAST, CAKE, RIBS, MYSTERY }
         world.Open()
-        Equal(world.Saved().Cooking.version, 3, "old recording: the whole list makes it a new one")
+        Equal(world.Saved().Cooking.version, 4, "old recording: the whole list makes it a new one")
         Equal(#world.env.CaerdonIngredients:GetUnreadProfessions(), 0, "old recording: and nothing is left to read")
         world.Errors("old recording")
     end

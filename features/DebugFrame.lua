@@ -3632,6 +3632,18 @@ function DebugFrameMixin:BuildClipboardPayload(item)
             logState.keptNames or 0, logState.scansThatKept or 0,
             logState.lastKept and string.format(", the last %.1fs ago", now - logState.lastKept) or "",
             logState.rechecks or 0, logState.rescanAttempts or 0))
+        -- What the log's quests ask for that a recipe of the toon's makes (CaerdonQuestCrafts.lua).
+        local crafts = CaerdonQuestItems.GetCraftState and CaerdonQuestItems:GetCraftState()
+        if crafts then
+            local rows = {}
+            for _, row in ipairs(crafts.rows) do
+                rows[#rows + 1] = string.format("quest %d asks for %d %s (item %d): %d held for it, %d making(s) of recipe %d",
+                    row.questID, row.asked, tostring(row.productName), row.product, row.held, row.makings, row.recipeID)
+            end
+            addKV(1, "Quests That Ask For What The Toon Makes", string.format("%s; plan made %d times, %d refreshes for a plan that came out another way%s",
+                #rows > 0 and table.concat(rows, " | ") or "none", crafts.builds, crafts.refreshes,
+                crafts.lastChange and (", the last: " .. crafts.lastChange) or ""))
+        end
 
         local providerState = questState.provider
         local providerText = "QuestieDB " .. tostring(providerState.state)
@@ -3820,6 +3832,14 @@ function DebugFrameMixin:BuildClipboardPayload(item)
                             (quest.countAtLeast and string.format(
                                 "; takes at least %d (AllTheThings: what the quest takes is made of it, a making taken to give one)",
                                 quest.countAtLeast) or "; how many it takes is not known"))
+                end
+                -- What a recipe of the toon's makes of it for what the quest asks for
+                -- (CaerdonQuestCrafts.lua).
+                for _, use in ipairs(quest.crafted or {}) do
+                    countText = countText .. string.format(
+                        "; made into %s (item %d) by %s (recipe %d, %s): %d making(s) still to do, %d of it each, %d made each",
+                        tostring(use.productName), use.product, tostring(use.recipeName), use.recipeID,
+                        tostring(use.professionName), use.makings, use.perMaking, use.made)
                 end
                 -- The standing with a faction the quest is offered from or up to, or is a
                 -- way to gain reputation up to, and the toon's, in what the mark is counted

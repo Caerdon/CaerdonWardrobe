@@ -167,6 +167,8 @@ end
 -- Third: the items of the slots left out, { [itemID] = true }, nil where there is none. A
 -- recipe can take them and does not need them, so they are no reason to keep or to send an
 -- item, and they are a word that some recipe has a place for it.
+-- Fourth: how many of the item one making gives at the least (quantityMin), nil where the
+-- schematic does not say.
 local function ReadRecipeReagents(recipeID)
     local ok, schematic = pcall(C_TradeSkillUI.GetRecipeSchematic, recipeID, false)
     if not ok or type(schematic) ~= "table" or type(schematic.reagentSlotSchematics) ~= "table" then
@@ -174,6 +176,8 @@ local function ReadRecipeReagents(recipeID)
     end
     local output = type(schematic.outputItemID) == "number" and schematic.outputItemID > 0 and
         schematic.outputItemID or false
+    local made = output and type(schematic.quantityMin) == "number" and schematic.quantityMin > 0 and
+        schematic.quantityMin or nil
 
     local basic = Enum.CraftingReagentType and Enum.CraftingReagentType.Basic or 1
     local reagents, optional = {}, nil
@@ -193,12 +197,13 @@ local function ReadRecipeReagents(recipeID)
             end
         end
     end
-    return reagents, output, optional
+    return reagents, output, optional, made
 end
 
 -- What a recording holds beyond the reagents, as a number: a recording of an older one has its
 -- schematics read again. 2: the item each recipe makes. 3: the items of its optional slots.
-local RECORDING_VERSION = 3
+-- 4: how many of its item one making gives.
+local RECORDING_VERSION = 4
 
 -- The version from which a recording says what a recipe's optional slots take: one from
 -- before is no word that no recipe has a place for an item (CaerdonIngredients).
@@ -224,6 +229,8 @@ local recordingStats = {}
 --                                  maxTrivialLevel, sourceType,
 --                                  favorite = the player marked it as a favorite in the list,
 --                                  output = the item it makes (false: none),
+--                                  made = how many of it one making gives at the least
+--                                    (nil: not said),
 --                                  reagents = { [itemID] = quantity },
 --                                  optional = { [itemID] = true }, the items of its
 --                                    optional slots, nil where it has none } } }
@@ -256,8 +263,9 @@ local function RecordRecipes(recipeIDs, infos, complete)
             local reagents = sameBuild and before[recipeID] and before[recipeID].reagents or nil
             local output = reagents and before[recipeID].output or nil
             local optional = reagents and before[recipeID].optional or nil
+            local made = reagents and before[recipeID].made or nil
             if not reagents then
-                reagents, output, optional = ReadRecipeReagents(recipeID)
+                reagents, output, optional, made = ReadRecipeReagents(recipeID)
                 schematics = schematics + 1
             end
             recipes[recipeID] = {
@@ -270,6 +278,7 @@ local function RecordRecipes(recipeIDs, infos, complete)
                 sourceType = info.sourceType,
                 favorite = info.favorite == true or nil,
                 output = output,
+                made = made,
                 reagents = reagents,
                 optional = optional,
             }
@@ -308,6 +317,9 @@ local function RecordRecipes(recipeIDs, infos, complete)
 
     if CaerdonIngredients then
         CaerdonIngredients:OnRecipesRecorded()
+    end
+    if CaerdonQuestItems and CaerdonQuestItems.OnRecipesRecorded then
+        CaerdonQuestItems:OnRecipesRecorded()
     end
 end
 
