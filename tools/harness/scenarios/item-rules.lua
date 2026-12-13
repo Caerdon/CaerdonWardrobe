@@ -546,7 +546,7 @@ return function(H, S)
             local status, result = world.At(0, 2)
             Equal(status, "sellable", label .. "rule: an outgrown potion is one to sell")
             Equal(result.spareRule, "potion", label .. "rule: and the verdict names the rule")
-            Equal((world.env.CaerdonItem:GetSpareRuleText(result.spareRule)), "A potion you have outgrown",
+            Equal((world.env.CaerdonItem:GetSpareRuleText(result.spareRule)), "Outgrown potion",
                 label .. "rule: which has its words")
             Equal(select(2, world.env.CaerdonItem:GetSpareRuleText(result.spareRule)), "sellable",
                 label .. "rule: and the status it gives")
@@ -561,7 +561,7 @@ return function(H, S)
                 label .. "rule: whose status is the mail icon's")
             Equal(world.Tooltip(SILK, 0, 6), "(mail) Mira => Tailoring 80", label .. "rule: the silk's tooltip names the toon")
             local section = world.Export("[Caerdon]", nil, 0, 2)
-            Check(section:find("One To Sell Or Send By The Rule: potion (A potion you have outgrown)", 1, true) ~= nil,
+            Check(section:find("One To Sell Or Send By The Rule: potion (Outgrown potion)", 1, true) ~= nil,
                 label .. "rule: the export names it (" .. section .. ")")
             section = world.Export("[Item Rules]", nil, 0, 2)
             Check(section:find("Items On The List: 0", 1, true) ~= nil and
@@ -572,7 +572,7 @@ return function(H, S)
             -- Why it is one to sell: the rule's words, on the copy's tooltip, where asked for.
             local tooltipConfig = world.env.CaerdonWardrobeConfig.Tooltip
             tooltipConfig.ShowSellReason = true
-            Equal(world.Tooltip(SUPERIOR, 0, 2), "(sellable) Sell => A potion you have outgrown",
+            Equal(world.Tooltip(SUPERIOR, 0, 2), "(sellable) Sell => Outgrown potion",
                 label .. "why sold: the icon, a word, and the rule's words")
             Equal(table.concat(world.rows[1].right, " "), "0.6 0.6 0.6", label .. "why sold: the rule's words in gray")
             Equal(world.Tooltip(SUPERIOR), "", label .. "why sold: a tooltip of the link has no row: no icon is drawn there")
@@ -603,7 +603,7 @@ return function(H, S)
             Check(section:find("Items On The List: 1", 1, true) ~= nil and
                 section:find("This Item: rule: keep, all of it", 1, true) ~= nil and
                 section:find("This Copy Is Kept: true", 1, true) ~= nil and
-                section:find("The Rule Held Back For It: potion (A potion you have outgrown)", 1, true) ~= nil and
+                section:find("The Rule Held Back For It: potion (Outgrown potion)", 1, true) ~= nil and
                 section:find("Status Cache Key Part: nil", 1, true) ~= nil,
                 label .. "kept: the export says all of it (" .. section .. ")")
             world.config.Tooltip.ShowItemRule = false
@@ -820,7 +820,7 @@ return function(H, S)
             local status, result = world.At(0, 1)
             Equal(status, "sellable", label .. "sell: a potion that is not outgrown is one to sell")
             Equal(result.spareRule, "itemRuleSell", label .. "sell: by the player's rule")
-            Equal((world.env.CaerdonItem:GetSpareRuleText("itemRuleSell")), "Your item rule: sell or auction",
+            Equal((world.env.CaerdonItem:GetSpareRuleText("itemRuleSell")), "Your rule: sell",
                 label .. "sell: which has its words")
             Equal((world.ByLink(MAJOR)), "sellable", label .. "sell: so is a copy that lies in no slot")
             Equal(world.Tooltip(MAJOR, 0, 1), "(sellable) Sell => (pin)", label .. "sell: the pile's tooltip has the icon, a word and the pin")
@@ -834,7 +834,7 @@ return function(H, S)
                 section:find("This Copy Goes The Rule's Way: sell", 1, true) ~= nil,
                 label .. "sell: the export says it (" .. section .. ")")
             section = world.Export("[Caerdon]", nil, 0, 1)
-            Check(section:find("One To Sell Or Send By The Rule: itemRuleSell (Your item rule: sell or auction)", 1, true) ~= nil,
+            Check(section:find("One To Sell Or Send By The Rule: itemRuleSell (Your rule: sell)", 1, true) ~= nil,
                 label .. "sell: and names the rule on the verdict (" .. section .. ")")
             before = world.KeepRefreshes()
             Equal(world.keep:SetRule(MAJOR, "sell"), false, label .. "sell: the same rule again changes nothing")

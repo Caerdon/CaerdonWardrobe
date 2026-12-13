@@ -330,7 +330,7 @@ return function(H, S)
         Equal(world.Tooltip(SUPERIOR, 0, 2), "", label .. "tooltip: a kept pile has no row")
         -- Why the pile is spare stands above the price, with the icon the button shows.
         world.config.Tooltip.ShowSellReason = true
-        Equal(world.Tooltip(SUPERIOR, 0, 4), "(auction) Sell => A potion you have outgrown | (auction) Auction 6 at 6s each => +16s 95c over vendor",
+        Equal(world.Tooltip(SUPERIOR, 0, 4), "(auction) Sell => Outgrown potion | (auction) Auction 6 at 6s each => +16s 95c over vendor",
             label .. "tooltip: why it is spare, above the price")
         Equal(world.Tooltip(SUPERIOR, 0, 2), "", label .. "tooltip: and a kept pile has neither")
         world.config.Tooltip.ShowSellReason = false

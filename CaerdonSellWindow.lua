@@ -31,7 +31,7 @@ local Window = {}
 NS.SellWindow = Window
 
 local MESSAGE_PREFIX = "|cffffd100Caerdon Wardrobe:|r "
-local WIDTH, HEIGHT = 420, 430
+local WIDTH, HEIGHT = 440, 430
 local ROW_HEIGHT, ICON_SIZE = 38, 30
 local ACTION_WIDTH, PRICE_WIDTH = 72, 96
 -- The room the game's scroll bar takes beside a scroll frame.

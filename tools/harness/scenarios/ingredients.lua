@@ -1834,8 +1834,11 @@ return function(H, S)
             },
         }
         -- And a profession it has that was never opened.
-        local professions = { Farrealm = { Dorn = { Cooking = { skillLevel = 100 }, Leatherworking = { skillLevel = 50 } } } }
+        -- Archaeology has no recipe list to record: never waited for, on this toon or another.
+        local professions = { Farrealm = { Dorn = { Cooking = { skillLevel = 100 }, Leatherworking = { skillLevel = 50 },
+            Archaeology = { skillLevel = 75, skillLineID = 794 } } } }
         local world = Start({ flavor = "forever", label = "unused", saved = saved, professions = professions })
+        world.professions[#world.professions + 1] = { "Archaeology", 794 }
         local env = world.env
         local iconConfig = env.CaerdonWardrobeConfig.Icon
         local ingredients, toons = env.CaerdonIngredients, env.CaerdonToons
@@ -1903,7 +1906,7 @@ return function(H, S)
         local status, result = Judged(RAPTOR)
         Equal(status, "sellable", "unused: a material no toon has a use for is one to sell")
         Equal(result.spareRule, "ingredientUnused", "unused: by its own rule")
-        Equal((env.CaerdonItem:GetSpareRuleText(result.spareRule)), "No toon of yours has a use for it", "unused: which has its words")
+        Equal((env.CaerdonItem:GetSpareRuleText(result.spareRule)), "No toon has a use for it", "unused: which has its words")
         -- Another toon's recipe takes it and is gray to it: no toon has a use for it.
         status, result = Judged(TALLOW)
         Equal(status, "sellable", "unused: one only a recipe that does not count takes")

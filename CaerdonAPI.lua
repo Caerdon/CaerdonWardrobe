@@ -790,8 +790,9 @@ end
 -- into three groups (hunter: Beast Mastery / Marksmanship / Survival), which Blizzard's
 -- talent pane draws left to right with the points spent in each (Camelot
 -- ClassTalentsFrameMixin:RefreshTreeHeaders). The tree holding the most points is the
--- closest thing the toon has to a spec. Retail has neither C_Traits.GetGroupDisplayInfoByTreeID
--- nor GetGroupCurrencyInfo, so everything here returns nil there.
+-- closest thing the toon has to a spec. Retail has had C_Traits.GetGroupDisplayInfoByTreeID and
+-- GetGroupCurrencyInfo since 12.1.7, but its trees are not split into groups that way (a
+-- retail export: "talent tree has no groups"), so everything here returns nil there too.
 local TALENT_TREE_RETRY_SECONDS = 5
 local talentTreeCache        -- { trees = {...} or nil, reason = string or nil, time = number }
 

@@ -648,7 +648,7 @@ return function(H, S)
             Equal(state.worth, 2625, label .. "list: which brings what they sell for")
             Equal(state.waiting, 0, label .. "list: and no verdict is waited for")
             Equal(state.rows[1].rule, "potion", label .. "list: a row has its rule's name")
-            Equal(state.rows[1].ruleText, "A potion you have outgrown", label .. "list: and its words")
+            Equal(state.rows[1].ruleText, "Outgrown potion", label .. "list: and its words")
             Equal(state.rows[4].rule, "junk", label .. "list: the fish by the junk rule")
             Equal(state.rows[1].byRule, false, label .. "list: none of them by a rule of the player's")
 
@@ -692,7 +692,7 @@ return function(H, S)
             Equal(world.Info(0, 9).why, "tradeTimer", label .. "copy: the other for the game's question")
             local section = world.Export(0, 9)
             Check(section:find("This Copy: not on the list: the game would ask before the sale", 1, true) ~= nil and
-                section:find("One To Sell By The Rule: toy (A toy you already have)", 1, true) ~= nil and
+                section:find("One To Sell By The Rule: toy (Toy you already have)", 1, true) ~= nil and
                 section:find("A Vendor Pays: 25c for the pile of 1 (25c each)", 1, true) ~= nil,
                 label .. "export: a piece the game would ask about (" .. section .. ")")
             world.slots[0][7].locked = nil
@@ -710,7 +710,7 @@ return function(H, S)
                 section:find("A Vendor's Window Is Open: true", 1, true) ~= nil and
                 section:find("Piles On The List: 5, worth 2625c (a batch: 5 of at most 12, worth 2625c; 0 without a verdict yet)", 1, true) ~= nil and
                 section:find("This Copy: one the list sells", 1, true) ~= nil and
-                section:find("One To Sell By The Rule: potion (A potion you have outgrown)", 1, true) ~= nil and
+                section:find("One To Sell By The Rule: potion (Outgrown potion)", 1, true) ~= nil and
                 section:find("A Vendor Pays: 1250c for the pile of 5 (250c each)", 1, true) ~= nil and
                 section:find("Sold This Session: 0 piles in 0 batches, for 0c", 1, true) ~= nil,
                 label .. "export: a pile on the list (" .. section .. ")")
@@ -759,11 +759,11 @@ return function(H, S)
             Equal(world.window.frame, nil, label .. "window: it is not made before a vendor is met")
             world.OpenVendor()
             Equal(world.Shown(), true, label .. "window: it opens with a vendor's window where the list has a row")
-            Equal(world.Rows(), "Superior Healing Potion [5]: A potion you have outgrown, 1250c | " ..
-                "Superior Healing Potion [3]: A potion you have outgrown, 750c | " ..
-                "Wool Bandage [20]: A bandage you have outgrown, 560c | " ..
-                "Test Trophy Fish: Fills a slot and does nothing there, 40c | " ..
-                "Test Toy: A toy you already have, 25c", label .. "window: a row per pile, with why and what it brings")
+            Equal(world.Rows(), "Superior Healing Potion [5]: Outgrown potion, 1250c | " ..
+                "Superior Healing Potion [3]: Outgrown potion, 750c | " ..
+                "Wool Bandage [20]: Outgrown bandage, 560c | " ..
+                "Test Trophy Fish: Does nothing when worn, 40c | " ..
+                "Test Toy: Toy you already have, 25c", label .. "window: a row per pile, with why and what it brings")
             Equal(world.window.sell:GetText(), "Sell 5", label .. "window: the button says how many it sells")
             Equal(world.window.sell:IsEnabled(), true, label .. "window: and can be clicked")
             Equal(world.window.worth:GetText(), "2625c", label .. "window: beside it what they bring")
@@ -809,7 +809,7 @@ return function(H, S)
             -- taken back, it has that rule again.
             world.keep:SetRule(MAJOR, "sell")
             world.client:Tick(5)
-            Equal(world.Rows():match("^[^|]+"), "Major Healing Potion [5]: (pin) Your item rule: sell or auction, 5000c ",
+            Equal(world.Rows():match("^[^|]+"), "Major Healing Potion [5]: (pin) Your rule: sell, 5000c ",
                 label .. "rule: an item the player's rule sells is on the list with the pin")
             Equal(world.sell:GetState().rows[1].byRule, true, label .. "rule: and the row says it is the player's")
             world.keep:Set(MAJOR, 5)
@@ -1024,11 +1024,11 @@ return function(H, S)
             -- Twelve sold and two to go: the two rows to sell, then the twelve that were sold,
             -- of which the next click pushes the first two out of the buyback.
             Equal(world.sell:GetState().lastChance, 2, label .. "batch: the next click would push two sold piles out of the buyback")
-            Equal(world.Rows(), "Test Trophy Fish: Fills a slot and does nothing there, 40c | " ..
-                "Test Trophy Fish: Fills a slot and does nothing there, 40c | " ..
-                "Superior Healing Potion [5]: Last chance: A potion you have outgrown, 1250c | " ..
-                "Test Trophy Fish: Last chance: Fills a slot and does nothing there, 40c" ..
-                (" | Test Trophy Fish: Sold: Fills a slot and does nothing there, 40c"):rep(10),
+            Equal(world.Rows(), "Test Trophy Fish: Does nothing when worn, 40c | " ..
+                "Test Trophy Fish: Does nothing when worn, 40c | " ..
+                "Superior Healing Potion [5]: Last chance: Outgrown potion, 1250c | " ..
+                "Test Trophy Fish: Last chance: Does nothing when worn, 40c" ..
+                (" | Test Trophy Fish: Sold: Does nothing when worn, 40c"):rep(10),
                 label .. "batch: the rows to sell first, then what was sold, the two at their last chance marked")
             Check(world.Hover(world.window.sell):find("This batch pushes 2 of the piles sold before out of the buyback", 1, true) ~= nil,
                 label .. "batch: the button says what its click costs (" .. world.Hover(world.window.sell) .. ")")
@@ -1304,11 +1304,11 @@ return function(H, S)
             Equal(world.Sold(), "Superior Healing Potion x5 | Superior Healing Potion x3 | Wool Bandage x20 | " ..
                 "Test Trophy Fish x1 | Test Toy x1", label .. "sold: what was sold is remembered, in its order")
             Equal(world.sell:GetState().lastChance, 0, label .. "sold: with nothing left to sell no pile is at its last chance")
-            Equal(world.Rows(), "Superior Healing Potion [5]: Sold: A potion you have outgrown, 1250c | " ..
-                "Superior Healing Potion [3]: Sold: A potion you have outgrown, 750c | " ..
-                "Wool Bandage [20]: Sold: A bandage you have outgrown, 560c | " ..
-                "Test Trophy Fish: Sold: Fills a slot and does nothing there, 40c | " ..
-                "Test Toy: Sold: A toy you already have, 25c", label .. "sold: and stays in the window, each row saying so")
+            Equal(world.Rows(), "Superior Healing Potion [5]: Sold: Outgrown potion, 1250c | " ..
+                "Superior Healing Potion [3]: Sold: Outgrown potion, 750c | " ..
+                "Wool Bandage [20]: Sold: Outgrown bandage, 560c | " ..
+                "Test Trophy Fish: Sold: Does nothing when worn, 40c | " ..
+                "Test Toy: Sold: Toy you already have, 25c", label .. "sold: and stays in the window, each row saying so")
             Equal(world.window.empty:IsShown(), false, label .. "sold: so the list is not empty")
             local row = world.SoldRow(FISH)
             Equal(row.action:GetText(), "Buy back", label .. "sold: where Keep was is Buy back")
@@ -1745,11 +1745,11 @@ return function(H, S)
             Equal(info.listed, false, label .. "look: and is none for the list")
             Equal(world.List(), "*Test Plate Helm x1 300c | *Test Known Shirt x1 70c | *Test Shirt x1 60c",
                 label .. "look: the list has the bound shirt among the gear")
-            Check(world.Rows():find("Test Shirt: Selling it teaches its look, 60c", 1, true) ~= nil,
+            Check(world.Rows():find("Test Shirt: Selling teaches its look, 60c", 1, true) ~= nil,
                 label .. "look: its row says why (" .. world.Rows() .. ")")
             local section = world.Export(0, 1)
             Check(section:find("This Copy: one the list sells", 1, true) ~= nil and
-                section:find("One To Sell By The Rule: lookBySale (Selling it teaches its look)", 1, true) ~= nil,
+                section:find("One To Sell By The Rule: lookBySale (Selling teaches its look)", 1, true) ~= nil,
                 label .. "look: the export has it (" .. section .. ")")
 
             -- Kept by the player's own rule: the star stays, and the list leaves it.
@@ -1770,7 +1770,7 @@ return function(H, S)
             Equal(table.concat(world.used, " | "), "Test Plate Helm x1 | Test Known Shirt x1 | Test Shirt x1",
                 label .. "look: the bound shirt is sold with it, the other is not")
             Equal(world.slots[0][2] and world.slots[0][2][1], SHIRT, label .. "look: the shirt that is not bound is still in the bags")
-            Check(world.Rows():find("Test Shirt: Sold: Selling it teaches its look, 60c", 1, true) ~= nil,
+            Check(world.Rows():find("Test Shirt: Sold: Selling teaches its look, 60c", 1, true) ~= nil,
                 label .. "look: its sold row says why (" .. world.Rows() .. ")")
             world.NoErrors(label .. "look: ")
 

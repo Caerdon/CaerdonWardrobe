@@ -70,6 +70,12 @@ local othersIndex
 -- first asked for and dropped with what they are made from.
 local unread, optionalItems
 
+-- A profession with no list of recipes, so never one to open for a recording: Archaeology
+-- (skill line 794), whose window is its digsites and finds. It is a line of the game, not of a
+-- client: retail has it, WoW Forever has none. Not found by the slot GetProfessions gives it,
+-- which is first aid's on WoW Forever.
+local NO_RECIPE_LIST = { [794] = true }
+
 -- The toon's professions right now: { [name] = true }, { [skill line] = name },
 -- { [name] = rank }, { [name] = the rank's cap }, { [name] = the profession's icon },
 -- { [name] = skill line }
@@ -363,7 +369,7 @@ local function BuildIndex()
         built.modes[name] = OwnMode(name)
         if built.modes[name] == "none" then
             built.setAside[#built.setAside + 1] = name
-        elseif not built.recorded[name] then
+        elseif not built.recorded[name] and not NO_RECIPE_LIST[lines[name]] then
             built.notRecorded[#built.notRecorded + 1] = name
         end
     end
@@ -562,7 +568,7 @@ function CaerdonIngredients:GetUnreadProfessions()
     if CaerdonToons and CaerdonToons.GetToons then
         for _, toon in ipairs(CaerdonToons:GetToons()) do
             for _, profession in ipairs(toon.professions) do
-                if profession.counts then
+                if profession.counts and not NO_RECIPE_LIST[profession.skillLine] then
                     Consider(toon.name, toon.isPlayer, profession.name)
                 end
             end

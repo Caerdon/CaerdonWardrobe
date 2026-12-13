@@ -517,6 +517,48 @@ return function(H, S)
         Check(key:find("|w", 1, true) == nil, "retail: no entry of its own")
         Check(world.Export(1):find("none on this client", 1, true) ~= nil, "retail: the export says so")
         Equal(world.TooltipRows(1), "", "retail: no row in the tooltip")
+        Equal(world.client.env.CaerdonWeaponSkills:IsAvailable(), false, "retail: the setting is not offered")
         world.NoErrors("retail")
+    end
+
+    ------------------------------------------------------------------------------------------
+    -- Retail since 12.1.7: the skill functions are there, and each weapon skill answers at 1
+    -- of 1 (a retail export). Nothing to train, so nothing kept and no setting.
+    ------------------------------------------------------------------------------------------
+    do
+        local world = Start("retail", true)
+        for skillID in pairs(world.skills) do
+            world.skills[skillID] = nil
+        end
+        world.skills[POLEARMS] = { skillID = POLEARMS, name = "Polearms", rank = 1, maxRank = 1, modifier = 0 }
+        world.skills[DAGGERS] = { skillID = DAGGERS, name = "Daggers", rank = 1, maxRank = 1, modifier = 0 }
+        Equal(world.client.env.CaerdonWeaponSkills:IsAvailable(), false, "retail 12.1.7: skills at 1 of 1 are none to train")
+        world.Carry({ PIKE })
+        local status, _, key = world.Slot(1)
+        Equal(status, "sellable", "retail 12.1.7: the weapon is judged as before")
+        Check(key:find("|w", 1, true) == nil, "retail 12.1.7: no entry of its own")
+        Equal(world.TooltipRows(1), "", "retail 12.1.7: no row in the tooltip")
+        -- A skill that comes to answer later changes nothing: the answer was kept.
+        world.skills[POLEARMS].maxRank = 300
+        Equal(world.client.env.CaerdonWeaponSkills:IsAvailable(), false, "retail 12.1.7: the answer is kept")
+        world.NoErrors("retail 12.1.7")
+    end
+
+    ------------------------------------------------------------------------------------------
+    -- WoW Forever before the skills load: no answer yet says no and is asked again.
+    ------------------------------------------------------------------------------------------
+    do
+        local world = Start("forever", true)
+        local kept = {}
+        for skillID, skill in pairs(world.skills) do
+            kept[skillID] = skill
+            world.skills[skillID] = nil
+        end
+        Equal(world.client.env.CaerdonWeaponSkills:IsAvailable(), false, "forever: no skill has answered yet")
+        for skillID, skill in pairs(kept) do
+            world.skills[skillID] = skill
+        end
+        Equal(world.client.env.CaerdonWeaponSkills:IsAvailable(), true, "forever: asked again once they answer")
+        world.NoErrors("forever, skills late")
     end
 end

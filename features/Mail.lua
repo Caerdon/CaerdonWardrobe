@@ -5,12 +5,11 @@ function MailMixin:GetName()
 end
 
 function MailMixin:Init()
-    -- Retail exposes the mail update routines as globals. WoW Forever (Camelot)
-    -- moved them onto InboxMixin / OpenMailMixin as part of the gamepad refactor,
-    -- so hook the frame methods whenever the globals are absent.
-    if type(OpenMailFrame_UpdateButtonPositions) == "function" then
-        hooksecurefunc("OpenMailFrame_UpdateButtonPositions", function(...) self:OnMailFrameUpdateButtonPositions(...) end)
-    elseif OpenMailFrame and type(OpenMailFrame.UpdateButtonPositions) == "function" then
+    -- The inbox and the open letter update through their frames' methods (InboxMixin,
+    -- OpenMailMixin) in both clients: WoW Forever moved them there, and retail took the same
+    -- mail frame in 12.1.7, which removed the globals InboxFrame_Update and
+    -- OpenMailFrame_UpdateButtonPositions. The send frame still has a global in either.
+    if OpenMailFrame and type(OpenMailFrame.UpdateButtonPositions) == "function" then
         hooksecurefunc(OpenMailFrame, "UpdateButtonPositions", function(_, ...) self:OnMailFrameUpdateButtonPositions(...) end)
     end
 
@@ -20,9 +19,7 @@ function MailMixin:Init()
         hooksecurefunc(SendMailFrame, "Update", function() self:OnSendMailFrameUpdate() end)
     end
 
-    if type(InboxFrame_Update) == "function" then
-        hooksecurefunc("InboxFrame_Update", function(...) self:OnInboxFrameUpdate(...) end)
-    elseif InboxFrame and type(InboxFrame.Update) == "function" then
+    if InboxFrame and type(InboxFrame.Update) == "function" then
         hooksecurefunc(InboxFrame, "Update", function() self:OnInboxFrameUpdate() end)
     end
 end

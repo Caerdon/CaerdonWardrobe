@@ -100,31 +100,31 @@ local QUEST_REPLACES = {
 -- (bindingResult.spareRule; GetCaerdonStatus, Spare): the status each gives, and why in a few
 -- words, as a row that lists such an item says it. A new rule of that kind gets a name here.
 local SPARE_RULES = {
-    gear = { status = "sellable", text = L["Gear that is no upgrade for you"] },
-    toy = { status = "sellable", text = L["A toy you already have"] },
-    junk = { status = "sellable", text = L["Fills a slot and does nothing there"] },
+    gear = { status = "sellable", text = L["Not an upgrade"] },
+    toy = { status = "sellable", text = L["Toy you already have"] },
+    junk = { status = "sellable", text = L["Does nothing when worn"] },
     questDone = { status = "sellable", text = L["Its quests are done"] },
-    bag = { status = "sellable", text = L["A bag no bigger than the ones in use"] },
+    bag = { status = "sellable", text = L["No bigger than your bags"] },
     otherClass = { status = "sellable", text = L["For another class"] },
-    recipeKnown = { status = "sellable", text = L["A recipe you already know"] },
-    recipeSetAside = { status = "sellable", text = L["A recipe of a profession you set aside"] },
-    recipeOutOfReach = { status = "sellable", text = L["A recipe of a profession you do not have"] },
-    food = { status = "sellable", text = L["Food or drink you have outgrown"] },
-    potion = { status = "sellable", text = L["A potion you have outgrown"] },
-    bandage = { status = "sellable", text = L["A bandage you have outgrown"] },
-    ingredientOutgrown = { status = "sellable", text = L["An ingredient your recipes have outgrown"] },
-    ingredientUnused = { status = "sellable", text = L["No toon of yours has a use for it"] },
+    recipeKnown = { status = "sellable", text = L["Recipe already known"] },
+    recipeSetAside = { status = "sellable", text = L["Profession set aside"] },
+    recipeOutOfReach = { status = "sellable", text = L["Profession not learned"] },
+    food = { status = "sellable", text = L["Outgrown food or drink"] },
+    potion = { status = "sellable", text = L["Outgrown potion"] },
+    bandage = { status = "sellable", text = L["Outgrown bandage"] },
+    ingredientOutgrown = { status = "sellable", text = L["Outgrown by your recipes"] },
+    ingredientUnused = { status = "sellable", text = L["No toon has a use for it"] },
     questForToon = { status = "send", text = L["Another toon still hands it in"] },
     taughtForToon = { status = "send", text = L["Another toon can learn it"] },
     recipeForToon = { status = "send", text = L["Another toon can learn it"] },
     ingredientForToon = { status = "send", text = L["Another toon's recipes take it"] },
     -- The player's own word for the item (CaerdonItemRules), which comes before every rule.
-    itemRuleSell = { status = "sellable", text = L["Your item rule: sell or auction"] },
+    itemRuleSell = { status = "sellable", text = L["Your rule: sell"] },
     itemRuleMail = { status = "send", text = L["Your item rule: mail it to a toon"] },
     -- No rule that changes a status: a bound piece with a look to learn that would be one to
     -- sell with the look known keeps its star, and the list at a vendor takes it for this
     -- (bindingResult.lookBySale; where a sale teaches the look).
-    lookBySale = { text = L["Selling it teaches its look"] },
+    lookBySale = { text = L["Selling teaches its look"] },
 }
 -- The statuses of a look to learn.
 local LOOK_STATUSES = { own = true, ownPlus = true, other = true, otherPlus = true }
@@ -200,9 +200,10 @@ end
 --     out on purpose: it stays an effect, since it is what the piece is carried for. A weapon
 --     skill's ("Increased Two-Handed Maces +1") is a combat stat, outgrown like a chance to
 --     hit, and is named (EQUIP_STAT_WEAPON_SKILLS).
---   * A line is only a stat when it matches one of these strings in full, so a family the
---     list lacks, and every "Equip:" line of a client without the strings (retail), stays an
---     effect.
+--   * A line is only a stat when it matches one of these strings in full, as the client has
+--     it, so a family the list lacks, and a family the client has no string for, stays an
+--     effect. Retail has only those against a creature and of healing and damage together,
+--     since 12.1.7, in words of its own ("when fighting Beasts"; Forever "against Beasts").
 --   * The names are built here, which the static check cannot see: the recorder gets them
 --     from CaerdonItem:GetEquipStatStringNames().
 local EQUIP_STAT_PREFIX = "TOOLTIP_ITEM_STAT_"

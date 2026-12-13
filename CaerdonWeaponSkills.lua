@@ -28,7 +28,8 @@
 -- that file does), not found in the skill list: the list leaves out the lines under a header
 -- the player has folded.
 --
--- Retail has no skill list, so nothing is asked there and no weapon is kept by this.
+-- Retail has no weapon skill to train (each answers at 1 of 1, at its cap), so no weapon is
+-- kept by this there, and the setting is not offered (IsAvailable).
 local ADDON_NAME, NS = ...
 
 CaerdonWeaponSkills = {}
@@ -89,9 +90,39 @@ local function SkillInfoByID()
     return skillInfo and skillInfo.GetSkillLineInfoByID or nil
 end
 
--- Whether the client has weapon skills at all: where it has not, the setting is no choice.
+-- Whether the client has weapon skills that are trained: where it has not, the setting is no
+-- choice. The function alone does not say: retail has it since 12.1.7 and answers for a
+-- weapon skill with a rank of 1 of 1, which no use raises (a retail export). On WoW Forever a
+-- skill's cap is five a level, so never 1. A cap above 1 says yes, and a client that answers
+-- with caps of 1 alone says no; both are kept. Where no skill answers yet (the skills not
+-- loaded at login) it says no and asks again the next time.
+local trainedSkills
+
 function CaerdonWeaponSkills:IsAvailable()
-    return SkillInfoByID() ~= nil
+    if trainedSkills ~= nil then
+        return trainedSkills
+    end
+    local byID = SkillInfoByID()
+    if not byID then
+        trainedSkills = false
+        return false
+    end
+    local answered = false
+    for _, skillID in ipairs(SKILL_IDS) do
+        local info = byID(skillID)
+        local maxRank = type(info) == "table" and tonumber(info.maxRank) or nil
+        if maxRank and maxRank > 0 then
+            if maxRank > 1 then
+                trainedSkills = true
+                return true
+            end
+            answered = true
+        end
+    end
+    if answered then
+        trainedSkills = false
+    end
+    return false
 end
 
 -- The skill a weapon trains; nil for anything else (a fishing pole, a shield) and for an item

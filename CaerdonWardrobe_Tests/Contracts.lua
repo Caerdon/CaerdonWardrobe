@@ -2790,7 +2790,7 @@ end
 
 T.Contract({
     id = "text.readBack",
-    version = 1,
+    version = 2,
     title = "Tooltip lines the addon reads through the client's format strings are written from them",
     accumulate = true,
     merge = MergeReadBack,
@@ -2812,7 +2812,13 @@ T.Contract({
         local FOOD_DRINK = Enum.ItemConsumableSubclass and Enum.ItemConsumableSubclass.Fooddrink or 5
         local POTION = Enum.ItemConsumableSubclass and Enum.ItemConsumableSubclass.Potion or 1
 
+        -- The item's data first: the size is read off the link's tooltip, which has no slot line
+        -- before the client has the item (version 1 asked at once and failed on every worn bag
+        -- of a retail session, whose export of the same bag then read it by the format).
         local function ReadBag(itemID, link, where)
+            if not T.LoadItem(link or itemID, 5) then
+                return
+            end
             local info = CaerdonBagSlots:GetItemInfo(itemID, link)
             if not info then
                 return
@@ -2820,8 +2826,21 @@ T.Contract({
             counts.bags = counts.bags + 1
             Example("bag", ("%s: \"%s\" is %s, read by %s"):format(where, tostring(info.sizeText), tostring(info.size),
                 tostring(info.sizeMatchedBy)))
-            c:Check(info.sizeMatchedBy == "format", "item %d (%s): its size was read by %s, not by CONTAINER_SLOTS (\"%s\"), from \"%s\"",
-                itemID, where, tostring(info.sizeMatchedBy), tostring(CONTAINER_SLOTS), tostring(info.sizeText))
+            if info.sizeMatchedBy ~= "format" then
+                -- What the tooltip held, for a failure: its lines, the first three.
+                local data = C_TooltipInfo.GetHyperlink(link or ("item:" .. itemID))
+                local lines = {}
+                for index, line in ipairs(type(data) == "table" and data.lines or {}) do
+                    if index > 3 then
+                        break
+                    end
+                    local text = line.leftText
+                    lines[#lines + 1] = issecretvalue(text) and "(secret)" or ("\"" .. tostring(text) .. "\"")
+                end
+                c:Check(false, "item %d (%s): its size was read by %s, not by CONTAINER_SLOTS (\"%s\"), from \"%s\"; the tooltip has %s lines: %s",
+                    itemID, where, tostring(info.sizeMatchedBy), tostring(CONTAINER_SLOTS), tostring(info.sizeText),
+                    tostring(type(data) == "table" and data.lines and #data.lines or "no"), table.concat(lines, ", "))
+            end
         end
 
         for index, where in ipairs(slots) do

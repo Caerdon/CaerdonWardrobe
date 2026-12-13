@@ -829,7 +829,7 @@ end
 -- A copy that has the sell icon, or the auction icon in its place, by one of the addon's
 -- rules: which rule, in its words, as the sell list at a vendor says it (the verdict's
 -- spareRule; CaerdonItem:GetSpareRuleText). One row, in the form of the others: the icon as on
--- the button, "Sell", and on the right why: "Gear that is no upgrade for you". With the
+-- the button, "Sell", and on the right why: "Not an upgrade". With the
 -- auction icon it stands above that icon's own row, which says the price.
 -- Not for a copy the player's own rule makes one to sell, whose row is the rule's (the pin:
 -- AddItemRule), nor for a trade good that has the auction icon for its price alone, which no

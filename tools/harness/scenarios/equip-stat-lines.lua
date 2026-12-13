@@ -56,6 +56,9 @@ return function(H, S)
     local FIRST_ID, NO_PRICE_ID, WORN_ID, MAIN_HAND = 970001, 970800, 970900, 16
     local MIDDLE_ID, USE_LINE_ID, FLOOR_ID, ON_USE = 970801, 970802, 970803, 44
     local PROC_ID, ON_PROC = 970804, 46
+    -- A creature line in retail's own words (its string since 12.1.7, "when fighting"), which
+    -- Forever writes "against".
+    local RETAIL_CREATURE_ID = 970805
     local function Items()
         local items = {}
         for index, case in ipairs(CASES) do
@@ -106,6 +109,11 @@ return function(H, S)
             tooltip = { { text = "Chance on hit: Wounds the target for 132 damage.", type = ON_PROC, spellID = 14126,
                 r = 0, g = 1, b = 0 } },
             appearance = { appearanceID = 5393, sourceID = 7493, collected = true } }
+        items[RETAIL_CREATURE_ID] = { name = "Hunter's Charm", quality = 2, level = 31, minLevel = 26, type = "Armor",
+            subType = "Miscellaneous", stack = 1, equipLoc = "INVTYPE_HOLDABLE", price = 537, classID = 4,
+            subClassID = 0, bindType = 2,
+            tooltip = { { text = "Equip: +30 Attack Power when fighting Beasts.", type = NONE, r = 0, g = 1, b = 0 } },
+            appearance = { appearanceID = 5392, sourceID = 7492, collected = true } }
         -- What the toon wields, as the hunter of the exports did: a two-handed sword of a lower
         -- level and nothing in the off-hand. A charm is then no upgrade (the slot is taken),
         -- no tie and not outdone by a better piece, so only its own lines decide.
@@ -235,15 +243,33 @@ return function(H, S)
     end
     Equal(#forever.errors, 0, "forever: no error reached the error handler")
 
-    -- Retail has none of the strings, so every "Equip:" line is an effect there, as it was.
+    -- Retail had none of the strings before 12.1.7, which brought those against a creature and
+    -- of healing and damage together, in words of its own ("when fighting Beasts", Forever
+    -- "against Beasts"). The matchers are made from the client's own strings, so a line in
+    -- retail's words is a stat there, as Forever's is on Forever; every other "Equip:" line
+    -- is an effect there, as it was. A build that brings another family fails here.
     local retail = Start("retail")
-    local retailStrings = 0
+    local retailFamilies = {}
     for _, name in ipairs(retail.env.CaerdonItem:GetEquipStatStringNames()) do
         if retail.listing.strings[name] ~= nil then
-            retailStrings = retailStrings + 1
+            local family = name:match("^TOOLTIP_ITEM_STAT_(AP_VS)_") or name:match("^TOOLTIP_ITEM_STAT_(SD_VS)_") or
+                name:match("^TOOLTIP_ITEM_STAT_(SPELL_HEALING)_%u+_DAMAGE_") or name
+            retailFamilies[family] = (retailFamilies[family] or 0) + 1
         end
     end
-    Equal(retailStrings, 0, "retail: the client has none of the stat strings")
+    local found = {}
+    for family, count in pairs(retailFamilies) do
+        found[#found + 1] = family .. " " .. count
+    end
+    table.sort(found)
+    Equal(table.concat(found, ", "), "AP_VS 16, SD_VS 16, SPELL_HEALING 4",
+        "retail: the stat strings the client has (12.1.7)")
+    for _, pair in ipairs({ { "retail", retail, false, "sellable" }, { "forever", forever, true, "collected" } }) do
+        local status, result = Judge(pair[2], RETAIL_CREATURE_ID)
+        Equal(result.hasEquipEffectBeyondStats, pair[3], pair[1] .. ", a creature line in retail's words: " ..
+            (pair[3] and "no string of this client, an effect" or "a stat"))
+        Equal(status, pair[4], pair[1] .. ", a creature line in retail's words: its status")
+    end
     for index, case in ipairs(CASES) do
         local status, result = Judge(retail, FIRST_ID + index - 1)
         local label = "retail, " .. case[1]
