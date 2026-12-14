@@ -5126,25 +5126,34 @@ function DebugFrameMixin:ShowCopyOutput(payload)
 end
 
 function DebugFrameMixin:AddPetInfo(item)
-    local petInfo = item:GetPetInfo()
-    if not petInfo then return end
+    local itemData = item:GetItemData()
+    if not itemData then return end
 
-    self:AddDebugEntry("Pet ID", tostring(petInfo.speciesID))
-    self:AddDebugEntry("Pet Name", petInfo.name)
-    self:AddDebugEntry("Pet Level", tostring(petInfo.level))
-    self:AddDebugEntry("Pet Quality", _G["BATTLE_PET_BREED_QUALITY" .. petInfo.breedQuality])
+    -- A caged pet (battlepet: link) and a pet item each have their own data mixin.
+    local petInfo
+    if itemData.GetBattlePetInfo then
+        petInfo = itemData:GetBattlePetInfo()
+    elseif itemData.GetCompanionPetInfo then
+        petInfo = itemData:GetCompanionPetInfo()
+    end
+    if not petInfo then
+        self:AddDebugEntry("Pet", "the pet journal has no pet for this item")
+        return
+    end
+
+    self:AddDebugEntry("Species ID", tostring(petInfo.speciesID))
+    self:AddDebugEntry("Pet Name", tostring(petInfo.name))
+    if petInfo.level then
+        self:AddDebugEntry("Pet Level", tostring(petInfo.level))
+    end
+    if petInfo.quality then
+        self:AddDebugEntry("Pet Quality", tostring(petInfo.quality))
+    end
     self:AddDebugEntry("Is Wild Pet", tostring(petInfo.isWild))
     self:AddDebugEntry("Can Battle", tostring(petInfo.canBattle))
-
-    -- Add collect info
-    local collectInfo = item:GetPetCollectInfo()
-    if collectInfo then
-        self:AddDebugEntry("Is Collected", tostring(collectInfo.isCollected))
-        if collectInfo.maxAllowedCount then
-            self:AddDebugEntry("Max Allowed", tostring(collectInfo.maxAllowedCount))
-            self:AddDebugEntry("Num Collected", tostring(collectInfo.numCollected))
-        end
-    end
+    self:AddDebugEntry("Num Collected", tostring(petInfo.numCollected))
+    self:AddDebugEntry("Limit", tostring(petInfo.limit))
+    self:AddDebugEntry("Needs Item", tostring(petInfo.needsItem))
 end
 
 function DebugFrameMixin:CollectTransmogDebugData(item, overrideTransmogInfo)
