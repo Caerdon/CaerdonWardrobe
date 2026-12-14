@@ -43,7 +43,9 @@
 --
 -- Where the player switched it on, the piles are mailed as the mailbox opens, with no click
 -- (author decisions): what a click on "Send all" would send, by the first list of the visit
--- that waits for no verdict, once a visit, and only to a toon the game itself lists among
+-- that waits for no verdict, once a visit, of the piles that lay in the bags as the mailbox
+-- opened (one taken out of the inbox is listed and waits for a click), and only to a toon
+-- the game itself lists among
 -- the account's characters: a toon mailed by its record waits for its button. A toon such a
 -- mail failed for gets no automatic mail again while the game runs. And only where the
 -- postage of all of it is a small share of what the toon carries (AUTO_SHARE): a toon with
@@ -134,6 +136,14 @@ local autoFailed = {}
 -- This visit's automatic mailing did not begin for its postage: { piles, postage, money }.
 -- Gone once mails are begun by a click, and with the mailbox.
 local held = nil
+-- The piles the carried bags held as this visit's mailbox opened: [slot key] = { itemID,
+-- count, link }. An automatic mailing takes only these: what reaches the bags during the
+-- visit (out of the inbox) waits for a click.
+local opening = {}
+-- What came of the automatic mailing of the last few mailboxes, for the export (see
+-- NoteAutomatic); `autoRecord` is this visit's.
+local autoRecords = {}
+local autoRecord = nil
 -- For the export.
 local history = { builds = 0, runs = 0, mails = 0, piles = 0, postage = 0, failed = 0, skipped = 0, automatic = 0,
     held = 0 }
@@ -342,15 +352,16 @@ local function ResolveRecipient(toon)
     return nil, "unseen"
 end
 
--- The same, kept for the visit once a name was found: a toon that has none is asked about
--- again with every list.
+-- The same, kept for the visit once the game's list had the name: a toon that has none, or
+-- only the name of its records, is asked about again with every list, since the game's list
+-- may have it a moment later.
 local function Recipient(toon)
     local found = recipients[toon]
     if found then
         return found.name, found.how
     end
     local name, how = ResolveRecipient(toon)
-    if name then
+    if name and how == "client" then
         recipients[toon] = { name = name, how = how }
     end
     return name, how
@@ -974,10 +985,49 @@ local function SendOn(now)
     run.calling = nil
 end
 
+-- What the carried bags hold now, slot by slot.
+local function ReadCarried()
+    local piles = {}
+    for bag = 0, LastBag() do
+        for slot = 1, C_Container.GetContainerNumSlots(bag) or 0 do
+            local info = C_Container.GetContainerItemInfo(bag, slot)
+            if info and info.itemID then
+                piles[SlotKey(bag, slot)] = { itemID = info.itemID, count = tonumber(info.stackCount) or 1,
+                    link = info.hyperlink }
+            end
+        end
+    end
+    return piles
+end
+
+-- Whether a row's pile lay in its slot as the mailbox opened, as it does now: not one taken
+-- out of the inbox since, nor a pile that grew by one.
+local function LayAtOpening(row)
+    local was = opening[SlotKey(row.bag, row.slot)]
+    if not was or was.itemID ~= row.itemID or was.count ~= row.count then
+        return false
+    end
+    return type(was.link) ~= "string" or type(row.link) ~= "string" or was.link == row.link
+end
+
 -- Whether an automatic mailing takes a toon's piles: one the game lists among the account's
 -- characters, that no automatic mail failed for since the game began.
 local function AutomaticTakes(group)
     return group.sendable and #group.rows > 0 and group.how == "client" and not autoFailed[group.toon]
+end
+
+-- The piles of a toon that an automatic mailing takes: those that lay in the bags as the
+-- mailbox opened.
+local function AutomaticRows(group)
+    local rows = {}
+    if AutomaticTakes(group) then
+        for _, row in ipairs(group.rows) do
+            if LayAtOpening(row) then
+                rows[#rows + 1] = row
+            end
+        end
+    end
+    return rows
 end
 
 -- What mailing the piles an automatic mailing would take costs, and how many they are: the
@@ -989,11 +1039,57 @@ local function AutomaticPostage()
     end
     local piles = 0
     for _, group in ipairs(list.groups) do
-        if AutomaticTakes(group) then
-            piles = piles + #group.rows
-        end
+        piles = piles + #AutomaticRows(group)
     end
     return piles * math.max(tonumber(GetSendMailPrice()) or 0, POSTAGE_FLOOR), piles
+end
+
+-- What came of this visit's automatic mailing, for the export: when, how (`outcome`: began,
+-- held, late, or why Send did not begin), and the list it went by, toon by toon (how the
+-- name was come by, how many piles it had and how many the mailing took; `arrived`, the
+-- piles left to a click for reaching the bags after the mailbox opened). `later` is the
+-- first list after it with piles it would have taken and had not seen, which says that
+-- verdicts or names came after it had looked.
+local function NoteAutomatic(now, outcome)
+    local record = { visit = visit, at = now - visitAt, outcome = outcome, waiting = list.waiting,
+        rows = #list.rows, taken = 0, arrived = 0, groups = {}, seen = {} }
+    for _, group in ipairs(list.groups) do
+        local rows = AutomaticRows(group)
+        for _, row in ipairs(rows) do
+            record.seen[SlotKey(row.bag, row.slot)] = true
+        end
+        local taken = #rows
+        local arrived = AutomaticTakes(group) and #group.rows - taken or 0
+        record.taken, record.arrived = record.taken + taken, record.arrived + arrived
+        record.groups[#record.groups + 1] = { toon = group.toon, how = group.how, blocked = group.blocked,
+            stopped = group.stopped and group.stopped.reason or nil, failed = autoFailed[group.toon],
+            rows = #group.rows, taken = taken, arrived = arrived }
+    end
+    autoRecord = record
+    autoRecords[#autoRecords + 1] = record
+    if #autoRecords > 6 then
+        table.remove(autoRecords, 1)
+    end
+end
+
+-- Whether a list made after this visit's automatic mailing has piles it would have taken
+-- that it had not seen.
+local function WatchAfterAutomatic(now)
+    local record = autoRecord
+    if not record or record.visit ~= visit or record.later then
+        return
+    end
+    local piles = 0
+    for _, group in ipairs(list.groups) do
+        for _, row in ipairs(AutomaticRows(group)) do
+            if not record.seen[SlotKey(row.bag, row.slot)] then
+                piles = piles + 1
+            end
+        end
+    end
+    if piles > 0 then
+        record.later = { at = now - visitAt, piles = piles }
+    end
 end
 
 -- The automatic mailing of this visit: by the first list that waits for no verdict, once. A
@@ -1006,6 +1102,7 @@ local function TryAutomatic(now)
     elseif now - visitAt >= AUTO_WAIT then
         -- Too long after the mailbox opened to be what the player expects of opening it.
         autoVisit = visit
+        NoteAutomatic(now, "late")
         return
     elseif list.waiting > 0 then
         return
@@ -1016,11 +1113,16 @@ local function TryAutomatic(now)
     if piles > 0 and postage > money * AUTO_SHARE then
         held = { piles = piles, postage = postage, money = money, share = AUTO_SHARE }
         history.held = history.held + 1
+        NoteAutomatic(now, "held")
         Tell()
         return
     end
-    if CaerdonMailList:Send(nil, true) then
+    NoteAutomatic(now, "began")
+    local began, why = CaerdonMailList:Send(nil, true)
+    if began then
         history.automatic = history.automatic + 1
+    else
+        autoRecord.outcome = why
     end
 end
 
@@ -1033,6 +1135,9 @@ local function OnUpdate()
     if mailOpen and Wanted() and (dirty or (list.waiting > 0 and now >= nextLook)) then
         CaerdonMailList:BuildMailList()
         Tell()
+        if autoVisit == visit then
+            WatchAfterAutomatic(now)
+        end
         TryAutomatic(now)
     end
 end
@@ -1041,7 +1146,8 @@ end
 -- to. Returns whether it began, and why not: "sending", "noMailbox", "combat", "cursor",
 -- "attached" (the unsent mail holds something), "nothing". An automatic mailing goes only to
 -- the toons the game lists among the account's characters, and to none a mail of one failed
--- for since the game began.
+-- for since the game began, and takes only the piles that lay in the bags as the mailbox
+-- opened.
 function CaerdonMailList:Send(toon, automatic)
     if run then
         return false, "sending"
@@ -1059,14 +1165,19 @@ function CaerdonMailList:Send(toon, automatic)
     end
     local queue, total = {}, 0
     for _, group in ipairs(list.groups) do
-        if (toon == nil or group.toon == toon) and group.sendable and #group.rows > 0 and
-            (not automatic or AutomaticTakes(group)) then
+        if (toon == nil or group.toon == toon) and group.sendable and #group.rows > 0 then
             local rows = {}
-            for index, row in ipairs(group.rows) do
-                rows[index] = row
+            if automatic then
+                rows = AutomaticRows(group)
+            else
+                for index, row in ipairs(group.rows) do
+                    rows[index] = row
+                end
             end
-            queue[#queue + 1] = { toon = group.toon, recipient = group.recipient, rows = rows, index = 1 }
-            total = total + #rows
+            if #rows > 0 then
+                queue[#queue + 1] = { toon = group.toon, recipient = group.recipient, rows = rows, index = 1 }
+                total = total + #rows
+            end
         end
     end
     if #queue == 0 then
@@ -1095,8 +1206,13 @@ end
 
 -- For the Debug Frame export: the module's state.
 function CaerdonMailList:GetDebugState()
-    local blocked, stoppedToons = 0, 0
+    local blocked, stoppedToons, arrived = 0, 0, 0
     for _, group in ipairs(list.groups) do
+        for _, row in ipairs(group.rows) do
+            if not LayAtOpening(row) then
+                arrived = arrived + 1
+            end
+        end
         if group.blocked then
             blocked = blocked + 1
         end
@@ -1124,6 +1240,7 @@ function CaerdonMailList:GetDebugState()
         automatic = self:IsAutomatic(), automaticDone = autoVisit ~= nil and autoVisit == visit,
         automaticRuns = history.automatic, automaticFailed = autoFailed, sentToons = sent,
         held = held, heldBack = history.held, automaticShare = AUTO_SHARE,
+        automaticRecords = autoRecords, automaticWait = AUTO_WAIT, arrived = arrived,
     }
 end
 
@@ -1141,6 +1258,8 @@ local function MailboxOpened(by)
     Note(string.format("%s: mailbox %d", by, visit))
     lastResult = nil
     held = nil
+    autoRecord = nil
+    opening = ReadCarried()
     wipe(sent)
     wipe(stopped)
     wipe(recipients)

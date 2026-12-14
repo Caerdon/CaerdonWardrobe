@@ -4358,6 +4358,8 @@ function DebugFrameMixin:BuildClipboardPayload(item)
         addKV(1, "Sells Automatically", string.format("%s%s; %d batches this session were",
             tostring(sellState.automatic),
             sellState.automaticDone and ", and this visit's automatic sale is behind it" or "", sellState.automaticBatches))
+        addKV(1, "Piles On The List Since The Window Opened", string.format("%d (bought, moved or grown since: an automatic sale leaves them to a click)",
+            sellState.arrived or 0))
         local back = {}
         for itemID in pairs(sellState.boughtBack) do
             back[#back + 1] = itemID
@@ -4426,6 +4428,47 @@ function DebugFrameMixin:BuildClipboardPayload(item)
         addKV(1, "Mails Automatically", string.format("%s%s; %d mailings this session were",
             tostring(mailState.automatic),
             mailState.automaticDone and ", and this visit's automatic mailing is behind it" or "", mailState.automaticRuns))
+        addKV(1, "Piles On The List Since The Mailbox Opened", string.format("%d (out of the inbox, moved or grown since: an automatic mailing leaves them to a click)",
+            mailState.arrived or 0))
+        -- What came of each automatic mailing of the session's last mailboxes, and whether a
+        -- list after it had piles it would have taken: which says what it had not yet heard.
+        local OUTCOMES = {
+            began = "began",
+            held = "held back for its postage",
+            late = "not begun: verdicts were still waited for",
+            nothing = "not begun: nothing to take",
+            combat = "not begun: in combat",
+            cursor = "not begun: something was on the pointer",
+            attached = "not begun: the unsent mail held something",
+            noMailbox = "not begun: the game said it is at no mailbox",
+            sending = "not begun: a mailing was under way",
+        }
+        local records = mailState.automaticRecords or {}
+        addKV(1, "Automatic Mailings Of The Last Mailboxes", #records > 0 and string.format("%d, the oldest first", #records) or "none this session")
+        for _, record in ipairs(records) do
+            local toons = {}
+            for _, group in ipairs(record.groups) do
+                local how = group.how == "client" and "the game lists it" or
+                    group.how == "record" and "by its record: the game listed none of that name" or
+                    (group.blocked and ("no name: " .. tostring(group.blocked))) or "?"
+                local extra = {}
+                if group.arrived > 0 then
+                    extra[#extra + 1] = string.format("%d since the mailbox opened", group.arrived)
+                end
+                if group.failed then
+                    extra[#extra + 1] = "an automatic mail failed for it: " .. tostring(group.failed)
+                end
+                if group.stopped then
+                    extra[#extra + 1] = "stopped: " .. tostring(group.stopped)
+                end
+                toons[#toons + 1] = string.format("%s (%s, took %d of %d%s)", tostring(group.toon), how, group.taken, group.rows,
+                    #extra > 0 and ("; " .. table.concat(extra, "; ")) or "")
+            end
+            addKV(2, string.format("mailbox %d", record.visit), string.format("%s, %.1f s after it opened; took %d of %d piles listed, %d without a verdict yet; %s%s",
+                OUTCOMES[record.outcome] or tostring(record.outcome), record.at, record.taken, record.rows, record.waiting,
+                #toons > 0 and table.concat(toons, ", ") or "no toon on the list",
+                record.later and string.format("; at %.1f s a list had %d more piles it would have taken", record.later.at, record.later.piles) or ""))
+        end
         addKV(1, "This Visit's Automatic Mailing Held Back For Its Postage", mailState.held and
             string.format("yes: %dc for %d piles is more than %.0f%% of the toon's %dc", mailState.held.postage, mailState.held.piles,
                 mailState.held.share * 100, mailState.held.money) or

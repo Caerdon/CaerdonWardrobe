@@ -1930,10 +1930,62 @@ return function(H, S)
             Equal(#world.calls, 0, label .. "auto, late: and nothing is mailed by itself any more")
             Check(world.Export(0, 6):find("Mails Automatically: true, and this visit's automatic mailing is behind it; 0 mailings", 1, true) ~= nil,
                 label .. "auto, late: the export says the visit's is behind it")
+            local section = world.Export(0, 6)
+            Check(section:find("Automatic Mailings Of The Last Mailboxes: 1, the oldest first", 1, true) ~= nil and
+                section:find("mailbox 1: not begun: verdicts were still waited for, 5.", 1, true) ~= nil and
+                section:find("; at %d+%.%d s a list had 2 more piles it would have taken") ~= nil,
+                label .. "auto, late: the export says why, and that the piles came after (" .. section .. ")")
             world.Click(world.window.send)
             Equal(world.UntilSent(), true, label .. "auto, late: a click still sends")
             world.CloseMailbox()
             world.NoErrors(label .. "auto, waiting: ")
+
+            -- Taken out of the inbox while the first list waits for a verdict: listed, and left
+            -- to a click. So is a pile of the mailbox's first moments that grew since.
+            world = World(flavor, Bags(), { config = Automatic })
+            world.retrieving[BOOK] = true
+            world.OpenMailbox()
+            world.client:Tick(5)
+            world.slots[0][11] = { SILK, 7 }
+            world.slots[0][2] = { SILK, 9 }
+            world.retrieving[BOOK] = nil
+            world.BagsChanged()
+            world.client:TickUntil(function() return world.mail:IsSending() end, 3)
+            Equal(world.UntilSent(), true, label .. "auto, inbox: the mails end")
+            world.client:Tick(5)
+            Equal(world.Sent(), ("to %s (Camp Silk (20)): Camp Silk x20 | to %s (Tome of Test Ward): Tome of Test Ward x1 | " ..
+                "to %s (Tome of Test Ward): Tome of Test Ward x1"):format(DORN, MIRA, VEX),
+                label .. "auto, inbox: only the piles that lay in the bags as the mailbox opened went by themselves")
+            Equal(world.List(), ("%s [client]: Camp Silk x9, Camp Silk x7"):format(DORN),
+                label .. "auto, inbox: the pile out of the inbox and the one that grew are on the list")
+            section = world.Export(0, 11)
+            Check(section:find("Piles On The List Since The Mailbox Opened: 2 (", 1, true) ~= nil and
+                section:find(("mailbox 1: began, %%d+%%.%%d s after it opened; took 3 of 5 piles listed, 0 without a verdict yet; %s %%(the game lists it, took 1 of 3; 2 since the mailbox opened%%)")
+                    :format(DORN:gsub("%W", "%%%0"))) ~= nil,
+                label .. "auto, inbox: the export has them (" .. section .. ")")
+            world.Click(world.window.send)
+            Equal(world.UntilSent(), true, label .. "auto, inbox: a click's mails end")
+            Equal(world.Sent(4), ("to %s (Camp Silk and 1 more): Camp Silk x9, Camp Silk x7"):format(DORN), label .. "auto, inbox: and send them")
+            world.CloseMailbox()
+            world.NoErrors(label .. "auto, inbox: ")
+
+            -- The game's list of the account's characters, empty as the mailbox opens and
+            -- whole a moment later: a toon mailed by its record is asked about again with every
+            -- list, and the export says that names came after the automatic mailing looked.
+            world = World(flavor, Bags(), { config = Automatic, account = {} })
+            world.OpenMailbox()
+            world.client:Tick(10)
+            Equal(#world.calls, 0, label .. "auto, names late: nothing is mailed by itself with every toon by its record")
+            world.account = { DORN, MIRA, VEX }
+            world.BagsChanged()
+            Equal(world.List(), WHOLE, label .. "auto, names late: once the game lists them, the toons are mailed as it does")
+            section = world.Export(0, 1)
+            Check(section:find("mailbox 1: not begun: nothing to take, ", 1, true) ~= nil and
+                section:find("by its record: the game listed none of that name, took 0 of 2", 1, true) ~= nil and
+                section:find("; at %d+%.%d s a list had 4 more piles it would have taken") ~= nil,
+                label .. "auto, names late: the export has it (" .. section .. ")")
+            world.CloseMailbox()
+            world.NoErrors(label .. "auto, names late: ")
 
             -- What keeps a click's mails from beginning keeps these, and they are not begun
             -- later in the visit.
