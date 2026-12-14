@@ -3223,6 +3223,39 @@ function DebugFrameMixin:BuildClipboardPayload(item)
         end
     end
 
+    -- A class reagent (CaerdonClassReagents): which spells the toons' records say take it, by
+    -- class, whether this toon's class keeps it, and what the rule gives; with what the
+    -- spellbook and trainer readings did and what each toon's record holds.
+    local reagentInfo = item.GetClassReagentInfo and item:GetClassReagentInfo() or nil
+    if reagentInfo then
+        addLine(0, "")
+        addLine(0, "[Class Reagent]")
+        addKV(1, "Item Name The Records Are Matched By", item:GetItemID() and C_Item.GetItemNameByID(item:GetItemID()) or nil)
+        addKV(1, "This Toon's Class", reagentInfo.ownClass)
+        addKV(1, "Spells Seen To Take It", reagentInfo.known and table.concat(reagentInfo.classes, ", ") or
+            "none (no record of any toon names it)")
+        for _, entry in ipairs(type(reagentInfo.takenBy) == "table" and reagentInfo.takenBy or {}) do
+            addLine(2, string.format("- %s: %s (%s, %s), by %s%s%s", tostring(entry.class), tostring(entry.spell), tostring(entry.kind),
+                entry.source == "trainer" and ("its trainer's list, level " .. tostring(entry.level)) or "its spellbook",
+                tostring(entry.toon), entry.isPlayer and " (this toon)" or "", entry.realm and (" on " .. tostring(entry.realm)) or ""))
+        end
+        addKV(1, "Kept By This Toon's Class", reagentInfo.keptByClass)
+        local reagentStatus = item:GetClassReagentStatus()
+        addKV(1, "Status From This Rule", reagentStatus or (reagentInfo.keptByClass and "none: its class keeps it") or
+            (not reagentInfo.known and "none: no spell is known to take it (the rule for what no toon has a use for may speak)") or
+            "none: a recipe of this toon's keeps it, or no vendor pays")
+        local reagentState = CaerdonClassReagents.GetDebugState and CaerdonClassReagents:GetDebugState() or nil
+        if reagentState then
+            addKV(1, "Read This Session", string.format("spellbook %d times (%d spells), trainer's list %d times (%d entries), %d refreshes",
+                reagentState.spellbookReads, reagentState.spellsRead, reagentState.trainerReads, reagentState.servicesRead,
+                reagentState.refreshes))
+            addKV(1, "The Trainer's List, Last Read", reagentState.lastTrainer or "not this session")
+            for _, line in ipairs(reagentState.toons) do
+                addLine(2, line)
+            end
+        end
+    end
+
     -- The ledger (CaerdonLedger): whether it counts this item, what it holds of it for this
     -- toon, what it did this session, and what the client counts of the item where. For every
     -- item: whether a count with the bank in it can be had with the bank closed is what the

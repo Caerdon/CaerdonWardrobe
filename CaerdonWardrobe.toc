@@ -17,7 +17,7 @@
 ## Notes: Shows BOE / BOA, openable, and unlearned pets, toys, mounts and wardrobe indicator on bank / bag / auction / merchant / guild bank / loot frame / loot roll / encounter journal slots
 ## Author: Caerdon
 ## Version: v7.0.1
-## SavedVariables: CaerdonWardrobeConfig, CaerdonProfessionData, CaerdonRecipeData, CaerdonAuctionData, CaerdonRefreshData, CaerdonLevelBonusData, CaerdonLearnerData, CaerdonLedgerData, CaerdonSetBonusData, CaerdonToonData, CaerdonItemRulesData
+## SavedVariables: CaerdonWardrobeConfig, CaerdonProfessionData, CaerdonRecipeData, CaerdonAuctionData, CaerdonRefreshData, CaerdonLevelBonusData, CaerdonLearnerData, CaerdonClassReagentData, CaerdonLedgerData, CaerdonSetBonusData, CaerdonToonData, CaerdonItemRulesData
 ## SavedVariablesPerCharacter: CaerdonWardrobeCharacterConfig, CaerdonWeaponSkillData
 ## OptionalDeps: AdiBags, AllTheThings, AngrierWorldQuests, ArkInventory, Auctionator, Baganator, Bagnon, Bagnonium, BaudBag, BetterBags, cargBags_Nivaya, DaylightUI, DialogueUI, ElvUI, GudaBags, Inventorian, KkthnxUI, LegionRemixHelper, LiteBag, Narcissus, NDui, Pawn, Skillet, Sorted, TradeSkillMaster, VenturePlan, WorldQuestsList, WorldQuestTab, WorldQuestTracker, ZygorGuidesViewer
 

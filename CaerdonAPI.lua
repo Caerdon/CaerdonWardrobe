@@ -631,6 +631,7 @@ local TOON_TABLES = {
     "CaerdonRecipeData",
     "CaerdonRefreshData",
     "CaerdonLearnerData",
+    "CaerdonClassReagentData",
     "CaerdonLedgerData",
     "CaerdonToonData",
 }

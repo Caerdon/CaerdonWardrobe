@@ -42,6 +42,7 @@
 	<Script file="CaerdonIngredients.lua" />
 	<Script file="CaerdonLedger.lua" />
 	<Script file="CaerdonLearners.lua" />
+	<Script file="CaerdonClassReagents.lua" />
 	<Script file="CaerdonVendorGoods.lua" />
 	<Script file="CaerdonTransformLooks.lua" />
 	<Script file="CaerdonSetBonuses.lua" />
