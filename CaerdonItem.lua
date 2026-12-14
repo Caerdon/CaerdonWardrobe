@@ -1937,6 +1937,30 @@ function CaerdonItemMixin:GetTaughtSpellID()
     return taught
 end
 
+-- A Miscellaneous / Junk item that a recorded recipe takes, and that is nothing else: no use
+-- and no equipment slot. A material as much as a trade good is, though the client calls it no
+-- crafting reagent (Coarse Gorilla Hair 4096 of WoW Forever, which a Leatherworking recipe
+-- takes). The class holds hearthstones, lockboxes and the trophy fish too, so the recipe is
+-- what tells it: without a recording that names it, nothing is said of the item.
+function CaerdonItemMixin:IsJunkMaterial()
+    local itemID = self:GetItemID()
+    if not itemID or not Enum.ItemMiscellaneousSubclass then
+        return false
+    end
+    local _, _, _, equipLoc, _, classID, subClassID = C_Item.GetItemInfoInstant(itemID)
+    if classID ~= Enum.ItemClass.Miscellaneous or subClassID ~= Enum.ItemMiscellaneousSubclass.Junk then
+        return false
+    end
+    if equipLoc and equipLoc ~= "" and equipLoc ~= "INVTYPE_NON_EQUIP_IGNORE" then
+        return false
+    end
+    if C_Item.GetItemSpell(itemID) ~= nil then
+        return false
+    end
+    -- nil where no recorded recipe of any toon takes it.
+    return self:GetIngredientInfo() ~= nil
+end
+
 -- What to do with an ingredient this toon has no use for. Returns the status that replaces an
 -- empty one, or nil, and the ingredient info where it was read:
 --   "send":     a recipe of another toon of the realm that counts for that toon takes it
@@ -1949,8 +1973,9 @@ end
 --               mark on what a toon keeps (Icon.ShowKeptIngredients): the icon of the
 --               profession most of those recipes are of (the info's keptFor). Whatever else
 --               is true of it (a tool, the pet's food): it is kept all the same.
--- Only for an item that is a material and nothing else: a trade good, or what the client
--- itself calls a crafting reagent. A recipe can take anything, and an item of another class
+-- Only for an item that is a material and nothing else: a trade good, what the client itself
+-- calls a crafting reagent, or a junk item a recorded recipe takes that has no use and goes in
+-- no slot (IsJunkMaterial). A recipe can take anything, and an item of another class
 -- has a use of its own that no recipe says anything about: a hunter's arrows are what an
 -- engineer's Explosive Arrow is made of (Razor Arrow 3030, class Projectile).
 -- Neither for an ingredient a recipe of its own counts for, one a recipe of its own could
@@ -1967,9 +1992,11 @@ end
 -- an item no recorded recipe takes at all (no ingredient info). That rests on what is not in
 -- the recordings, so it is held to more than the rest: an item of the class Trade Goods that
 -- the client itself calls a crafting reagent and that has no use of its own (an engineer's
--- explosives are trade goods), no optional slot of a recorded recipe takes it, and every
--- profession of every toon of the realm has a recording of all its recipes
--- (CaerdonIngredients:GetUnusedFacts). The third value is then "unused".
+-- explosives are trade goods) or a junk material, which only a recorded recipe that counts
+-- for no toon leaves without a use (with no recording that names it, it is no material); no
+-- optional slot of a recorded recipe takes it; and every profession of every toon of the
+-- realm has a recording of all its recipes (CaerdonIngredients:GetUnusedFacts). The third
+-- value is then "unused".
 --
 -- A class reagent (GetClassReagentInfo) counts as a material here, unless a spell of this
 -- toon's class takes it, which keeps it. One no toon's spell is seen to take is one of the
@@ -1999,8 +2026,12 @@ function CaerdonItemMixin:GetIngredientStatus(petAside)
     if reagentInfo and reagentInfo.keptByClass then
         return nil, info
     end
+    local junkMaterial = false
     if itemClassID ~= Enum.ItemClass.Tradegoods and not self:GetIsCraftingReagent() and not reagentInfo then
-        return nil, info
+        junkMaterial = self:IsJunkMaterial()
+        if not junkMaterial then
+            return nil, info
+        end
     end
     if info and info.hasUse then
         return "ingredient", info
@@ -2034,9 +2065,10 @@ function CaerdonItemMixin:GetIngredientStatus(petAside)
         end
     end
     -- A class reagent no spell is seen to take is one no toon is known to have a use for; one
-    -- a spell of another class takes is that rule's (GetClassReagentStatus).
+    -- a spell of another class takes is that rule's (GetClassReagentStatus). A junk material
+    -- is one by its recording, so only a recipe that counts for no toon leaves it unused.
     local unusedKind = (itemClassID == Enum.ItemClass.Tradegoods and self:GetIsCraftingReagent()) or
-        (reagentInfo ~= nil and not reagentInfo.known)
+        (reagentInfo ~= nil and not reagentInfo.known) or junkMaterial
     if showUnused and (info == nil or info.isUnused) and unusedKind and C_Item.GetItemSpell(itemID) == nil then
         -- Asked last: it walks every toon's professions the first time.
         local facts = CaerdonIngredients:GetUnusedFacts(itemID)
@@ -2072,7 +2104,7 @@ function CaerdonItemMixin:GetIngredientKeptFor()
         return nil
     end
     local _, _, _, _, _, itemClassID = C_Item.GetItemInfoInstant(itemID)
-    if itemClassID ~= Enum.ItemClass.Tradegoods and not self:GetIsCraftingReagent() then
+    if itemClassID ~= Enum.ItemClass.Tradegoods and not self:GetIsCraftingReagent() and not self:IsJunkMaterial() then
         return nil
     end
     return info.keptFor
@@ -4126,10 +4158,11 @@ function CaerdonItemMixin:GetCaerdonStatus(feature, locationInfo)
         -- Nor is what the player's item rules keep: kept is not for sale, at a vendor or here.
         -- Nor a spell reagent the toon's class keeps (a Light Feather is a crafting reagent to
         -- the client, and a priest's all the same).
+        -- A junk item a recorded recipe takes is such a good too (IsJunkMaterial).
         local classReagentInfo = isCraftingReagent and self:GetClassReagentInfo() or nil
         local isPlainTradeGood = not isKept and
             (mogStatus == nil or mogStatus == "" or mogStatus == "ingredient") and
-            (itemClassID == Enum.ItemClass.Tradegoods or isCraftingReagent) and
+            (itemClassID == Enum.ItemClass.Tradegoods or isCraftingReagent or self:IsJunkMaterial()) and
             not (classReagentInfo and classReagentInfo.keptByClass) and
             self:GetProfessionToolInfo() == nil and not self:IsIngredientKeptFromAuction()
         -- A consumable is left as it came where the player wants no auction icon on those.

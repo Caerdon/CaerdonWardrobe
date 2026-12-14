@@ -4150,6 +4150,25 @@ function DebugFrameMixin:BuildClipboardPayload(item)
         addKV(1, "Show Outgrown Ingredients", CaerdonWardrobeConfig.Icon.ShowOutgrownIngredients)
         addKV(1, "Show Unused Trade Goods", CaerdonWardrobeConfig.Icon.ShowUnusedTradeGoods)
         addKV(1, "Auction Icon On Trade Goods", CaerdonWardrobeConfig.Icon.AuctionTradeGoods)
+        -- Which of the kinds of material the rules take the item for, if any (GetIngredientStatus).
+        do
+            local _, _, _, _, _, classID, subClassID = C_Item.GetItemInfoInstant(item:GetItemID())
+            local kinds = {}
+            if classID == Enum.ItemClass.Tradegoods then
+                kinds[#kinds + 1] = "of the class Trade Goods"
+            end
+            if item:GetIsCraftingReagent() then
+                kinds[#kinds + 1] = "a crafting reagent to the client"
+            end
+            if item.GetClassReagentInfo and item:GetClassReagentInfo() then
+                kinds[#kinds + 1] = "a spell reagent"
+            end
+            if item.IsJunkMaterial and item:IsJunkMaterial() then
+                kinds[#kinds + 1] = "junk with no use and no slot that a recorded recipe takes"
+            end
+            addKV(1, "A Material To The Rules", #kinds > 0 and ("yes: " .. table.concat(kinds, "; ")) or
+                string.format("no (class %s, subclass %s)", tostring(classID), tostring(subClassID)))
+        end
         if item.GetIngredientStatus then
             -- As the status logic asks it. It only stands where nothing before it gave the
             -- item a status, and a quest's item gets none (see [Quest Value]).

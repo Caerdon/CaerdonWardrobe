@@ -1951,6 +1951,114 @@ return function(H, S)
     end
 
     ------------------------------------------------------------------------------------
+    -- A junk item a recorded recipe takes: a material, where it has no use and goes in
+    -- no slot
+    ------------------------------------------------------------------------------------
+    do
+        -- As a WoW Forever client has Coarse Gorilla Hair 4096 (an export): Miscellaneous /
+        -- Junk, no slot, a vendor price, not a crafting reagent to the client. One
+        -- Leatherworking recipe takes it.
+        local function Junk(name)
+            return { name = name, quality = 1, level = 1, minLevel = 0, type = "Miscellaneous", subType = "Junk",
+                stack = 10, equipLoc = "INVTYPE_NON_EQUIP_IGNORE", price = 608, classID = 15, subClassID = 0 }
+        end
+        local HAIR, MANE, TUFT, STONE, FISH, LOOSE = 970041, 970042, 970043, 970044, 970045, 970046
+        ITEMS[HAIR], ITEMS[MANE], ITEMS[TUFT] = Junk("Coarse Hair"), Junk("Shaggy Mane"), Junk("Matted Tuft")
+        ITEMS[LOOSE] = Junk("Loose Fur")
+        -- What the class holds beside materials: one with a use, one that goes in a slot.
+        ITEMS[STONE] = Junk("Odd Stone")
+        ITEMS[STONE].spell = { name = "Odd Stone", id = 4065 }
+        ITEMS[FISH] = Junk("Trophy Fish")
+        ITEMS[FISH].equipLoc = "INVTYPE_HOLDABLE"
+        local STEW = 9601
+
+        local saved = {
+            globalRecipeNameToID = {},
+            Farrealm = {
+                -- Another toon's whole Leatherworking: a recipe that gives it skill, one gray to it.
+                Dorn = { knownRecipes = {}, scannedProfessions = {}, tools = {}, recipes = {
+                    Leatherworking = { skillLine = 165, rank = 50, maxRank = 75, line = "Leatherworking", complete = true,
+                        build = "70938", version = 3, recipes = {
+                            [9611] = { name = "Hairy Belt", learned = true, difficulty = GREEN, maxTrivialLevel = 90,
+                                reagents = { [HAIR] = 2 } },
+                            [9612] = { name = "Tufted Boots", learned = true, difficulty = GRAY, maxTrivialLevel = 30,
+                                reagents = { [TUFT] = 1 } },
+                        } },
+                } },
+            },
+        }
+        local professions = { Farrealm = { Dorn = { Leatherworking = { skillLevel = 50 } } } }
+        local world = Start({ flavor = "forever", label = "junk", saved = saved, professions = professions, tooltip = true })
+        local env = world.env
+        local iconConfig = env.CaerdonWardrobeConfig.Icon
+        local player = env.CaerdonAPI:GetToonKey()
+        -- A recipe of the toon's own that gives it skill takes three of them.
+        world.recipes[STEW] = { name = "Mane Stew", learned = true, difficulty = GREEN, canSkillUp = true, skillUps = 1,
+            trivial = 200, slots = { Slot({ MANE }, 1), Slot({ STONE }, 1), Slot({ FISH }, 1) } }
+        world.listed[#world.listed + 1] = STEW
+        env.CaerdonToons:SetProfessionMode(player, "First Aid", "none")
+        world.Open()
+
+        local function Judged(itemID)
+            local item = world.Item(itemID)
+            local ready, status, result
+            world.client:TickUntil(function()
+                ready, status, _, result = item:GetCaerdonStatus()
+                return ready
+            end, 10)
+            return status, result or {}
+        end
+        local function Refresh()
+            env.CaerdonWardrobe:RefreshItems("test")
+        end
+
+        Equal(env.CaerdonIngredients:GetUnreadProfessions()[1], nil, "junk: every profession is read")
+        Equal(world.Item(HAIR):IsJunkMaterial(), true, "junk: one a recipe takes is a material")
+        Equal(world.Item(LOOSE):IsJunkMaterial(), false, "junk: one no recipe takes is not")
+        Equal(world.Item(STONE):IsJunkMaterial(), false, "junk: nor one with a use")
+        Equal(world.Item(FISH):IsJunkMaterial(), false, "junk: nor one that goes in a slot")
+        Equal(Judged(HAIR), "send", "junk: one another toon's recipe counts for is one to send")
+        Equal(Judged(LOOSE), "", "junk: one no recipe takes has no status")
+        Check(Has(world.Section(HAIR), "  A Material To The Rules: yes: junk with no use and no slot that a recorded recipe takes"),
+            "junk: the export says why it is a material (" .. tostring(world.Section(HAIR)) .. ")")
+        Check(Has(world.Section(LOOSE), "  A Material To The Rules: no (class 15, subclass 0)"),
+            "junk: and why one is not (" .. tostring(world.Section(LOOSE)) .. ")")
+
+        -- The mark of a kept ingredient, and its row.
+        local plainStone, plainFish = Judged(STONE), Judged(FISH)
+        iconConfig.ShowKeptIngredients = true
+        Refresh()
+        Equal(Judged(MANE), "ingredient", "junk: one the toon's own recipe counts for has the mark")
+        Equal(world.KeptRow(MANE), "(profession 134400) Kept for Mane Stew => (nothing)", "junk: and the row that says why")
+        Equal(Judged(STONE), plainStone, "junk: one with a use is as before")
+        Equal(world.KeptRow(STONE), "", "junk: and has no row")
+        Equal(Judged(FISH), plainFish, "junk: one that goes in a slot is as before")
+        Equal(world.KeptRow(FISH), "", "junk: and has no row")
+        iconConfig.ShowKeptIngredients = false
+
+        -- No toon has a use for it: the opt-in rule, on what the recordings say.
+        Equal(Judged(TUFT), "", "junk: one only a recipe that does not count takes has no status with the option off")
+        iconConfig.ShowUnusedTradeGoods = true
+        Refresh()
+        local status, result = Judged(TUFT)
+        Equal(status, "sellable", "junk: and is one to sell with it on")
+        Equal(result.spareRule, "ingredientUnused", "junk: by the rule for unused goods")
+        Equal(Judged(LOOSE), "", "junk: one no recipe takes is still nothing: nothing says it is a material")
+        iconConfig.ShowUnusedTradeGoods = false
+
+        -- The auction icon on goods that pay.
+        local mixin = env.CaerdonItemMixin
+        local getAuctionValueInfo = mixin.GetAuctionValueInfo
+        mixin.GetAuctionValueInfo = function() return { shouldAuction = true } end
+        iconConfig.ShowAuctionValue = true
+        Refresh()
+        Equal(Judged(TUFT), "auctionGoods", "junk: a material that pays has the auction icon")
+        Equal(Judged(LOOSE), "", "junk: one no recipe takes has none")
+        mixin.GetAuctionValueInfo = getAuctionValueInfo
+        world.Errors("junk")
+    end
+
+    ------------------------------------------------------------------------------------
     -- A filtered list over a recording from before the optional slots: still an old one
     ------------------------------------------------------------------------------------
     do
