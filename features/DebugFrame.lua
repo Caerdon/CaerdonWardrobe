@@ -4599,6 +4599,21 @@ function DebugFrameMixin:BuildClipboardPayload(item)
                 mailState.last.leftAttached and "; piles were left in the unsent mail" or "",
                 mailState.last.automatic and "; begun by itself as the mailbox opened" or ""))
         end
+        -- Each of the last mailings step by step, with what the game said of mail meanwhile.
+        local traces = mailState.traces or {}
+        addKV(1, "The Last Mailings, Step By Step", #traces > 0 and string.format("%d, the oldest first", #traces) or "none this session")
+        for _, trace in ipairs(traces) do
+            addLine(2, string.format("mailbox %d, begun %s %.1f s after it opened, %.1f s ago: %s", trace.visit,
+                trace.automatic and "by itself" or "by a click", trace.sinceOpen, trace.ago,
+                trace.reason and ("ended: " .. trace.reason) or "still under way"))
+            for _, step in ipairs(trace.steps) do
+                addLine(3, string.format("+%.2f s: %s%s", step.at, step.what,
+                    step.count > 1 and string.format(" (%d times, over %.2f s)", step.count, step.over) or ""))
+            end
+            if (trace.dropped or 0) > 0 then
+                addLine(3, string.format("and %d steps more, not kept", trace.dropped))
+            end
+        end
     end
 
     -- Weapon skills: every one as the client has it, and for a weapon whether it is the one

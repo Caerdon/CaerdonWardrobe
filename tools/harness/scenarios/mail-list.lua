@@ -265,6 +265,8 @@ return function(H, S)
             world.client:Fire("MAIL_SEND_SUCCESS")
             world.client:Fire("BAG_UPDATE_DELAYED")
         end
+        -- Whether a mail command of the toon's is under way (world.pending).
+        game:Set("C_Mail.IsCommandPending", function() return world.pending == true end)
         game:Set("SendMail", function(recipient, subject, body)
             local piles = {}
             for index = 1, 12 do
@@ -274,6 +276,12 @@ return function(H, S)
             end
             Called("send to " .. tostring(recipient))
             world.sends[#world.sends + 1] = { to = recipient, subject = subject, body = body, piles = piles }
+            -- Sent while a mail command is under way: dropped, with no word of it (as the
+            -- WoW Forever client did with the inbox of a mailbox that had just opened).
+            if world.pending then
+                world.dropped = (world.dropped or 0) + 1
+                return
+            end
             local how = world.answers[recipient] or world.answer or "send"
             local After = world.client.env.C_Timer.After
             if how == "send" then
@@ -1436,6 +1444,76 @@ return function(H, S)
             Equal(last.leftAttached, false, label .. "no answer: the piles were taken back out of the mail")
             world.client:Tick(5)
             Equal(world.Notice(), "The game did not answer.", label .. "no answer: the strip says so")
+            -- The export has the mailing step by step: what was sent, what the game said
+            -- meanwhile and whether a mail command was under way.
+            local traces = world.mail:GetDebugState().traces
+            local trace = traces[#traces]
+            local said = {}
+            for _, step in ipairs(trace and trace.steps or {}) do
+                said[#said + 1] = step.what
+            end
+            said = table.concat(said, " / ")
+            Check(trace ~= nil and trace.reason == "timeout" and trace.automatic == false and trace.visit == world.mail:GetDebugState().visit,
+                label .. "no answer: the mailing's record ends with the wait, at this mailbox, by a click")
+            Check(said:find("^began by a click: %d+ piles for %d+ toons; no mail command under way") ~= nil,
+                label .. "no answer: the record begins with the mailing: " .. said)
+            Check(said:find("picked up from bag %d+ slot %d+, for mail slot 1 / on the pointer: into mail slot 1 / heard MAIL_SEND_INFO_UPDATE / in the unsent mail") ~= nil,
+                label .. "no answer: then each pile into the mail: " .. said)
+            Check(said:find("SendMail to " .. DORN .. ": %d+ piles, postage %d+c; no mail command under way", 1) ~= nil,
+                label .. "no answer: the mail sent, with its postage: " .. said)
+            Check(said:find("waiting for word of the mail: no mail command under way", 1, true) ~= nil,
+                label .. "no answer: the wait for the game: " .. said)
+            Check(said:find("no word of the mail for 8 s: no mail command under way; piles still in the unsent mail / this code's piles taken back out of the unsent mail", 1, true) ~= nil,
+                label .. "no answer: then the end of the wait, with what the unsent mail held: " .. said)
+            Check(said:find("ended: timeout$") ~= nil, label .. "no answer: and the end: " .. said)
+            Check(said:find("heard MAIL_SEND_SUCCESS", 1, true) == nil and said:find("heard MAIL_FAILED", 1, true) == nil,
+                label .. "no answer: no word of the mail is in it")
+            world.CloseMailbox()
+
+            -- A mail command under way as the mailbox opens (its inbox): the mail waits for it.
+            local function Said(inWorld)
+                local all = inWorld.mail:GetDebugState().traces
+                local words = {}
+                for _, step in ipairs(all[#all] and all[#all].steps or {}) do
+                    words[#words + 1] = step.what
+                end
+                return table.concat(words, " / "), all
+            end
+            world = World(flavor, Bags())
+            world.pending = true
+            world.OpenMailbox()
+            world.client.env.C_Timer.After(0.6, function() world.pending = false end)
+            world.Click(world.window.send)
+            Equal(world.UntilSent(), true, label .. "pending: the mails end")
+            last = world.mail:GetState().last
+            Equal(last.reason, "done", label .. "pending: every mail went once the command was done")
+            Equal(world.dropped or 0, 0, label .. "pending: none was sent while it was under way")
+            local saidNow, traces = Said(world)
+            Check(saidNow:find("; a mail command under way / ", 1, true) ~= nil, label .. "pending: the record says a mail command was under way: " .. saidNow)
+            Check(saidNow:find("waiting for the mail command under way / SendMail to [^;]+; no mail command under way") ~= nil,
+                label .. "pending: and that the mail waited for it: " .. saidNow)
+            Check(saidNow:find("heard MAIL_SEND_SUCCESS", 1, true) ~= nil and saidNow:find("went", 1, true) ~= nil,
+                label .. "pending: and has the game's word of the mail: " .. saidNow)
+            Check(#traces <= 4, label .. "pending: no more than four mailings are kept")
+            world.CloseMailbox()
+
+            -- A command that stays under way: nothing is sent, and the toon is not stopped.
+            world = World(flavor, Bags())
+            world.pending = true
+            world.OpenMailbox()
+            world.Click(world.window.send)
+            Equal(world.UntilSent(), true, label .. "busy: the mails end")
+            last = world.mail:GetState().last
+            Equal(last.reason, "busy", label .. "busy: as busy")
+            Equal(#world.sends, 0, label .. "busy: no mail was sent")
+            Equal(last.leftAttached, false, label .. "busy: the piles were taken back out of the mail")
+            Equal(#last.failed, 0, label .. "busy: and no toon is counted as one a mail failed for")
+            world.client:Tick(5)
+            Equal(world.Notice(), "The mailbox stayed busy.", label .. "busy: the strip says so")
+            world.pending = false
+            world.Click(world.window.send)
+            Equal(world.UntilSent(), true, label .. "busy: a click later")
+            Equal(world.mail:GetState().last.reason, "done", label .. "busy: sends them")
             world.CloseMailbox()
             -- With the piles stuck in the unsent mail the run says so.
             world = World(flavor, Bags())
@@ -1775,6 +1853,20 @@ return function(H, S)
             Equal(world.window.auto:GetChecked(), false, label .. "auto: the window's switch is not ticked")
             Check(world.Export(0, 6):find("Mails Automatically: false; 0 mailings this session were", 1, true) ~= nil,
                 label .. "auto: the export says so (" .. world.Export(0, 6) .. ")")
+            world.CloseMailbox()
+
+            -- As seen in the WoW Forever client: the mailbox's inbox still loading as the
+            -- automatic mailing begins. The mails wait for it, and everything goes.
+            world = World(flavor, Bags(), { config = Automatic })
+            world.pending = true
+            world.client.env.C_Timer.After(0.4, function() world.pending = false end)
+            world.OpenMailbox()
+            Equal(world.UntilSent(), true, label .. "auto, inbox loading: the mails end")
+            world.client:Tick(5)
+            Equal(world.Sent(), ALL, label .. "auto, inbox loading: everything went once the inbox was in")
+            Equal(world.dropped or 0, 0, label .. "auto, inbox loading: nothing was sent while it loaded")
+            Equal(world.env.CaerdonMailList:GetDebugState().automaticFailed[DORN], nil,
+                label .. "auto, inbox loading: and no toon is left out of later automatic mailings")
             world.CloseMailbox()
 
             world = World(flavor, Bags(), { config = Automatic })
