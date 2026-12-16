@@ -377,6 +377,55 @@ function CaerdonWardrobeConfigIcons:AddLoadoutList(dependsOn)
     }, { indent = 2, dependsOn = dependsOn })
 end
 
+-- The weapon skills the toon has, each with a switch: whether a weapon is kept to train it on
+-- this toon (kept with the toon: CaerdonWardrobeCharacterConfig.Icon.TrainWeaponSkills). The
+-- rank against the cap stands where a row of the list has its dropdown.
+local function WeaponSkillTooltip(skillName)
+    return "Keep the best weapon of " .. skillName .. " you have, to train the skill with. " ..
+        "Unticked, weapons of " .. skillName .. " are judged like any other weapon on this character." ..
+        "\n\nKept for this character only."
+end
+
+function CaerdonWardrobeConfigIcons:AddWeaponSkillList()
+    self:AddDropdownList({
+        key = "weaponSkillsToTrain",
+        rows = function()
+            local skills = CaerdonWeaponSkills:GetSkills()
+            if not skills or #skills == 0 then
+                return nil
+            end
+            local rows = {}
+            for _, skill in ipairs(skills) do
+                rows[#rows + 1] = { text = skill.name, skill = skill,
+                    note = string.format("%d/%d", skill.rank, skill.maxRank) }
+            end
+            return rows
+        end,
+        header = function()
+            local name = CaerdonAPI:GetToonKey()
+            return (name and (name .. "'s") or "This character's") ..
+                " weapon skills (kept per character). Ticked: a weapon is kept to train it."
+        end,
+        choices = function()
+            return {}
+        end,
+        choose = function()
+        end,
+        check = {
+            get = function(row)
+                return CaerdonWeaponSkills:IsWanted(row.skill.skillID)
+            end,
+            set = function(row, checked)
+                self:SetOption({ perCharacter = true, configSection = "Icon", configSubsection = "TrainWeaponSkills",
+                    configValue = row.skill.skillID }, checked)
+            end,
+            tooltip = function(row)
+                return WeaponSkillTooltip(row.skill.name)
+            end,
+        },
+    })
+end
+
 function CaerdonWardrobeConfigIcons:Register()
     self:Init()
 
@@ -443,7 +492,7 @@ function CaerdonWardrobeConfigIcons:Register()
             art = "train",
             needs = { NeedsWeaponMark },
             description = "The best weapon you have for a weapon skill you still have to train and wear no weapon of. Kept, never offered for sale.",
-            tooltip = "The best weapon of the skill in your bags and your bank, while the skill is not at its cap and you wear no weapon of it. Other weapons of the skill are judged as before. An upgrade, a look to learn and a weapon in a gear set keep their own icon. The bank counts as it was when you last had it open. Shown wherever the sellable icon is.",
+            tooltip = "The best weapon of the skill in your bags and your bank, while the skill is short of where you stop training it and you wear no weapon of it. Other weapons of the skill are judged as before. An upgrade, a look to learn and a weapon in a gear set keep their own icon. The bank counts as it was when you last had it open. Shown wherever the sellable icon is.",
             atlas = "UI-HUD-UnitFrame-Player-CombatIcon",
             texture = "Interface\\CharacterFrame\\UI-StateIcon",
             coords = { 0.5, 1, 0, 0.484375 },
@@ -454,6 +503,18 @@ function CaerdonWardrobeConfigIcons:Register()
             { title = "Keep it, with no icon",   value = "keep", tooltip = "The weapon is not marked for sale, and has no icon of its own." },
             { title = "Like any other weapon",   value = "sell", tooltip = "Weapon skills are left out of it: the weapon is marked for sale where you have no other use for it." }
         })
+        self:AddDropdown({ key = "weaponTrainMargin", text = "Stop training:", configSection = "Icon", configValue = "WeaponTrainMargin", width = 190,
+            tooltip = "The last points of a weapon skill come slowest, and they come by themselves once you wear a weapon of it that you want. " ..
+                "Once the skill is this close to its cap, its weapon is no longer kept: at a cap of 300, \"5 points short\" stops at 295. " ..
+                "The cap rises with your level, and training stops as many points short of it at every level." }, {
+            { title = "At the cap",       value = "0" },
+            { title = "1 point short",    value = "1" },
+            { title = "2 points short",   value = "2" },
+            { title = "3 points short",   value = "3" },
+            { title = "5 points short",   value = "5" },
+            { title = "10 points short",  value = "10" },
+        })
+        self:AddWeaponSkillList()
         self:AddCheckbox({ key = "showWeaponToTrain", text = "Say in its tooltip which skill it is kept for", tooltip = "Adds a row to the tooltip of a weapon that has this icon: the weapon skill it is kept to train, and that skill's rank against its cap, such as 250/300.", configSection = "Tooltip", configValue = "ShowWeaponToTrain" })
     end
 

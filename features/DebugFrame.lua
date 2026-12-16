@@ -4613,12 +4613,15 @@ function DebugFrameMixin:BuildClipboardPayload(item)
         else
             local weaponInfo = item:GetWeaponSkillInfo()
             addKV(1, "A Weapon To Train With (the setting)", weaponState.setting)
+            addKV(1, "Training Stops Short Of The Cap By (the setting)", weaponState.margin)
             if weaponInfo then
                 addKV(1, "Trains", string.format("skill %s %s: rank %s of %s (modifier %s)", tostring(weaponInfo.skillID),
                     tostring(weaponInfo.skillName), tostring(weaponInfo.rank), tostring(weaponInfo.maxRank),
                     tostring(weaponInfo.modifier)))
                 addKV(1, "The Toon Has The Skill", weaponInfo.learned)
-                addKV(1, "Below Its Cap", weaponInfo.short)
+                addKV(1, "To Be Trained On This Toon (the player's choice)", weaponInfo.wanted)
+                addKV(1, "Training Stops At", weaponInfo.stopAt)
+                addKV(1, "Below Where Training Stops", weaponInfo.short)
                 addKV(1, "A Weapon Of The Skill Is Worn", weaponInfo.worn)
                 addKV(1, "Of Its Level", string.format("%s (item level %s, asks for level %s)", tostring(weaponInfo.usable),
                     tostring(weaponInfo.level), tostring(weaponInfo.minLevel)))
@@ -4635,7 +4638,7 @@ function DebugFrameMixin:BuildClipboardPayload(item)
             for _, text in ipairs(weaponState.skills) do
                 addLine(2, "- " .. text)
             end
-            addKV(1, "Skills The Refresh Watcher Reads The Cap Of", #weaponState.read > 0 and
+            addKV(1, "Skills The Refresh Watcher Reads Where Training Stops For", #weaponState.read > 0 and
                 table.concat(weaponState.read, ", ") or "none yet (no weapon was judged by one)")
         end
     end

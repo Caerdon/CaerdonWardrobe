@@ -308,6 +308,9 @@ function CaerdonWardrobeConfigMixin:OnEvent(event, ...)
         if CaerdonWardrobeConfig.Icon.WeaponToTrain == nil then
             CaerdonWardrobeConfig.Icon.WeaponToTrain = NS:GetDefaultConfig().Icon.WeaponToTrain
         end
+        if CaerdonWardrobeConfig.Icon.WeaponTrainMargin == nil then
+            CaerdonWardrobeConfig.Icon.WeaponTrainMargin = NS:GetDefaultConfig().Icon.WeaponTrainMargin
+        end
         if CaerdonWardrobeConfig.Icon.ShowOutdatedFood == nil then
             CaerdonWardrobeConfig.Icon.ShowOutdatedFood = NS:GetDefaultConfig().Icon.ShowOutdatedFood
         end
@@ -492,6 +495,8 @@ end
 --   Icon.OtherSets: gear set ID = false, the same for a set tied to a scale that no spec owns.
 --   Icon.GearSetScales: gear set ID = the Pawn scale the set is scored on.
 --   Icon.PvpSets: gear set ID = true for a set that is scored at PVP levels.
+--   Icon.TrainWeaponSkills: weapon skill ID = false for a skill the player does not want
+--   trained on this toon (CaerdonWeaponSkills.lua). Nothing there: every skill.
 -- The table has no defaults, no version and no migrations: it is made by the first choice on a
 -- page, and a reader takes a missing table or key as "never chosen".
 function NS:LoadCharacterConfig()
@@ -659,6 +664,10 @@ function NS:GetDefaultConfig()
             -- (CaerdonWeaponSkills.lua): "mark" keeps it with the mark for it, "keep" with no
             -- icon, "sell" leaves it to the other rules.
             WeaponToTrain = "mark",
+            -- How many points short of its cap a weapon skill's training stops ("0", "1", "2",
+            -- "3", "5", "10": a dropdown's values are text). Which skills a toon trains is the
+            -- toon's (CaerdonWardrobeCharacterConfig.Icon.TrainWeaponSkills).
+            WeaponTrainMargin = "0",
             ShowOutdatedFood = true,
             -- The sell icon on a healing or mana potion once enough better ones of its kind
             -- are carried (CaerdonFoodDrink.lua).

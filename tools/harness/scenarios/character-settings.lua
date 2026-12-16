@@ -29,6 +29,10 @@
 --      takes its tie and its switches with it.
 --   7. A page with such a list has the height of what is above it, the list as it is now and
 --      what is below.
+--   8. On a client with weapon skills to train, the weapon block has the toon's weapon skills,
+--      each with its rank against its cap and a switch, ticked where nothing was chosen. A
+--      click writes to the toon's table and refreshes once. The stop point above the list is
+--      the player's, for every toon.
 --
 -- What the equipment code makes of the choice is scenarios/pawn-scales.lua. That the client
 -- keeps one table per character is the client's part and is not proven by this.
@@ -49,9 +53,14 @@ return function(H, S)
     local BALANCE, FERAL, GUARDIAN, RESTORATION = "\"MrRobot\":DRUID1", "\"MrRobot\":DRUID2", "\"MrRobot\":DRUID3",
         "\"MrRobot\":DRUID4"
 
-    local function Start()
+    -- skills: the weapon skills the client answers for by ID, for a client that has them to
+    -- train (item 8); nil for none.
+    local function Start(skills)
         local game = H.StockGame(TOON, {})
         local world = { game = game, refreshes = {}, registrants = {}, visible = {} }
+        if skills then
+            game:Set("C_SkillInfo.GetSkillLineInfoByID", function(skillID) return skills[skillID] end)
+        end
         -- What a spec nobody chose is taken from: the gear set assigned to a spec, and the
         -- scales Pawn shows (one here, Guardian's).
         game:Set("C_EquipmentSet.GetEquipmentSetForSpec", function(specIndex)
@@ -948,5 +957,60 @@ return function(H, S)
     Equal(#world.client.errors, 0, "end: no error reached the error handler")
     for _, message in ipairs(world.client.errors) do
         Check(false, "end: " .. message)
+    end
+
+    -- 8. The weapon skills a toon trains.
+    do
+        local POLEARMS, BOWS = 229, 45
+        local weapons = Start({
+            [POLEARMS] = { skillID = POLEARMS, name = "Polearms", rank = 250, maxRank = 300, modifier = 0 },
+            [BOWS] = { skillID = BOWS, name = "Bows", rank = 300, maxRank = 300, modifier = 0 },
+        })
+        local wenv = weapons.env
+        weapons.page.OnRefresh(weapons.page)
+        local list = wenv.CaerdonWardrobeweaponSkillsToTrain
+        Check(list ~= nil, "weapons: the Icons page has the list of weapon skills")
+        local rows = {}
+        for _, row in ipairs(list and list.rows or {}) do
+            if row:IsShown() then
+                rows[#rows + 1] = row
+            end
+        end
+        Equal(#rows, 2, "weapons: a row per weapon skill the toon has")
+        Equal(rows[1] and rows[1].name:GetText(), "Bows", "weapons: by name")
+        Equal(rows[2] and rows[2].name:GetText(), "Polearms", "weapons: by name, second")
+        Equal(rows[2] and rows[2].note:GetText(), "250/300", "weapons: with its rank against its cap")
+        Check(rows[2] and rows[2].note:IsShown() and not rows[2].dropdown:IsShown(), "weapons: in the place of a dropdown")
+        Check(Says(list.header:GetText(), "Zzyxa's weapon skills (kept per character)"),
+            "weapons: the line names the toon and says the choice is its own: " .. tostring(list.header:GetText()))
+        Equal(rows[2].check:GetChecked(), true, "weapons: never chosen, ticked")
+        Equal(rows[2].check:IsEnabled(), true, "weapons: and can be clicked")
+        Check(Says(Hover(weapons, rows[2].check), "Kept for this character only."), "weapons: its tooltip says whose it is")
+        Equal(wenv.CaerdonWardrobeCharacterConfig, nil, "weapons: a look at it writes nothing for the toon")
+        Click(weapons, rows[2].check, false)
+        Equal(wenv.CaerdonWardrobeCharacterConfig.Icon.TrainWeaponSkills[POLEARMS], false, "weapons: a click writes to the toon's table")
+        Equal(wenv.CaerdonWardrobeConfig.Icon.TrainWeaponSkills, nil, "weapons: and not to the player's settings")
+        Equal(#weapons.refreshes, 1, "weapons: one refresh")
+        Equal(wenv.CaerdonWeaponSkills:IsWanted(POLEARMS), false, "weapons: the rule reads it")
+        weapons.page.OnRefresh(weapons.page)
+        Equal(rows[2].check:GetChecked(), false, "weapons: shown again, unticked")
+
+        -- The stop point is the player's.
+        local margin = wenv.CaerdonWardrobeweaponTrainMargin
+        Check(margin ~= nil and margin.caerdonInfo.perCharacter == nil, "weapons: the stop point is for every toon")
+        Equal(margin and margin.Text:GetText(), "At the cap", "weapons: out of the box, at the cap")
+        weapons.menu = {}
+        margin.initialize()
+        Equal(#weapons.menu, 6, "weapons: six stop points to choose from")
+        weapons.refreshes = {}
+        weapons.menu[5].func()
+        Equal(wenv.CaerdonWardrobeConfig.Icon.WeaponTrainMargin, "5", "weapons: \"5 points short\" is written")
+        Equal(#weapons.refreshes, 1, "weapons: one refresh")
+        Equal(wenv.CaerdonWeaponSkills:GetMargin(), 5, "weapons: the rule reads it")
+
+        Equal(#weapons.client.errors, 0, "weapons: no error reached the error handler")
+        for _, message in ipairs(weapons.client.errors) do
+            Check(false, "weapons: " .. message)
+        end
     end
 end

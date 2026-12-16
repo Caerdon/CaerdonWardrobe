@@ -3,7 +3,9 @@
 --
 -- On WoW Forever a weapon skill goes up by use. A weapon that would be "sellable", or that
 -- has no icon, is the one to train with
--- where the toon has its skill below the cap, wears no weapon of that skill, is of its level,
+-- where the toon has its skill below where its training stops (the cap, or the points short of
+-- it the player chose), the player wants the skill trained on this toon (a choice kept with the
+-- toon), wears no weapon of that skill, is of its level,
 -- and it is the best of that skill in the bags and the bank: "train", or by the player's
 -- choice "collected" (kept with no icon) or "sellable" as before. The bank is read while it
 -- is open and remembered after, less what the client no longer counts there. A copy in no
@@ -390,6 +392,74 @@ return function(H, S)
         Equal((world.Slot(1)), "train", "the cap raised: kept again")
         world.skills[POLEARMS].rank, world.skills[POLEARMS].maxRank = 250, 300
         world.SkillEvent()
+
+        -- Training stops short of the cap, by the player's choice.
+        Equal(world.config.Icon.WeaponTrainMargin, "0", "default: training stops at the cap")
+        world.config.Icon.WeaponTrainMargin = "5"
+        world.Refresh()
+        local marginStatus, marginInfo = world.Slot(1)
+        Equal(marginInfo.stopAt, 295, "5 points short: training stops at 295 of 300")
+        Equal(marginStatus, "train", "5 points short: at 250 still kept")
+        world.SkillEvent()
+        before = world.refreshes
+        world.skills[POLEARMS].rank = 294
+        world.SkillEvent()
+        Equal(world.refreshes - before, 0, "5 points short: a point below 295, no refresh")
+        world.skills[POLEARMS].rank = 295
+        world.SkillEvent()
+        Equal(world.refreshes - before, 1, "5 points short: 295 reached, one refresh")
+        local stoppedStatus, stoppedInfo = world.Slot(1)
+        Equal(stoppedStatus, "sellable", "5 points short: at 295 nothing left to train, sellable")
+        Check(stoppedInfo.reason:find("short of its cap", 1, true) ~= nil, "5 points short: and says why")
+        Check(world.Export(1):find("training stops at 295, reached", 1, true) ~= nil, "5 points short: the export says where it stops")
+        -- Points short of the cap at any level: a cap of 150 stops at 145.
+        world.skills[POLEARMS].rank, world.skills[POLEARMS].maxRank = 144, 150
+        world.SkillEvent()
+        Equal((world.Slot(1)), "train", "a cap of 150: kept at 144")
+        world.skills[POLEARMS].rank = 145
+        world.SkillEvent()
+        Equal((world.Slot(1)), "sellable", "a cap of 150: not at 145")
+        -- Nonsense saved is the cap.
+        world.config.Icon.WeaponTrainMargin = "many"
+        world.Refresh()
+        Equal((world.Slot(1)), "train", "a margin that is no number: training stops at the cap")
+        world.config.Icon.WeaponTrainMargin = "0"
+        world.skills[POLEARMS].rank, world.skills[POLEARMS].maxRank = 250, 300
+        world.Refresh()
+        world.SkillEvent()
+
+        -- A skill the player does not want trained on this toon (kept with the toon).
+        local env = world.client.env
+        local listed = env.CaerdonWeaponSkills:GetSkills()
+        Equal(#listed, 3, "the page's list: the toon's three weapon skills")
+        Equal(listed[1].name, "Bows", "the page's list: by name")
+        Equal(listed[3].wanted, true, "the page's list: wanted, never chosen")
+        Equal(env.CaerdonWardrobeCharacterConfig, nil, "never chosen: the toon has no table")
+        rawset(env, "CaerdonWardrobeCharacterConfig", { Icon = { TrainWeaponSkills = { [POLEARMS] = false } } })
+        world.Refresh()
+        local unwantedStatus, unwantedInfo, unwantedKey = world.Slot(1)
+        Equal(unwantedInfo.wanted, false, "Polearms unticked: seen")
+        Equal(unwantedStatus, "sellable", "Polearms unticked: judged like any other weapon")
+        Check(unwantedKey:find("|w", 1, true) == nil, "Polearms unticked: no entry of its own")
+        Check(world.Export(1):find("not to be trained on this toon", 1, true) ~= nil, "Polearms unticked: the export says so")
+        Equal(world.TooltipRows(1), "", "Polearms unticked: no row in the tooltip")
+        Equal(env.CaerdonWeaponSkills:GetSkills()[3].wanted, false, "Polearms unticked: and the page's list says so")
+        -- The choice left the reading, which the next skill event finds once.
+        before = world.refreshes
+        world.SkillEvent()
+        Equal(world.refreshes - before, 1, "Polearms unticked: the reading changed with the choice, one refresh once")
+        before = world.refreshes
+        world.skills[POLEARMS].rank = 300
+        world.SkillEvent()
+        Equal(world.refreshes - before, 0, "Polearms unticked: its cap is no part of the reading")
+        world.skills[POLEARMS].rank = 250
+        world.SkillEvent()
+        env.CaerdonWardrobeCharacterConfig.Icon.TrainWeaponSkills[POLEARMS] = true
+        world.Refresh()
+        Equal((world.Slot(1)), "train", "Polearms ticked again: kept")
+        rawset(env, "CaerdonWardrobeCharacterConfig", nil)
+        world.Refresh()
+        Equal((world.Slot(1)), "train", "no choice for the toon: every skill trained")
 
         -- One weapon for a skill: the best in the bags, and of two alike the first.
         before = world.refreshes
