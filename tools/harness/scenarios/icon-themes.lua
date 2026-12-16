@@ -43,6 +43,7 @@ return function(H, S)
         game:Set("PlaySound", function() end)
         game:Set("SOUNDKIT", { IG_MAINMENU_OPTION_CHECKBOX_ON = 856, IG_MAINMENU_OPTION_CHECKBOX_OFF = 857 })
         game:Set("TooltipDataProcessor.AddTooltipPostCall", function() end)
+        game:Set("TooltipDataProcessor.AddTooltipPreCall", function() end)
         game:Set("TooltipDataProcessor.AddLinePreCall", function() end)
         if setup then
             setup(game)

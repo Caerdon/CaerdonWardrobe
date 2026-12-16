@@ -325,6 +325,7 @@ return function(H, S)
 
         -- features/Tooltip.lua registers with it as it loads.
         game:Set("TooltipDataProcessor.AddTooltipPostCall", function() end)
+        game:Set("TooltipDataProcessor.AddTooltipPreCall", function() end)
         game:Set("TooltipDataProcessor.AddLinePreCall", function() end)
         game:Set("GetMouseFoci", function() return {} end)
         game:Set("UIErrorsFrame", { AddMessage = function() end })

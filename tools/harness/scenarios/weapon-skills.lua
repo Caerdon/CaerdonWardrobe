@@ -197,6 +197,7 @@ return function(H, S)
         end)
         -- features/Tooltip.lua registers with it as it loads.
         game:Set("TooltipDataProcessor.AddTooltipPostCall", function() end)
+        game:Set("TooltipDataProcessor.AddTooltipPreCall", function() end)
         game:Set("TooltipDataProcessor.AddLinePreCall", function() end)
         -- What the rest of the export asks for and this client has no answer to.
         game:Set("C_AddOns.GetAddOnInfo", function(name) return name, name, "", true, nil, "INSECURE" end)

@@ -70,6 +70,9 @@ function TooltipMixin:OnLoad()
     -- comparison tooltips the client puts beside each of them.
     self:PlaceUpgradeLines(GameTooltip, ItemRefTooltip)
     self:NoteComparisonTooltips(ShoppingTooltip1, ShoppingTooltip2, ItemRefShoppingTooltip1, ItemRefShoppingTooltip2)
+    -- For a host that takes the comparison line as chips (TakeComparisonChips): which
+    -- comparison tooltip the client is filling, before any handler of that filling runs.
+    TooltipDataProcessor.AddTooltipPreCall(Enum.TooltipDataType.Item, function(tooltip) Tooltip:OnItemTooltipFilling(tooltip) end)
 end
 
 local tooltipItem
@@ -1930,17 +1933,19 @@ local pawnAddsValues = nil
 
 -- A host addon that draws tooltips itself (Daylight UI's cards) has the client's stat changes
 -- in a form of its own, and this addon's line among the lines of other addons, apart from
--- them. For an integration that puts it with the changes there, the two sides of each line
--- last added to a comparison tooltip are kept with its gain (GetReplacementGainOfLine), and a
--- gain can be had in plain words (GetPlainGain). A few dozen texts: the same gain is the same
--- text.
-local REPLACEMENT_LINES_KEPT = 40
-local replacementLines, replacementLineCount = {}, 0
+-- them. A host that takes the line's gains as its own kind of piece (Daylight UI's chips) asks
+-- for them while the client fills the comparison tooltip with the worn piece, which is before
+-- the client's stat changes and before this addon's line is added (TakeComparisonChips); the
+-- gains it took are left out of that building's line (AddReplacementLines).
+--
+-- The comparison tooltip being filled is noted before any handler of the filling runs
+-- (OnItemTooltipFilling, a pre-call of the client's tooltip data processor), and what a host
+-- took is kept per tooltip until the client fills it again: { [tooltip] = { [plain words] =
+-- true } }.
+local fillingComparison
+local chipsTaken = {}
 
 local LOSS_COLOUR = "808080"
-local function ReplacementKey(left, right)
-    return left .. "\n" .. right
-end
 -- A row as an upgrade's is in the tooltip of the piece itself (AddUpgradeLine).
 local function AddReplacementLine(tooltip, gain)
     local text
@@ -1954,28 +1959,7 @@ local function AddReplacementLine(tooltip, gain)
         text = format("|cff%s%s|r%s%s", LOSS_COLOUR, gain.percent and format("%+d%%", gain.percent) or L["no upgrade"],
             PairNote(gain), PvpNote(gain))
     end
-    local name = ScaleName(gain)
-    tooltip:AddDoubleLine(name, text, 1, 1, 1, 1, 1, 1)
-    local line = ReplacementKey(name, text)
-    if replacementLines[line] == nil then
-        if replacementLineCount >= REPLACEMENT_LINES_KEPT then
-            wipe(replacementLines)
-            replacementLineCount = 0
-        end
-        replacementLineCount = replacementLineCount + 1
-    end
-    replacementLines[line] = gain
-end
-
--- The gain of a line this addon added to a comparison tooltip, by the line's two sides as
--- they were written, or nil for any other text. The texts are compared with what was written
--- and not read.
-function TooltipMixin:GetReplacementGainOfLine(left, right)
-    if left == nil or issecretvalue(left) or type(left) ~= "string" or
-        right == nil or issecretvalue(right) or type(right) ~= "string" then
-        return nil
-    end
-    return replacementLines[ReplacementKey(left, right)]
+    tooltip:AddDoubleLine(ScaleName(gain), text, 1, 1, 1, 1, 1, 1)
 end
 
 -- A gain in plain words, with no colour or icon in them: "+12% Main" (or "Main: upgrade"
@@ -2124,8 +2108,57 @@ function TooltipMixin:GetComparisonReport()
     return report
 end
 
+-- Before any handler of an item tooltip's filling: a comparison tooltip filled anew has had
+-- nothing taken of it yet. A comparison tooltip this addon does not know (one with the
+-- client's compare header) ends the note, so nothing is taken for it; another tooltip's
+-- filling leaves the note alone, as a handler of the comparison tooltip's filling may fill a
+-- tooltip of its own before the host asks.
+function TooltipMixin:OnItemTooltipFilling(tooltip)
+    if comparisonTooltips[tooltip] then
+        fillingComparison = tooltip
+        chipsTaken[tooltip] = nil
+    elseif type(tooltip) == "table" and tooltip.CompareHeader ~= nil then
+        fillingComparison = nil
+    end
+end
+
+-- For a host that draws a comparison tooltip's stat changes as chips of its own (Daylight
+-- UI's card), from a handler of the client's filling of that tooltip with the worn piece: the
+-- gains of the line this addon would add to it, each in plain words (GetPlainGain) with what
+-- it is, handed to `take(text, kind)`, which answers true for one it took. A gain whose line
+-- says more than a chip can stays a line, and so does every gain where `take` took none. The
+-- filling is the client's latest of a comparison tooltip, so it is answered once, and only
+-- where that tooltip shows the worn piece the host names (`wornItemID`, nil where it names
+-- none). Returns how many were taken.
+function TooltipMixin:TakeComparisonChips(wornItemID, take)
+    local tooltip = fillingComparison
+    fillingComparison = nil
+    if not tooltip or type(take) ~= "function" then
+        return 0
+    end
+    local worn = ItemShownIn(tooltip)
+    if worn and wornItemID ~= nil and worn:GetItemID() ~= wornItemID then
+        return 0
+    end
+    local looked = worn and ItemShownIn(tooltip:GetOwner()) or nil
+    if not looked or not WantsLoadoutLines(looked) or not CaerdonEquipment.GetReplacementGains then
+        return 0
+    end
+    local taken, count = {}, 0
+    for _, gain in ipairs(CaerdonEquipment:GetReplacementGains(looked, worn) or {}) do
+        local text, kind = self:GetPlainGain(gain)
+        if text and not taken[text] and take(text, kind) == true then
+            taken[text] = true
+            count = count + 1
+        end
+    end
+    chipsTaken[tooltip] = count > 0 and taken or nil
+    return count
+end
+
 -- A comparison tooltip the client has built since the addon last looked: its lines are gone
--- with the building, and are added again under the client's.
+-- with the building, and are added again under the client's, but for the gains a host took
+-- as chips while the client filled it.
 local function AddReplacementLines(tooltip)
     local builds = pendingBuilds[tooltip]
     pendingBuilds[tooltip] = nil
@@ -2148,25 +2181,39 @@ local function AddReplacementLines(tooltip)
     end
     local before = tooltip:NumLines()
     local gains, why = CaerdonEquipment:GetReplacementGains(looked, worn)
+    local taken, asChips = chipsTaken[tooltip], 0
     for _, gain in ipairs(gains or {}) do
-        AddReplacementLine(tooltip, gain)
+        local plain = taken and Tooltip:GetPlainGain(gain)
+        if plain and taken[plain] then
+            asChips = asChips + 1
+        else
+            AddReplacementLine(tooltip, gain)
+        end
     end
     local after = tooltip:NumLines()
     lastBuilt[tooltip] = { lines = after, added = after - before }
     if after == before then
-        NoteComparison(tooltip, "looked at %s, worn %s: built %d times, nothing added (%s)",
-            lookedLink, wornLink, builds, tostring(why or "no reason given"))
+        if asChips > 0 then
+            NoteComparison(tooltip, "looked at %s, worn %s: built %d times, %d taken as chips by the host, no line added",
+                lookedLink, wornLink, builds, asChips)
+        else
+            NoteComparison(tooltip, "looked at %s, worn %s: built %d times, nothing added (%s)",
+                lookedLink, wornLink, builds, tostring(why or "no reason given"))
+        end
         return
     end
     -- The tooltip took its size before these lines.
     tooltip:Show()
     SampleComparisonTooltip(tooltip, NoteComparison(tooltip,
-        "looked at %s, worn %s: built %d times, added %d (the tooltip had %d lines, has %d)",
-        lookedLink, wornLink, builds, after - before, before, after))
+        "looked at %s, worn %s: built %d times, added %d (the tooltip had %d lines, has %d)%s",
+        lookedLink, wornLink, builds, after - before, before, after,
+        asChips > 0 and format("; %d taken as chips by the host", asChips) or ""))
 end
 
 -- From a tooltip's OnUpdate (see above): every comparison tooltip built since the last time.
+-- A filling is over by then, so what was noted of one for a host's chips ends here too.
 function TooltipMixin:CatchUpComparisons()
+    fillingComparison = nil
     if next(pendingBuilds) == nil then
         return
     end

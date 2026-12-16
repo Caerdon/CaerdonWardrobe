@@ -419,6 +419,7 @@ return function(H, S)
         game:Set("PawnInvalidateBestItems", function() end)
         -- features/Tooltip.lua registers with it as it loads.
         game:Set("TooltipDataProcessor.AddTooltipPostCall", function() end)
+        game:Set("TooltipDataProcessor.AddTooltipPreCall", function() end)
         game:Set("TooltipDataProcessor.AddLinePreCall", function() end)
         -- What the client says a tooltip shows (a tooltip here says it in shownLink).
         -- As the client's, it asks the tooltip its type first: a frame that is no tooltip
@@ -430,15 +431,20 @@ return function(H, S)
         end)
         -- The client building a comparison tooltip for a worn piece, beside the tooltip of the
         -- piece looked at: it makes that tooltip the owner, clears the comparison tooltip,
-        -- fills it with the worn piece (the addon's handler sees it, and Pawn's step runs),
-        -- adds its own stat changes and has it shown. Twice in a row, as a bag button's
-        -- tooltip was seen to in the retail client.
+        -- fills it with the worn piece (the addon's pre-call, then its handler sees it, then a
+        -- host's handler, world.onCompareFill, and Pawn's step runs), adds its own stat changes
+        -- and has it shown. Twice in a row, as a bag button's tooltip was seen to in the retail
+        -- client.
         function world.BuildComparison(primary, tip, wornPiece)
             for _ = 1, 2 do
                 tip.owner = primary
                 tip.lines = {}
                 tip.shownLink = wornPiece:GetItemLink()
+                world.namespace.Tooltip:OnItemTooltipFilling(tip)
                 world.namespace.Tooltip:OweUpgradeLines(tip, wornPiece)
+                if world.onCompareFill then
+                    world.onCompareFill(tip, wornPiece)
+                end
                 if world.env.PawnAddValuesToTooltip then
                     world.env.PawnAddValuesToTooltip(tip, "values", nil)
                 end
@@ -4907,24 +4913,15 @@ return function(H, S)
         beside1:Update()
         Equal(table.concat(beside2.lines, " | ", 3), Line("8ec3e6", nil, "Guardian", "+25% upgrade", true),
             "replacing: one tooltip's frame adds what another is owed")
-        -- For a host addon that has a form of its own for the line: the gain behind a line as
-        -- it was written, and a gain in plain words.
+        -- For a host addon that draws the gains as chips of its own (Daylight UI's card): a
+        -- gain in plain words, and the gains it takes while the client fills the tooltip.
         do
-            local left, right = beside2.lines[3]:match("^(.-) >> (.*)$")
-            local written = feature:GetReplacementGainOfLine(left, right)
-            Check(type(written) == "table" and written.percent == 25 and written.upgrade == true and written.name == "Guardian",
-                "plain gain: the gain of a line, by its text as it was written")
-            Equal(feature:GetReplacementGainOfLine("+5 Stamina"), nil, "plain gain: none for a line that is not the addon's")
-            Equal(feature:GetReplacementGainOfLine(left, right .. " "), nil, "plain gain: none for a text that is nearly one")
-            Equal(feature:GetReplacementGainOfLine(left), nil, "plain gain: none for a left side alone")
-            Equal(feature:GetReplacementGainOfLine(left .. "\n" .. right), nil, "plain gain: nor for both sides as one text")
-            Equal(feature:GetReplacementGainOfLine(nil), nil, "plain gain: none for no text")
-            Equal(feature:GetReplacementGainOfLine({}), nil, "plain gain: none for what is no text")
             local function Plain(gain)
                 local text, kind = feature:GetPlainGain(gain)
                 return tostring(text) .. " / " .. tostring(kind)
             end
-            Equal(Plain(written), "+25% Guardian / gain", "plain gain: an upgrade, with no colour or icon in it")
+            Equal(Plain({ name = "Guardian", percent = 25, upgrade = true }), "+25% Guardian / gain",
+                "plain gain: an upgrade, with no colour or icon in it")
             Equal(Plain({ name = "Guardian", percent = -17, upgrade = false }), "-17% Guardian / loss", "plain gain: a loss")
             Equal(Plain({ name = "Guardian", percent = 2, upgrade = false }), "+2% Guardian / even",
                 "plain gain: more, and under what makes an upgrade")
@@ -4941,6 +4938,92 @@ return function(H, S)
             end
             Equal(Plain(nil), "nil / nil", "plain gain: nothing for no gain")
             Equal(Plain({ percent = 25, upgrade = true }), "nil / nil", "plain gain: nothing for a gain with no name")
+        end
+        -- The gains a host takes as chips while the client fills the comparison tooltip: each
+        -- in plain words with what it is; a gain taken is no line of the addon's at that
+        -- building, and one the host does not take stays a line.
+        do
+            local RING2 = ring2:GetItemID()
+            local offered, counts = {}, {}
+            local function Taking(answer, wornItemID)
+                return function(_, wornPiece)
+                    counts[#counts + 1] = feature:TakeComparisonChips(wornItemID or wornPiece:GetItemID(), function(text, kind)
+                        offered[#offered + 1] = text .. "/" .. kind
+                        return answer
+                    end)
+                end
+            end
+            local function Built(tip, wornPiece)
+                offered, counts = {}, {}
+                primary.shownLink = looked:GetItemLink()
+                world.BuildComparison(primary, tip, wornPiece)
+                tip:Update()
+                return table.concat(tip.lines, " | ", 3)
+            end
+            local ours = Line("8ec3e6", nil, "Guardian", "+25% upgrade", true)
+            Equal(feature:TakeComparisonChips(RING2, function() return true end), 0, "chips: nothing is taken outside a filling")
+
+            world.onCompareFill = Taking(true)
+            Equal(Built(beside2, ring2), "", "chips: a gain taken as a chip is no line of the addon's")
+            Equal(table.concat(offered, " | "), "+25% Guardian/gain | +25% Guardian/gain",
+                "chips: offered in plain words, with what it is, at each of the client's two fillings")
+            Equal(table.concat(counts, " "), "1 1", "chips: and counted as taken")
+            local said
+            for _, entry in ipairs(feature:GetComparisonReport()) do
+                if entry.last and entry.last:find(RING2, 1, true) then
+                    said = entry.last
+                end
+            end
+            Check(said ~= nil and said:find("1 taken as chips by the host, no line added", 1, true) ~= nil,
+                "chips: the export says the gain went as a chip: " .. tostring(said))
+
+            world.onCompareFill = Taking(false)
+            Equal(Built(beside2, ring2), ours, "chips: a gain the host does not take stays a line")
+            Equal(#offered, 2, "chips: though it was offered")
+
+            world.onCompareFill = nil
+            Equal(Built(beside2, ring2), ours, "chips: a filling the host takes nothing from has the line again")
+
+            world.onCompareFill = Taking(true, 940001)
+            Equal(Built(beside2, ring2), ours, "chips: nothing is taken for a worn piece the host does not name")
+            Equal(table.concat(counts, " ") .. " / " .. #offered, "0 0 / 0", "chips: and nothing is offered")
+
+            -- A host asks once for a filling: a second asking takes nothing.
+            world.onCompareFill = function(tip, wornPiece)
+                local take = function() return true end
+                counts[#counts + 1] = feature:TakeComparisonChips(wornPiece:GetItemID(), take) .. "+" ..
+                    feature:TakeComparisonChips(wornPiece:GetItemID(), take)
+            end
+            Equal(Built(beside2, ring2), "", "chips: asked twice in a filling, the gain is still a chip")
+            Equal(table.concat(counts, " "), "1+0 1+0", "chips: and the second asking takes nothing")
+
+            -- A comparison tooltip the addon does not know, filled in between: nothing is taken.
+            local unknown = Tip()
+            unknown.CompareHeader = {}
+            local taking = Taking(true)
+            world.onCompareFill = function(tip, wornPiece)
+                feature:OnItemTooltipFilling(unknown)
+                taking(tip, wornPiece)
+            end
+            Equal(Built(beside2, ring2), ours, "chips: a comparison tooltip the addon does not know ends what is noted")
+            -- Another tooltip filled in between leaves it.
+            local other = Tip()
+            world.onCompareFill = function(tip, wornPiece)
+                feature:OnItemTooltipFilling(other)
+                taking(tip, wornPiece)
+            end
+            Equal(Built(beside2, ring2), "", "chips: another tooltip filled in between leaves the gain to be taken")
+
+            -- The line is not wanted: nothing is offered.
+            local tooltipConfig = world.env.CaerdonWardrobeConfig.Tooltip
+            local hadLoadout = tooltipConfig.ShowLoadoutUpgrades
+            world.onCompareFill = Taking(true)
+            tooltipConfig.ShowLoadoutUpgrades = false
+            Built(beside2, ring2)
+            Equal(table.concat(counts, " ") .. " / " .. #offered, "0 0 / 0", "chips: nothing is offered where the line is not wanted")
+            tooltipConfig.ShowLoadoutUpgrades = hadLoadout
+            world.onCompareFill = nil
+            Equal(#world.client.errors, 0, "chips: no error")
         end
         -- Two worn rings: the client builds both comparison tooltips before a frame goes by,
         -- and that one frame adds to both.

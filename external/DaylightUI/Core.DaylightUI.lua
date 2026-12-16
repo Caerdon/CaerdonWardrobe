@@ -6,7 +6,7 @@ local addonName = "DaylightUI"
 -- features here attach through its public API (DaylightUI.API, its API.md), which is promised
 -- to keep working within a major version; with another one they stay quiet. Where the API has
 -- no word of a window, a feature hooks a function of Daylight UI's own through that API, which
--- the API allows and makes no promise for (AttachAndNote).
+-- the API allows and makes no promise for (AttachAndNote): the auction house's Sell page.
 local function GetAPI()
     local API = DaylightUI.API
     if type(API) == "table" and API.major == 1 then
@@ -14,12 +14,12 @@ local function GetAPI()
     end
 end
 
--- A function of Daylight UI's own, hooked or wrapped through its API (API.For(addon).Hook or
--- .Wrap, which its API allows and does not promise the functions for). Daylight UI runs the
--- hook contained, under the name given to API.For, and refuses a table that is not its own. That
--- it took the hook is noted as a hook point of its own (`label`), so a Daylight UI that refuses
--- it reads as a missing hook point in the integration report and raises no error: it hands back
--- a handle where it took it, and the function in the table is another one after the first hook.
+-- A function of Daylight UI's own, hooked through its API (API.For(addon).Hook, which its API
+-- allows and does not promise the functions for). Daylight UI runs the hook contained, under
+-- the name given to API.For, and refuses a table that is not its own. That it took the hook is
+-- noted as a hook point of its own (`label`), so a Daylight UI that refuses it reads as a
+-- missing hook point in the integration report and raises no error: it hands back a handle
+-- where it took it, and the function in the table is another one after the first hook.
 local function AttachAndNote(feature, attach, owner, key, label, fn)
     local before = owner[key]
     local handle = attach(owner, key, fn)
@@ -71,27 +71,8 @@ local function IsLine(piece)
     return type(piece) == "table" and type(piece.lineSpec) == "table" and type(piece.icon) == "table"
 end
 
--- An item's tile of one of Daylight UI's pages (a letter's attachment, a quest's reward):
--- Daylight UI puts the tile's spec on it before it sets its icon, and makes the icon with its
--- size on the tile. A page's other pieces, a text, a line, are none.
-local function IsItemTile(piece)
-    return type(piece) == "table" and type(piece.spec) == "table" and type(piece.icon) == "table" and
-        type(piece.iconSize) == "number"
-end
-
--- A tile's icon, by the size Daylight UI made it with. A stack's count is at the icon's foot.
-local function GetItemTileOptions(tile, hasCount)
-    return {
-        statusProminentSize = CaerdonWardrobe:GetSlotStatusSize(tile.iconSize, tile.iconSize),
-        slotScale = CaerdonWardrobe:GetSlotScale(tile.iconSize, tile.iconSize),
-        keepInsideWhenClipped = true,
-        clipCutAllowed = ICON_CUT_ALLOWED,
-        hasCount = hasCount,
-    }
-end
-
--- A frame of Daylight UI's that its API hands no holder for (a row, a line, a tile of a page)
--- gets a frame of this addon's on it, over its icon: the button the core is asked for. Kept
+-- A frame of Daylight UI's that its API hands no holder for (a line of the auction house's Sell
+-- page) gets a frame of this addon's on it, over its icon: the button the core is asked for. Kept
 -- per feature as `entries[frame] = { holder = that frame, key = what was last asked for it }`.
 -- Daylight UI's frame owns the tooltip; the Debug Frame finds what was asked of it through the
 -- note.
@@ -589,22 +570,101 @@ function BagSlotsMixin:OnSlotFilled(slot, held)
     end
 end
 
+-- Item frames of Daylight UI's windows that its API hands over (API 1.31): the auction house's
+-- rows, the mailbox's letters and items, a quest's items and the picked recipe's result. They
+-- work as the vendor's tiles do: pooled, API.On("FrameStyled", ...) for each one on show after
+-- every fill of its list (a frame that shows another unit or another item included),
+-- API.On("FrameRemoved", ...) when one is hidden, its window closes or it shows something with
+-- no item. API.Attach(frame) is the frame the overlay is made on, laid over the frame's icon
+-- (API.GetPart(frame, "icon")). Daylight UI works none of it out until an addon listens, and
+-- tells the first one what is on show already. Every one is a plain frame, never a secure one.
+local FRAME_KINDS_MINOR = 31
+local FRAME_KINDS_POINT = "DaylightUI.API 1.31 item frames"
+
+-- Whether the API is one of 1.31 or later, which hands these frames over and has the compare
+-- tooltip's chips: noted as a hook point of its own (`label`), so an older Daylight UI reads as
+-- a missing one in the integration report. (The point is a field that holds a function where
+-- the API is new enough; which function does not matter.)
+local function NoteMinor(feature, API, label)
+    local isNew = (tonumber(API.minor) or 0) >= FRAME_KINDS_MINOR
+    return feature:NoteHookPoint(label, { isNew = isNew and GetAPI or nil }, "isNew")
+end
+
+local function NoteFrameKinds(feature, API)
+    return NoteMinor(feature, API, FRAME_KINDS_POINT)
+end
+
+-- feature:ShowFrame(kind, frame, unit, isPreview) after each fill for a frame of one of `kinds`
+-- ({ [kind] = true }), feature:ReleaseFrame(frame) when it lets go. Daylight UI runs a listener
+-- contained and names its owner where it raises an error.
+local function ListenForFrames(feature, API, kinds)
+    API.On("FrameStyled", function(kind, frame, unit, isPreview)
+        if kinds[kind] then
+            feature:ShowFrame(kind, frame, unit, isPreview)
+        end
+    end, ADDON_NAME)
+    API.On("FrameRemoved", function(kind, frame)
+        if kinds[kind] then
+            feature:ReleaseFrame(frame)
+        end
+    end, ADDON_NAME)
+end
+
+-- Asks for a frame's item, unless it was last asked for `key` (`asked[frame]`): a list is
+-- filled again with every change to it, and what a frame was last asked for stands until it
+-- shows something else. `source` is what Decorate takes, or a function that makes it. A tile's
+-- count is at the foot of its icon (`hasCount`); `madeSize` is the size Daylight UI makes the
+-- icon with, for one that is not laid out yet.
+local function AskOnFrame(feature, asked, frame, key, source, locationInfo, hasCount, madeSize)
+    local API = feature.API
+    local holder, icon = API.Attach(frame), API.GetPart(frame, "icon")
+    if not (holder and icon) then
+        return
+    end
+    if asked[frame] == key then
+        return
+    end
+    asked[frame] = key
+    -- Daylight UI's frame owns the tooltip; the Debug Frame finds what was asked of it through
+    -- this.
+    CaerdonWardrobe:NoteButtonOn(frame, holder)
+    local options = GetIconOptions(icon, madeSize)
+    options.relativeFrame = icon
+    options.hasCount = hasCount
+    if type(source) == "function" then
+        source = source()
+    end
+    feature:Decorate(holder, source, locationInfo, options)
+end
+
+-- A frame that shows no item any more, or none this addon draws.
+local function ReleaseOnFrame(feature, asked, frame)
+    if asked[frame] == nil then
+        return
+    end
+    asked[frame] = nil
+    local holder = feature.API.Attach(frame)
+    if holder then
+        CaerdonWardrobe:ClearButton(holder)
+        -- Without the key, a request still on its way for this frame is dropped instead of
+        -- drawn on a pooled one.
+        CaerdonWardrobe:ClearButtonState(holder)
+    end
+end
+
 -- Daylight UI's auction house: the rows of its Buy page and of My auctions. The game's
 -- AuctionHouseFrame is not what the player sees there, so the Auction feature's columns are
 -- not either. This feature puts the item's status on the icon of each row, by the Auction
--- feature's rules.
---
--- The API has no word of these rows, so this one hooks a function of Daylight UI's own, which
--- its API allows (API.For(addon).Hook, called after the function with its arguments) and does
--- not promise to keep: DaylightUI.Win.Parts.SetItemIcon(frame, texture, quality), which every
--- item icon of its windows is set through. A row of one of its tables is told from the other
--- frames by what it carries (IsItemRow). The integration report names the hook, so an update
--- of Daylight UI that moves the function shows there and not as an error.
+-- feature's rules, through the API (API 1.31, ListenForFrames): the kind "auctionrow", and
+-- API.AuctionItem(row) for the page, the auction house's key for the item (its level and
+-- suffix with it) and the item's ID. A row is drawn as the key's item, which the Auction
+-- feature makes as it does for its own rows.
 --
 -- Its Sell page lists what the bags hold that the auction house takes, a line for each item
--- ("From your bags"). A line's icon is not set through that function. The page's parts are the
--- auction module's own, reached as the API's documentation says a module's parts are
--- (DaylightUI:GetModule("AuctionHouse").ns), once its addon is loaded:
+-- ("From your bags"). The API has no word of those lines. The page's parts are the auction
+-- module's own, reached as the API's documentation says a module's parts are
+-- (DaylightUI:GetModule("AuctionHouse").ns), once its addon is loaded, and its fill is hooked
+-- through the API (API.For(addon).Hook), which the API allows and does not promise to keep:
 --   * SellPage.FillList() fills the list. After it the lines are in the pieces of the list's
 --     stack (SellPage.page.left.stack.pieces), each with its spec (`lineSpec`), whose `row`
 --     has the key the module prices the item by.
@@ -614,12 +674,12 @@ end
 -- the bags. The module is one the player can leave off, so these hook points are optional.
 local AuctionMixin = {}
 
--- Rows seen: [row] = { holder = this addon's frame over the row's icon, key = what was last
--- asked for it }. Weak keys: the rows are Daylight UI's, and pooled.
+-- What each row was last asked for. Weak keys: the rows are Daylight UI's, and pooled.
 local auctionRows = setmetatable({}, { __mode = "k" })
 
--- The Sell page's lines, kept the same way, and the ones its list had an item on at its last
--- fill: { [line] = true }.
+-- The Sell page's lines: [line] = { holder = this addon's frame over the line's icon, key =
+-- what was last asked for it }, and the ones its list had an item on at its last fill:
+-- { [line] = true }.
 local sellLines = setmetatable({}, { __mode = "k" })
 local sellShown
 
@@ -668,42 +728,66 @@ end
 AuctionMixin.integration = {
     addon = addonName,
     hookPoints = {
-        "DaylightUI.API.For", "DaylightUI.API.For(addon).Hook", "DaylightUI.Win.Parts.SetItemIcon",
-        "DaylightUI.Win.Parts.SetItemIcon hooked",
+        "DaylightUI.API.On", "DaylightUI.API.Attach", "DaylightUI.API.GetPart", "DaylightUI.API.AuctionItem",
+        FRAME_KINDS_POINT,
     },
     -- Daylight UI's auction house is a module of its own, which the player can leave off.
     optionalHookPoints = {
+        "DaylightUI.API.For", "DaylightUI.API.For(addon).Hook",
         "DaylightUI_AuctionHouse SellPage.FillList", "DaylightUI_AuctionHouse Bags.Slot",
         "DaylightUI_AuctionHouse SellPage.FillList hooked",
     },
 }
+
+local AUCTION_KINDS = { auctionrow = true }
 
 function AuctionMixin:Init()
     local API = GetAPI()
     if not API then
         return
     end
-    if not self:NoteHookPoint("DaylightUI.API.For", API, "For") then
-        return
-    end
-    local me = API.For(ADDON_NAME)
-    local parts = type(DaylightUI.Win) == "table" and DaylightUI.Win.Parts or nil
-    -- Each is looked for whatever the other is, so the report names every one that is gone.
-    local canHook = self:NoteHookPoint("DaylightUI.API.For(addon).Hook", me, "Hook")
-    local hasIconSetter = self:NoteHookPoint("DaylightUI.Win.Parts.SetItemIcon", parts, "SetItemIcon")
-    if not canHook then
-        return
+    -- The rows and the Sell page's lines stand apart: each is looked for whatever the other is,
+    -- and one that is gone leaves the other drawn.
+    local found = NoteFrameKinds(self, API)
+    found = self:NoteHookPoint("DaylightUI.API.On", API, "On") and found
+    found = self:NoteHookPoint("DaylightUI.API.Attach", API, "Attach") and found
+    found = self:NoteHookPoint("DaylightUI.API.GetPart", API, "GetPart") and found
+    found = self:NoteHookPoint("DaylightUI.API.AuctionItem", API, "AuctionItem") and found
+    self.API = API
+    if found then
+        ListenForFrames(self, API, AUCTION_KINDS)
     end
 
-    -- The rows and the Sell page's lines stand apart: one whose function is gone leaves the
-    -- other drawn.
-    if hasIconSetter then
-        self.hooked = AttachAndNote(self, me.Hook, parts, "SetItemIcon", "DaylightUI.Win.Parts.SetItemIcon hooked", function(frame)
-            self:OnItemIconSet(frame)
-        end)
+    local me = self:NoteHookPoint("DaylightUI.API.For", API, "For") and API.For(ADDON_NAME) or nil
+    if self:NoteHookPoint("DaylightUI.API.For(addon).Hook", me, "Hook") then
+        self.me = me
+        self:WhenAddOnLoaded("DaylightUI_AuctionHouse", self.AttachSellPage)
     end
-    self.me = me
-    self:WhenAddOnLoaded("DaylightUI_AuctionHouse", self.AttachSellPage)
+end
+
+-- A row of the Buy page or of My auctions.
+function AuctionMixin:ShowFrame(kind, row, unit, isPreview)
+    local _, itemKey, itemID = self.API.AuctionItem(row)
+    if type(itemID) ~= "number" then
+        ReleaseOnFrame(self, auctionRows, row)
+        return
+    end
+    if type(itemKey) ~= "table" or type(itemKey.itemID) ~= "number" then
+        itemKey = nil
+    end
+    local key = format("%s|%s|%d|%s|%s", tostring(unit), tostring(isPreview), itemID,
+        tostring(itemKey and itemKey.itemLevel or 0), tostring(itemKey and itemKey.itemSuffix or 0))
+    AskOnFrame(self, auctionRows, row, key, function()
+        local auction = CaerdonWardrobe:GetFeature("Auction")
+        if itemKey and auction then
+            return auction:MakeItemForKey(itemKey)
+        end
+        return itemID
+    end, { locationKey = "row-" .. tostring(unit), itemKey = itemKey }, false, GetLineIconSize())
+end
+
+function AuctionMixin:ReleaseFrame(row)
+    ReleaseOnFrame(self, auctionRows, row)
 end
 
 function AuctionMixin:AttachSellPage()
@@ -783,63 +867,18 @@ function AuctionMixin:AskSellLine(shown, line, madeSize)
         GetIconOptions(entry.holder, madeSize))
 end
 
--- A row of an item in one of Daylight UI's tables: the table gives each row frame its kind,
--- its place in the list and the row's data before it fills it, and an item's row has an icon.
--- The other frames whose icon is set the same way (a vendor's tile, a letter's attachment)
--- carry none of that.
-local function IsItemRow(frame)
-    if type(frame) ~= "table" or frame.kind ~= "line" or type(frame.index) ~= "number" then
-        return false
-    end
-    local data = frame.data
-    return type(data) == "table" and data.kind == "line" and type(data.itemID) == "number" and
-        type(frame.icon) == "table" and type(frame.icon.GetSize) == "function"
-end
-
-function AuctionMixin:OnItemIconSet(frame)
-    if IsItemRow(frame) then
-        self:AskRow(frame)
-    end
-end
-
-function AuctionMixin:AskRow(row)
-    local entry = GetEntry(auctionRows, row)
-
-    -- What the row shows: a result of a search carries the auction house's key for it (the
-    -- item, and the level and suffix of this listing), an auction of the toon's own the item.
-    local data = row.data
-    local itemKey = type(data.itemKey) == "table" and type(data.itemKey.itemID) == "number" and data.itemKey or nil
-    local key = format("%s-%s", tostring(data.key or data.itemID), tostring(itemKey and itemKey.itemLevel or 0))
-    -- A table fills a row again whenever its list is made anew. What a row was last asked for
-    -- stands until it shows something else; Refresh() forgets it.
-    if entry.key == key then
-        return
-    end
-    entry.key = key
-
-    local auction = CaerdonWardrobe:GetFeature("Auction")
-    local source = data.itemID
-    if itemKey and auction then
-        source = auction:MakeItemForKey(itemKey)
-    end
-    self:Decorate(entry.holder, source, { locationKey = "row-" .. key, itemKey = itemKey },
-        GetIconOptions(entry.holder, row.iconSize))
-end
-
--- A row is filled again when its list changes, not when its page comes back on screen as it
--- was: one that is not on screen is owed its draw for then.
+-- A row is asked for again as it was last asked for, by the default (a row that is not on
+-- screen is owed its draw). The Sell page's list is not filled again as its page comes back,
+-- and a line is asked for again by its key, whose pile may lie elsewhere now.
 function AuctionMixin:Refresh()
     CaerdonWardrobeFeatureMixin:Refresh(self)
 
-    for row, entry in pairs(auctionRows) do
-        if entry.key then
-            entry.key = nil
-            if not CaerdonWardrobe:AskWhenOnScreen(entry.holder, self, row) then
-                self:OnItemIconSet(row)
-            end
+    for row in pairs(auctionRows) do
+        local holder = self.API.Attach(row)
+        if holder and not CaerdonWardrobe:AskWhenOnScreen(holder, self, holder) then
+            CaerdonWardrobe:AskAgainFor(holder, self)
         end
     end
-    -- The Sell page's list is not filled again as its page comes back either.
     for line, entry in pairs(sellLines) do
         if entry.key then
             entry.key = nil
@@ -858,53 +897,34 @@ function AuctionMixin:AskSellLineAgain(line)
 end
 
 function AuctionMixin:OnButtonOnScreen(frame)
-    local entry = auctionRows[frame]
-    if entry then
-        entry.key = nil
-        self:OnItemIconSet(frame)
-        return
-    end
-    entry = sellLines[frame]
+    local entry = sellLines[frame]
     if entry then
         entry.key = nil
         self:AskSellLineAgain(frame)
+        return
     end
+    -- A row's holder.
+    CaerdonWardrobe:AskAgainFor(frame, self)
 end
 
--- Daylight UI's mailbox: the list of letters, the items of the letter that is picked and the
+-- Daylight UI's mailbox: the list of letters, the items of the letter that is open and the
 -- items of the Send page. The game's MailFrame is held aside while it shows, so the Mail
 -- feature's icons are on buttons nobody sees. This feature puts them on Daylight UI's frames, by
--- the Mail feature's rules: on a letter's line the status of its first item, as on the game's
--- inbox.
---
--- The API has no word of these frames, so this one hooks functions of Daylight UI's own
--- (AttachAndNote), which the integration report names one by one:
---   * DaylightUI.Mail.Inbox.Render(pane) fills the inbox page, the list and the letter. After
---     it the list's lines and the letter's tiles are in the two panes' `pieces`, in reading
---     order, and Inbox.Picked() is the letter that is picked, with its index in the inbox.
---   * DaylightUI.Mail.Inbox.LineIds(letters) gives each letter of that fill the id its line is
---     made with, which is the one word of which letter a line stands for: the list leaves out
---     the letters its search and its filters hide. It is wrapped for what it returns.
---   * DaylightUI.Mail.Send.Render(page) fills the Send page; its tiles are in the page's
---     `pieces`, one to drop an item on last.
--- A letter's tiles are its attachments in the game's order with the empty places left out, and
--- so are the Send page's. A tile is drawn on only where its name is that attachment's: a
--- Daylight UI that fills them another way draws nothing, and nothing wrong.
---
--- Every fill comes as the window opens or while it is open, and the inbox is filled again with
--- each change to it: what a frame was last asked for stands until it shows something else, and
--- a refresh asks again by the default (a frame that is not on screen is owed its draw).
+-- the Mail feature's rules, through the API alone (API 1.31, ListenForFrames):
+--   * "mailrow": a letter of the list that holds an item; its unit is the letter's index, as
+--     GetInboxHeaderInfo takes it. The line shows its first item's icon, and so its first
+--     item's status, as on the game's inbox.
+--   * "mailitem": an item of the open letter; its unit is "<letter>:<attachment>", the two
+--     numbers GetInboxItemLink takes.
+--   * "senditem": an item on the Send page; its unit is the send slot.
+-- A letter's index moves when one above it is taken or deleted; Daylight UI then fills the
+-- list again and each line comes with its new index, so what a frame shows is read again at
+-- every fill and is drawn again only where it changed. A refresh asks again by the default (a
+-- frame that is not on screen is owed its draw).
 local MailMixin = {}
 
--- Frames drawn on, a line or a tile: [frame] = { holder = this addon's frame over its icon,
--- key = what was last asked for it }. Weak keys: the frames are Daylight UI's, and pooled.
+-- What each frame was last asked for. Weak keys: the frames are Daylight UI's, and pooled.
 local mailFrames = setmetatable({}, { __mode = "k" })
-
--- The frames each part of the window had an item on at its last fill: [part] = { [frame] = true }.
-local mailShown = {}
-
--- Which letter a line of the list stands for, by the line's id, as of the list's last fill.
-local lineLetters = {}
 
 function MailMixin:GetName()
     return "DaylightUIMail"
@@ -940,224 +960,95 @@ end
 MailMixin.integration = {
     addon = addonName,
     hookPoints = {
-        "DaylightUI.API.For", "DaylightUI.API.For(addon).Hook", "DaylightUI.API.For(addon).Wrap",
-        "DaylightUI.Mail.Inbox.Render", "DaylightUI.Mail.Inbox.Picked", "DaylightUI.Mail.Inbox.LineIds",
-        "DaylightUI.Mail.Send.Render",
-        "DaylightUI.Mail.Inbox.Render hooked", "DaylightUI.Mail.Inbox.LineIds wrapped", "DaylightUI.Mail.Send.Render hooked",
+        "DaylightUI.API.On", "DaylightUI.API.Attach", "DaylightUI.API.GetPart", FRAME_KINDS_POINT,
     },
 }
+
+local MAIL_KINDS = { mailrow = true, mailitem = true, senditem = true }
 
 function MailMixin:Init()
     local API = GetAPI()
     if not API then
         return
     end
-    if not self:NoteHookPoint("DaylightUI.API.For", API, "For") then
+    -- Each is looked for whatever the others are, so the report names every one that is gone.
+    local found = NoteFrameKinds(self, API)
+    found = self:NoteHookPoint("DaylightUI.API.On", API, "On") and found
+    found = self:NoteHookPoint("DaylightUI.API.Attach", API, "Attach") and found
+    found = self:NoteHookPoint("DaylightUI.API.GetPart", API, "GetPart") and found
+    if not found then
         return
     end
-    local me = API.For(ADDON_NAME)
-    local mail = type(DaylightUI.Mail) == "table" and DaylightUI.Mail or nil
-    local inbox = mail and type(mail.Inbox) == "table" and mail.Inbox or nil
-    local send = mail and type(mail.Send) == "table" and mail.Send or nil
-    -- Each is looked for whatever the others are, so the report names every one that is gone.
-    local canHook = self:NoteHookPoint("DaylightUI.API.For(addon).Hook", me, "Hook")
-    local canWrap = self:NoteHookPoint("DaylightUI.API.For(addon).Wrap", me, "Wrap")
-    local hasRender = self:NoteHookPoint("DaylightUI.Mail.Inbox.Render", inbox, "Render")
-    local hasPicked = self:NoteHookPoint("DaylightUI.Mail.Inbox.Picked", inbox, "Picked")
-    local hasLineIds = self:NoteHookPoint("DaylightUI.Mail.Inbox.LineIds", inbox, "LineIds")
-    local hasSendRender = self:NoteHookPoint("DaylightUI.Mail.Send.Render", send, "Render")
-    self.inbox, self.send = inbox, send
-
-    -- The three parts stand apart: one whose functions are gone leaves the others drawn.
-    if canHook and hasRender then
-        local hooked = AttachAndNote(self, me.Hook, inbox, "Render", "DaylightUI.Mail.Inbox.Render hooked", function(pane)
-            self:OnInboxFilled(pane)
-        end)
-        self.drawsAttachments = hooked and hasPicked
-        if hooked and canWrap and hasLineIds then
-            self.drawsLetters = AttachAndNote(self, me.Wrap, inbox, "LineIds", "DaylightUI.Mail.Inbox.LineIds wrapped",
-                function(original, ...)
-                    local ids = original(...)
-                    self:NoteLineIds(ids)
-                    return ids
-                end)
-        end
-    end
-    if canHook and hasSendRender then
-        AttachAndNote(self, me.Hook, send, "Render", "DaylightUI.Mail.Send.Render hooked", function(page)
-            self:OnSendFilled(page)
-        end)
-    end
-end
-
--- One fill of a part of the window. `ask(shown)` asks for each frame that holds an item, through
--- AskFrame; a frame the part had an item on before and has none on now is cleared: Daylight UI
--- hides it, or shows on it a letter with nothing in it.
-function MailMixin:FillPart(part, ask)
-    local before = mailShown[part]
-    local shown = setmetatable({}, { __mode = "k" })
-    mailShown[part] = shown
-    ask(shown)
-    if before then
-        for frame in pairs(before) do
-            if not shown[frame] then
-                ReleaseEntry(mailFrames[frame])
-            end
-        end
-    end
+    self.API = API
+    ListenForFrames(self, API, MAIL_KINDS)
 end
 
 -- A copy in the toon's own mailbox, or one it is about to send, is one it holds
 -- (CaerdonItemMixin:IsOwnCopy).
-function MailMixin:AskFrame(shown, frame, key, link, locationInfo, options)
-    local entry = GetEntry(mailFrames, frame)
-    shown[frame] = true
-    if entry.key == key then
-        return
-    end
-    entry.key = key
-    self:Decorate(entry.holder, CaerdonItem:CreateFromItemLink(link, { ownCopy = true }), locationInfo,
-        type(options) == "function" and options(entry.holder) or options)
-end
-
-function MailMixin:NoteLineIds(ids)
-    lineLetters = {}
-    if type(ids) ~= "table" then
-        return
-    end
-    for letter, id in pairs(ids) do
-        if type(letter) == "table" and type(letter.index) == "number" and id ~= nil then
-            lineLetters[id] = letter.index
-        end
+local function OwnCopy(link)
+    return function()
+        return CaerdonItem:CreateFromItemLink(link, { ownCopy = true })
     end
 end
 
-function MailMixin:OnInboxFilled(pane)
-    local inbox = self.inbox
-    local list = type(pane) == "table" and pane or inbox.list
-    local lines = type(list) == "table" and list.pieces or nil
-    if self.drawsLetters and type(lines) == "table" then
-        self:FillPart("letters", function(shown)
-            self:AskLetters(shown, lines)
-        end)
-    end
-    local letter = inbox.letter
-    local tiles = type(letter) == "table" and letter.pieces or nil
-    if self.drawsAttachments and type(tiles) == "table" then
-        local picked = inbox.Picked()
-        self:FillPart("attachments", function(shown)
-            self:AskAttachments(shown, tiles, type(picked) == "table" and picked.index or nil)
-        end)
-    end
+-- Whether a count shows on the item's icon, which the binding text then sits above.
+local function ShowsCount(count)
+    return (tonumber(count) or 0) > 1
 end
 
--- A letter's line shows its first item's icon, and so its first item's status.
-function MailMixin:AskLetters(shown, lines)
-    local madeSize = GetLineIconSize()
-    for _, line in ipairs(lines) do
-        local letter = IsLine(line) and line.lineSpec.id ~= nil and lineLetters[line.lineSpec.id] or nil
+function MailMixin:ShowFrame(kind, frame, unit)
+    if kind == "mailrow" then
+        local letter = tonumber(unit)
         local link = letter and select(15, GetInboxHeaderInfo(letter)) or nil
         if type(link) == "string" then
-            self:AskFrame(shown, line, format("%d|%s", letter, link), link,
-                { locationKey = "inbox-" .. letter, type = "inbox", letter = letter },
-                function(holder)
-                    return GetIconOptions(holder, madeSize)
-                end)
+            AskOnFrame(self, mailFrames, frame, format("inbox|%d|%s", letter, link), OwnCopy(link),
+                { locationKey = "inbox-" .. letter, type = "inbox", letter = letter }, false, GetLineIconSize())
+            return
+        end
+    elseif kind == "mailitem" then
+        local letter, place = tostring(unit):match("^(%d+):(%d+)$")
+        letter, place = tonumber(letter), tonumber(place)
+        local link = letter and GetInboxItemLink(letter, place) or nil
+        if type(link) == "string" then
+            local hasCount = ShowsCount(select(4, GetInboxItem(letter, place)))
+            AskOnFrame(self, mailFrames, frame, format("open|%d|%d|%s|%s", letter, place, link, tostring(hasCount)),
+                OwnCopy(link), { locationKey = format("open-%d-%d", letter, place), type = "open", letter = letter, index = place },
+                hasCount)
+            return
+        end
+    elseif kind == "senditem" then
+        local place = tonumber(unit)
+        local link = place and GetSendMailItemLink(place) or nil
+        if type(link) == "string" then
+            local hasCount = ShowsCount(select(4, GetSendMailItem(place)))
+            AskOnFrame(self, mailFrames, frame, format("send|%d|%s|%s", place, link, tostring(hasCount)), OwnCopy(link),
+                { locationKey = "send-" .. place, type = "send", index = place }, hasCount)
+            return
         end
     end
+    -- The game has no item there (yet): Daylight UI fills the list again when it has.
+    ReleaseOnFrame(self, mailFrames, frame)
 end
 
--- The tiles of a page stand for the attachments it holds, in the game's order, the empty
--- places left out: `nameAt(place)` is the name and the count of what is at a place.
-local function NextHeld(nameAt, place, last)
-    while place < last do
-        place = place + 1
-        local name, count = nameAt(place)
-        if name then
-            return place, name, count
-        end
-    end
+function MailMixin:ReleaseFrame(frame)
+    ReleaseOnFrame(self, mailFrames, frame)
 end
 
-function MailMixin:AskAttachments(shown, tiles, letter)
-    if type(letter) ~= "number" then
-        return
-    end
-    local function NameAt(place)
-        local name, _, _, count = GetInboxItem(letter, place)
-        return name, count
-    end
-    local place, name, count = 0, nil, nil
-    for _, tile in ipairs(tiles) do
-        if IsItemTile(tile) then
-            place, name, count = NextHeld(NameAt, place, ATTACHMENTS_MAX_RECEIVE)
-            if not place then
-                return
-            end
-            local link = tile.spec.name == name and GetInboxItemLink(letter, place) or nil
-            if type(link) == "string" then
-                local hasCount = (tonumber(count) or 0) > 1
-                self:AskFrame(shown, tile, format("%d|%d|%s|%s", letter, place, link, tostring(hasCount)), link,
-                    { locationKey = format("open-%d-%d", letter, place), type = "open", letter = letter, index = place },
-                    GetItemTileOptions(tile, hasCount))
-            end
-        end
-    end
-end
-
-function MailMixin:OnSendFilled(page)
-    page = type(page) == "table" and page or self.send.page
-    local tiles = type(page) == "table" and page.pieces or nil
-    if type(tiles) ~= "table" then
-        return
-    end
-    self:FillPart("send", function(shown)
-        local function NameAt(place)
-            local name, _, _, count = GetSendMailItem(place)
-            return name, count
-        end
-        local place, name, count = 0, nil, nil
-        for _, tile in ipairs(tiles) do
-            -- The tile to drop an item on comes last, when no item is left for it, and has
-            -- no item's name.
-            if IsItemTile(tile) then
-                place, name, count = NextHeld(NameAt, place, ATTACHMENTS_MAX_SEND)
-                if not place then
-                    return
-                end
-                local link = tile.spec.name == name and GetSendMailItemLink(place) or nil
-                if type(link) == "string" then
-                    local hasCount = (tonumber(count) or 0) > 1
-                    self:AskFrame(shown, tile, format("%d|%s|%s", place, link, tostring(hasCount)), link,
-                        { locationKey = "send-" .. place, type = "send", index = place }, GetItemTileOptions(tile, hasCount))
-                end
-            end
-        end
-    end)
-end
-
--- Daylight UI's quest rewards: the items of a quest's page in its NPC window (what the quest
--- asks for, the rewards to choose from and the ones given) and the rewards of a quest's page in
--- its quest journal. The game's QuestFrame is held aside while the NPC window shows, and the
--- journal is a window of Daylight UI's own, so the QuestLog feature's icons are not seen there.
--- This feature puts them on Daylight UI's tiles, by the QuestLog feature's rules.
+-- Daylight UI's quest items: what a quest asks for, gives or lets the toon choose, on a quest's
+-- page of its NPC window and of its quest journal (which lists no asked-for items). The game's
+-- QuestFrame is held aside while the NPC window shows, and the journal is a window of Daylight
+-- UI's own, so the QuestLog feature's icons are not seen there. This feature puts them on
+-- Daylight UI's tiles, by the QuestLog feature's rules, through the API alone (API 1.31,
+-- ListenForFrames): the kind "questitem", and API.QuestItem(tile) for the quest's ID, the
+-- game's word for which of the quest's lists (`required`, `choice`, `reward`), the index there
+-- and the item's link, which is nil until the game has the item (Daylight UI fills the page
+-- again when it has). A spell or a currency is no such tile. The sample talk of Daylight UI's
+-- options comes as a preview, with its link.
 --
--- The API has no word of these tiles. Their icons are set through the function the auction
--- rows' are (DaylightUI.Win.Parts.SetItemIcon, hooked here a second time), and a tile says what
--- it holds itself: its spec has the function Daylight UI calls for a Shift-click on the tile
--- (`link`), which answers with the item's link, or a spell's or a currency's, which are left
--- alone. A vendor's tile has one too, and so has a material of a recipe: those two are told by
--- what else their spec carries and are not this feature's (the vendor's tiles are handed over by
--- the API, and this addon draws nothing on a recipe's materials in the game's window either).
--- Every other tile that names a link is taken for a quest's item, which in 2.4.0 is these two
--- windows.
---
--- A tile that is not on show keeps what was asked for it, as a row of the auction house does:
--- its icon is set again when it shows another item, and a refresh asks again by the default.
--- The tooltip is the link's: which quest and which place of it a tile stands for is not said.
+-- The tooltip is the link's. A refresh asks again by the default.
 local QuestsMixin = {}
 
--- Tiles drawn on: [tile] = { holder, key }. Weak keys: the tiles are Daylight UI's, and pooled.
+-- What each tile was last asked for. Weak keys: the tiles are Daylight UI's, and pooled.
 local questTiles = setmetatable({}, { __mode = "k" })
 
 function QuestsMixin:GetName()
@@ -1183,64 +1074,61 @@ end
 QuestsMixin.integration = {
     addon = addonName,
     hookPoints = {
-        "DaylightUI.API.For", "DaylightUI.API.For(addon).Hook", "DaylightUI.Win.Parts.SetItemIcon",
-        "DaylightUI.Win.Parts.SetItemIcon hooked",
+        "DaylightUI.API.On", "DaylightUI.API.Attach", "DaylightUI.API.GetPart", "DaylightUI.API.QuestItem",
+        FRAME_KINDS_POINT,
     },
 }
+
+local QUEST_KINDS = { questitem = true }
 
 function QuestsMixin:Init()
     local API = GetAPI()
     if not API then
         return
     end
-    if not self:NoteHookPoint("DaylightUI.API.For", API, "For") then
+    -- Each is looked for whatever the others are, so the report names every one that is gone.
+    local found = NoteFrameKinds(self, API)
+    found = self:NoteHookPoint("DaylightUI.API.On", API, "On") and found
+    found = self:NoteHookPoint("DaylightUI.API.Attach", API, "Attach") and found
+    found = self:NoteHookPoint("DaylightUI.API.GetPart", API, "GetPart") and found
+    found = self:NoteHookPoint("DaylightUI.API.QuestItem", API, "QuestItem") and found
+    if not found then
         return
     end
-    local me = API.For(ADDON_NAME)
-    local parts = type(DaylightUI.Win) == "table" and DaylightUI.Win.Parts or nil
-    local canHook = self:NoteHookPoint("DaylightUI.API.For(addon).Hook", me, "Hook")
-    canHook = self:NoteHookPoint("DaylightUI.Win.Parts.SetItemIcon", parts, "SetItemIcon") and canHook
-    if not canHook then
-        return
-    end
-    AttachAndNote(self, me.Hook, parts, "SetItemIcon", "DaylightUI.Win.Parts.SetItemIcon hooked", function(frame)
-        self:OnItemIconSet(frame)
-    end)
+    self.API = API
+    ListenForFrames(self, API, QUEST_KINDS)
 end
 
--- The link of the item a tile holds, where the tile is a quest's (above) and holds an item.
-local function GetRewardLink(tile)
-    if not IsItemTile(tile) then
+-- How many of the item the quest names at that place: the NPC's word while the quest is the one
+-- an NPC has open, the quest log's otherwise (the journal lists no asked-for items).
+local function GetQuestItemCount(questID, list, index)
+    if type(questID) ~= "number" or type(index) ~= "number" then
         return nil
     end
-    local spec = tile.spec
-    if type(spec.link) ~= "function" or spec.shopItem ~= nil or spec.mat ~= nil then
-        return nil
+    if GetQuestID() == questID then
+        return select(3, GetQuestItemInfo(list, index))
+    elseif list == "choice" then
+        return select(3, GetQuestLogChoiceInfo(index, questID))
+    elseif list == "reward" then
+        return select(3, GetQuestLogRewardInfo(index, questID))
     end
-    local link = spec.link()
-    if type(link) == "string" and link:find("|Hitem:", 1, true) then
-        return link
-    end
-    return nil
 end
 
-function QuestsMixin:OnItemIconSet(tile)
-    local link = GetRewardLink(tile)
-    if not link then
-        -- A tile that held a quest's item and holds a spell, a currency or a sample now.
-        ReleaseEntry(questTiles[tile])
+function QuestsMixin:ShowFrame(kind, tile, unit, isPreview)
+    local questID, list, index, link = self.API.QuestItem(tile)
+    if type(link) ~= "string" or not link:find("|Hitem:", 1, true) then
+        ReleaseOnFrame(self, questTiles, tile)
         return
     end
-    local entry = GetEntry(questTiles, tile)
-    local hasCount = (tonumber(tile.spec.count) or 0) > 1
-    local key = format("%s|%s", link, tostring(hasCount))
-    -- A page is filled again whenever its quest's data comes in. What a tile was last asked
-    -- for stands until it holds something else.
-    if entry.key == key then
-        return
-    end
-    entry.key = key
-    self:Decorate(entry.holder, link, { locationKey = "reward-" .. link, link = link }, GetItemTileOptions(tile, hasCount))
+    -- A sample's quest is none of the game's.
+    local hasCount = not isPreview and ShowsCount(GetQuestItemCount(questID, list, index))
+    local place = format("%s%s", isPreview and "sample-" or "", tostring(unit))
+    AskOnFrame(self, questTiles, tile, format("%s|%s|%s", place, link, tostring(hasCount)), link,
+        { locationKey = "quest-" .. place, link = link }, hasCount)
+end
+
+function QuestsMixin:ReleaseFrame(tile)
+    ReleaseOnFrame(self, questTiles, tile)
 end
 
 -- Daylight UI's loot roll cards, which stand in for the game's roll popups (GroupLootFrame1-4,
@@ -1376,22 +1264,20 @@ end
 -- Daylight UI's profession window: the list of recipes and the recipe that is picked, on the
 -- icon of what it makes. The game's ProfessionsFrame is not what the player sees there, so the
 -- TradeSkill feature's icons are not either. This feature puts them on Daylight UI's frames, by
--- the TradeSkill feature's rules.
---   * The list's lines have a frame kind in the API ("craftrow"): API.On("FrameStyled", ...)
---     comes with the line and the recipe's ID for each line on show after every fill of the
---     list, API.On("FrameRemoved", ...) when a line is hidden. API.Attach(line) is the frame
---     the overlay is made on, laid over the line's icon (API.GetPart(line, "icon")).
---   * The recipe that is picked has none, so the function that fills its pane is hooked
---     (DaylightUI.Craft.Recipe.Fill(pane, recipe), AttachAndNote). After it the pane's first
---     piece is the line of what the recipe makes: its spec carries the recipe and the function
---     Daylight UI calls for a Shift-click on it (`link`), which answers with the item's link
---     and with nothing for an enchantment.
--- What a recipe of the list makes is the client's word for the profession that is open (the
--- recipe info's hyperlink), as in the game's own window.
+-- the TradeSkill feature's rules, through the API alone:
+--   * The list's lines have the kind "craftrow": API.On("FrameStyled", ...) comes with the line
+--     and the recipe's ID for each line on show after every fill of the list, API.On(
+--     "FrameRemoved", ...) when a line is hidden. API.Attach(line) is the frame the overlay is
+--     made on, laid over the line's icon (API.GetPart(line, "icon")).
+--   * The line of what the picked recipe makes has the kind "craftresult" (API 1.31), with the
+--     recipe's ID as its unit, and comes the same way (ListenForFrames). An enchantment makes
+--     no item and has none.
+-- What a recipe makes is the client's word for the profession that is open (the recipe info's
+-- hyperlink), as in the game's own window.
 local CraftMixin = {}
 
--- What each line of the list was last asked for (weak keys: the lines are Daylight UI's), and
--- the picked recipe's line: [line] = { holder, key }.
+-- What each line of the list and the picked recipe's line was last asked for. Weak keys: the
+-- lines are Daylight UI's.
 local craftRows = setmetatable({}, { __mode = "k" })
 local craftResults = setmetatable({}, { __mode = "k" })
 
@@ -1418,46 +1304,51 @@ end
 CraftMixin.integration = {
     addon = addonName,
     hookPoints = {
-        "DaylightUI.API.On", "DaylightUI.API.Attach", "DaylightUI.API.GetPart",
-        "DaylightUI.API.For", "DaylightUI.API.For(addon).Hook", "DaylightUI.Craft.Recipe.Fill",
-        "DaylightUI.Craft.Recipe.Fill hooked",
+        "DaylightUI.API.On", "DaylightUI.API.Attach", "DaylightUI.API.GetPart", FRAME_KINDS_POINT,
     },
 }
+
+local CRAFT_RESULT_KINDS = { craftresult = true }
 
 function CraftMixin:Init()
     local API = GetAPI()
     if not API then
         return
     end
-    -- The list and the picked recipe stand apart: each is looked for whatever the other is.
+    -- The list and the picked recipe stand apart: an older Daylight UI has the list alone.
     local canList = self:NoteHookPoint("DaylightUI.API.On", API, "On")
     canList = self:NoteHookPoint("DaylightUI.API.Attach", API, "Attach") and canList
     canList = self:NoteHookPoint("DaylightUI.API.GetPart", API, "GetPart") and canList
-    local me = self:NoteHookPoint("DaylightUI.API.For", API, "For") and API.For(ADDON_NAME) or nil
-    local craft = type(DaylightUI.Craft) == "table" and DaylightUI.Craft or nil
-    local recipe = craft and type(craft.Recipe) == "table" and craft.Recipe or nil
-    local canHook = self:NoteHookPoint("DaylightUI.API.For(addon).Hook", me, "Hook")
-    canHook = self:NoteHookPoint("DaylightUI.Craft.Recipe.Fill", recipe, "Fill") and canHook
-    self.API, self.recipe = API, recipe
+    local hasResult = NoteFrameKinds(self, API)
+    if not canList then
+        return
+    end
+    self.API = API
 
-    if canList then
-        -- Daylight UI runs a listener contained and names its owner where it raises an error.
-        API.On("FrameStyled", function(kind, line, recipeID)
-            if kind == "craftrow" then
-                self:UpdateRow(line, recipeID)
-            end
-        end, ADDON_NAME)
-        API.On("FrameRemoved", function(kind, line)
-            if kind == "craftrow" then
-                self:ReleaseRow(line)
-            end
-        end, ADDON_NAME)
+    -- Daylight UI runs a listener contained and names its owner where it raises an error.
+    API.On("FrameStyled", function(kind, line, recipeID)
+        if kind == "craftrow" then
+            self:UpdateRow(line, recipeID)
+        end
+    end, ADDON_NAME)
+    API.On("FrameRemoved", function(kind, line)
+        if kind == "craftrow" then
+            self:ReleaseRow(line)
+        end
+    end, ADDON_NAME)
+    if hasResult then
+        ListenForFrames(self, API, CRAFT_RESULT_KINDS)
     end
-    if canHook then
-        AttachAndNote(self, me.Hook, recipe, "Fill", "DaylightUI.Craft.Recipe.Fill hooked", function(pane, picked)
-            self:OnRecipeFilled(pane, picked)
-        end)
+end
+
+-- The item a recipe makes, by the client's word, or nil for a recipe it names nothing made for.
+local function GetMadeLink(recipeID)
+    local recipeInfo = type(recipeID) == "number" and C_TradeSkillUI.GetRecipeInfo(recipeID) or nil
+    local link = recipeInfo and recipeInfo.hyperlink
+    if type(link) ~= "string" or link == "" then
+        return nil
     end
+    return link
 end
 
 function CraftMixin:UpdateRow(line, recipeID)
@@ -1467,9 +1358,8 @@ function CraftMixin:UpdateRow(line, recipeID)
         return
     end
     local icon = API.GetPart(line, "icon")
-    local recipeInfo = type(recipeID) == "number" and C_TradeSkillUI.GetRecipeInfo(recipeID) or nil
-    local link = recipeInfo and recipeInfo.hyperlink
-    if not icon or type(link) ~= "string" or link == "" then
+    local link = GetMadeLink(recipeID)
+    if not icon or not link then
         -- A recipe the client names nothing made for.
         if craftRows[line] then
             craftRows[line] = nil
@@ -1507,66 +1397,56 @@ function CraftMixin:ReleaseRow(line)
     end
 end
 
-function CraftMixin:OnRecipeFilled(pane, picked)
-    pane = type(pane) == "table" and pane or self.recipe.pane
-    local pieces = type(pane) == "table" and pane.pieces or nil
-    local line = type(pieces) == "table" and pieces[1] or nil
-    local link
-    if IsLine(line) and type(picked) == "table" and line.lineSpec.recipe == picked and type(line.lineSpec.link) == "function" then
-        link = line.lineSpec.link()
-    end
-    if type(link) ~= "string" or type(picked.id) ~= "number" then
-        -- No recipe picked, or one that makes no item: the pane has one such line, pooled.
-        for _, entry in pairs(craftResults) do
-            ReleaseEntry(entry)
-        end
+-- The picked recipe's line ("craftresult"): its unit is the recipe's ID.
+function CraftMixin:ShowFrame(kind, line, recipeID, isPreview)
+    local link = GetMadeLink(recipeID)
+    if not link then
+        ReleaseOnFrame(self, craftResults, line)
         return
     end
-    local entry = GetEntry(craftResults, line)
-    local key = format("%d|%s", picked.id, link)
-    if entry.key == key then
-        return
-    end
-    entry.key = key
-    self:Decorate(entry.holder, link, {
-        locationKey = format("selectedrecipe%d", picked.id),
-        selectedRecipeID = picked.id,
+    AskOnFrame(self, craftResults, line, format("%d|%s|%s", recipeID, link, tostring(isPreview)), link, {
+        locationKey = format("selectedrecipe%d", recipeID),
+        selectedRecipeID = recipeID,
         isSelectedRecipe = true,
-    }, GetIconOptions(entry.holder, GetLineIconSize()))
+    }, false, GetLineIconSize())
+end
+
+function CraftMixin:ReleaseFrame(line)
+    ReleaseOnFrame(self, craftResults, line)
 end
 
 -- The comparison tooltip's chips.
 --
 -- With its Rich tooltips Daylight UI draws a card of its own over a tooltip. On the card of a
 -- worn piece shown beside the piece looked at, the client's stat changes are chips at the foot
--- under a heading, and a line of another addon's is among the addons' lines above them. This
--- addon's line there is of the changes' kind (what the piece looked at would do in the worn
--- one's place; features/Tooltip.lua), so it is made the last of the chips.
---
--- The API has no piece for a chip (its tooltip pieces are rows, tiles and tags of the card's
--- header). The chips are gathered by a function of the tooltip module's, RichItems.Changes(
--- lines, from, n), reached as the API's documentation says a module's parts are
--- (DaylightUI:GetModule(name).ns). It returns the chips, each { text, colour }, and the numbers
--- of the lines they took, which the card then leaves out of the addons' lines. It is wrapped
--- (AttachAndNote): a line from `from` on whose two sides are what this addon wrote is taken
--- (Daylight UI makes no chip of a line with a right side), and its
--- gain is a chip in the colours the stat changes have (API.Colors: GOOD for an upgrade, DAMAGE
--- for a loss, LABEL for neither).
---
--- A gain whose line says more than a name and a number keeps its line (GetPlainGain). Without
--- the module, the function or the colours, and where the function answers with something
--- else, the line stays where it was.
+-- under a heading ("If you swap"), and a line of another addon's is among the addons' lines
+-- above them. This addon's line there is of the changes' kind (what the piece looked at would do
+-- in the worn one's place; features/Tooltip.lua), so its gains are made chips too, after the
+-- client's, through the API alone (API 1.31, Daylight UI issue 245):
+--   * API.For(addon).AddTooltipLines("compare", fn) calls fn(lines, data) while the client
+--     fills a comparison tooltip with the worn piece (before its stat changes), data.style
+--     "rich" on the card and "simple" on the game's tooltip in Daylight UI's look.
+--   * lines.Chip(text, colour) is a chip in that row on the card; Daylight UI keeps the line it
+--     adds for it out of the addons' lines. In the simple look it is a plain line, so nothing is
+--     handed over there and the row stays as it is anywhere else.
+-- The gains are the tooltip feature's (Tooltip:TakeComparisonChips), which then leaves them out
+-- of the line it adds after the client's changes. A gain whose line says more than a name and a
+-- number keeps its line (GetPlainGain). The colours are the stat changes' own (API.Colors: GOOD
+-- for an upgrade, DAMAGE for a loss, LABEL for neither); a gain whose colour is not there is
+-- not handed over and keeps its line.
 local SwapChipsMixin = {}
 
 function SwapChipsMixin:GetName()
     return "DaylightUITooltip"
 end
 
+local CHIPS_POINT = "DaylightUI.API 1.31 compare chips"
+
 SwapChipsMixin.integration = {
     addon = addonName,
-    hookPoints = { "DaylightUI.API.For", "DaylightUI.API.For(addon).Wrap", "DaylightUI.API.Colors" },
-    -- Daylight UI's tooltips are a module of their own, which the player can leave off.
-    optionalHookPoints = { "DaylightUI_Tooltip RichItems.Changes", "DaylightUI_Tooltip RichItems.Changes wrapped" },
+    hookPoints = {
+        "DaylightUI.API.For", "DaylightUI.API.For(addon).AddTooltipLines", "DaylightUI.API.Colors", CHIPS_POINT,
+    },
 }
 
 function SwapChipsMixin:Init()
@@ -1574,56 +1454,39 @@ function SwapChipsMixin:Init()
     if not API then
         return
     end
+    -- Each is looked for whatever the others are, so the report names every one that is gone.
+    local found = NoteMinor(self, API, CHIPS_POINT)
     local me = self:NoteHookPoint("DaylightUI.API.For", API, "For") and API.For(ADDON_NAME) or nil
-    local canWrap = self:NoteHookPoint("DaylightUI.API.For(addon).Wrap", me, "Wrap")
-    canWrap = self:NoteHookPoint("DaylightUI.API.Colors", API, "Colors") and canWrap
-    if canWrap then
-        self.API, self.me = API, me
-        self:WhenAddOnLoaded("DaylightUI_Tooltip", self.Attach)
-    end
-end
-
-function SwapChipsMixin:Attach()
-    local module = type(DaylightUI.GetModule) == "function" and DaylightUI:GetModule("Tooltip") or nil
-    local parts = type(module) == "table" and type(module.ns) == "table" and module.ns or nil
-    local items = parts and type(parts.RichItems) == "table" and parts.RichItems or nil
-    if not self:NoteHookPoint("DaylightUI_Tooltip RichItems.Changes", items, "Changes") then
+    found = self:NoteHookPoint("DaylightUI.API.For(addon).AddTooltipLines", me, "AddTooltipLines") and found
+    found = self:NoteHookPoint("DaylightUI.API.Colors", API, "Colors") and found
+    if not found then
         return
     end
-    -- Daylight UI runs a wrap contained, and calls its own function where the wrap raises an
-    -- error.
-    AttachAndNote(self, self.me.Wrap, items, "Changes", "DaylightUI_Tooltip RichItems.Changes wrapped",
-        function(original, lines, from, n, ...)
-            local chips, skip = original(lines, from, n, ...)
-            self:AddChips(chips, skip, lines, from, n)
-            return chips, skip
-        end)
+    self.API = API
+    -- Daylight UI runs the function contained, under this addon's name.
+    me.AddTooltipLines("compare", function(lines, data)
+        self:AddChips(lines, data)
+    end)
 end
 
 local CHIP_INKS = { gain = "GOOD", loss = "DAMAGE", even = "LABEL" }
 
--- `chips` and `skip` are what Daylight UI's function made; this addon's lines among `lines`
--- from `from` to `n` are added to both.
-function SwapChipsMixin:AddChips(chips, skip, lines, from, n)
+function SwapChipsMixin:AddChips(lines, data)
     local tooltip = NS.Tooltip
-    if type(chips) ~= "table" or type(skip) ~= "table" or type(lines) ~= "table" or type(from) ~= "number" or
-        type(n) ~= "number" or not tooltip then
+    if type(lines) ~= "table" or type(lines.Chip) ~= "function" or type(data) ~= "table" or data.style ~= "rich" or
+        not tooltip then
         return
     end
     local colours
-    for index = from, n do
-        local line = lines[index]
-        local gain = type(line) == "table" and tooltip:GetReplacementGainOfLine(line.left, line.right) or nil
-        local text, kind = tooltip:GetPlainGain(gain)
-        if text then
-            colours = colours or self.API.Colors()
-            local colour = type(colours) == "table" and colours[CHIP_INKS[kind]] or nil
-            if type(colour) == "table" then
-                chips[#chips + 1] = { text, colour }
-                skip[index] = true
-            end
+    tooltip:TakeComparisonChips(type(data.itemID) == "number" and data.itemID or nil, function(text, kind)
+        colours = colours or self.API.Colors()
+        local colour = type(colours) == "table" and colours[CHIP_INKS[kind]] or nil
+        if type(colour) ~= "table" then
+            return false
         end
-    end
+        lines.Chip(text, colour)
+        return true
+    end)
 end
 
 -- This addon's own windows beside Daylight UI's (NS.Windows): the sell list, the mail list and

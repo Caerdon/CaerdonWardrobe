@@ -348,6 +348,7 @@ return function(H, S)
         game:Set("UnitSex", function() return 2 end)
         -- What the tooltip feature hooks as its file loads; the rows are asked for directly.
         game:Set("TooltipDataProcessor.AddTooltipPostCall", function() end)
+        game:Set("TooltipDataProcessor.AddTooltipPreCall", function() end)
         game:Set("TooltipDataProcessor.AddLinePreCall", function() end)
         game:Set("GetQuestDifficultyColor", function(level) return { r = level / 100, g = 0.5, b = 0.5 } end)
         game:Set("HaveQuestData", function(questID) return world.haveData[questID] == true end)

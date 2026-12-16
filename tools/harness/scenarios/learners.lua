@@ -123,6 +123,7 @@ return function(H, S)
         game:Set("SendMail", function(recipient) world.sent[#world.sent + 1] = recipient end)
         -- features/Tooltip.lua registers with it as it loads.
         game:Set("TooltipDataProcessor.AddTooltipPostCall", function() end)
+        game:Set("TooltipDataProcessor.AddTooltipPreCall", function() end)
         game:Set("TooltipDataProcessor.AddLinePreCall", function() end)
         if saved and saved.CaerdonLearnerData == nil and saved.CaerdonLedgerData == nil then
             saved = { CaerdonLearnerData = saved }

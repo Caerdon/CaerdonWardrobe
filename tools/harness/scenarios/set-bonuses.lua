@@ -157,6 +157,7 @@ return function(H, S)
             end
         end)
         game:Set("TooltipDataProcessor.AddTooltipPostCall", function() end)
+        game:Set("TooltipDataProcessor.AddTooltipPreCall", function() end)
         game:Set("TooltipDataProcessor.AddLinePreCall", function() end)
 
         local client = H.Client.New({ flavor = flavor, provider = game })
