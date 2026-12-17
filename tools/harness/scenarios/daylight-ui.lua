@@ -1803,8 +1803,11 @@ return function(H, S)
             -- The tooltip feature standing in: the gains it would hand over, each { text, kind },
             -- the worn piece it was asked for and what each offer was answered.
             local function StandIn(inWorld)
-                local stand = { gains = {}, asked = {}, answers = {} }
+                local stand = { gains = {}, asked = {}, answers = {}, notes = {} }
                 inWorld.namespace.Tooltip = {
+                    NoteChipAsking = function(_, text, ...)
+                        stand.notes[#stand.notes + 1] = select("#", ...) > 0 and string.format(text, ...) or text
+                    end,
                     TakeComparisonChips = function(_, wornItemID, take)
                         stand.asked[#stand.asked + 1] = tostring(wornItemID)
                         local count = 0
@@ -1857,8 +1860,12 @@ return function(H, S)
             stand.asked = {}
             Equal(Fill(world, "simple", 4711), "", label .. "chips: none in the simple look, where a chip is a plain line")
             Equal(#stand.asked, 0, label .. "chips: and the tooltip feature is not asked, so its line stays")
+            Equal(stand.notes[#stand.notes], "Daylight UI asked for item 4711 in its simple look: no chips there",
+                label .. "chips: which the export is told")
             Equal(Fill(world, "rich", 4711, true), "", label .. "chips: none where Daylight UI's lines have no chip")
             Equal(#stand.asked, 0, label .. "chips: and the tooltip feature is not asked then either")
+            Equal(stand.notes[#stand.notes], "Daylight UI asked for item 4711 with no chip in its lines",
+                label .. "chips: which the export is told too")
             stand.answers = {}
             stand.gains = { { "+25% Guardian", "gain" }, { "what", "something else" } }
             Equal(Fill(world, "rich", 4711), "+25% Guardian=0.5,0.8,0.5", label .. "chips: a gain of no known kind is no chip")

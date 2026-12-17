@@ -1779,13 +1779,24 @@ local function ScaleName(entry)
     return format("|cff%s%s%s|r", entry.colour or LOADOUT_NAME_COLOUR, icon, tostring(entry.name))
 end
 
+-- A row about one scale, and what its number is by on a row of its own under it, at the right
+-- (notes: the notes above, each with the two spaces it begins with; "" for none). On one row
+-- a long note (a weapon's name) made the row too wide for Daylight UI's Rich card, which then
+-- puts the scale's name on a line of its own and the whole right side under it.
+local function AddScaleRow(tooltip, entry, value, notes)
+    tooltip:AddDoubleLine(ScaleName(entry), value, 1, 1, 1, 1, 1, 1)
+    if notes ~= "" then
+        tooltip:AddDoubleLine(" ", (notes:gsub("^%s+", "")), 1, 1, 1, 1, 1, 1)
+    end
+end
+
 local function AddUpgradeLine(tooltip, upgrade)
     -- No percentage against a piece the scale gives no value.
     local gain = upgrade.percent and format(L["+%d%% upgrade"], upgrade.percent) or L["upgrade"]
     local worn = IsWornGain(upgrade)
-    tooltip:AddDoubleLine(ScaleName(upgrade), format("%s|cff%s%s|r%s%s%s%s%s", GainMark(upgrade),
-        worn and WORN_GAIN_COLOUR or LOADOUT_GAIN_COLOUR, gain, PairNote(upgrade), HandNote(upgrade),
-        PvpNote(upgrade), OtherSpecNote(upgrade), LaterNote(upgrade)), 1, 1, 1, 1, 1, 1)
+    AddScaleRow(tooltip, upgrade, format("%s|cff%s%s|r", GainMark(upgrade),
+        worn and WORN_GAIN_COLOUR or LOADOUT_GAIN_COLOUR, gain),
+        PairNote(upgrade) .. HandNote(upgrade) .. PvpNote(upgrade) .. OtherSpecNote(upgrade) .. LaterNote(upgrade))
 end
 
 -- The lines by themselves, with Pawn's own lines left as they are: one is left out where
@@ -1944,43 +1955,86 @@ local pawnAddsValues = nil
 -- true } }.
 local fillingComparison
 local chipsTaken = {}
+-- For the export: how many fillings of a comparison tooltip were noted, and what came of a
+-- host's last few askings for chips (NoteChipAsking), each { at, text }.
+local comparisonFillings, chipAskings = 0, {}
+
+function TooltipMixin:NoteChipAsking(text, ...)
+    if select("#", ...) > 0 then
+        text = format(text, ...)
+    end
+    chipAskings[#chipAskings + 1] = { at = GetTime(), text = text }
+    if #chipAskings > 8 then
+        table.remove(chipAskings, 1)
+    end
+end
+
+-- For the export: { fillings, askings = { { ago, text } ... } }, the oldest first.
+function TooltipMixin:GetChipReport()
+    local now, askings = GetTime(), {}
+    for index, asking in ipairs(chipAskings) do
+        askings[index] = { ago = now - asking.at, text = asking.text }
+    end
+    return { fillings = comparisonFillings, askings = askings }
+end
 
 local LOSS_COLOUR = "808080"
 -- A row as an upgrade's is in the tooltip of the piece itself (AddUpgradeLine).
 local function AddReplacementLine(tooltip, gain)
-    local text
     if gain.upgrade then
         local worn = IsWornGain(gain)
-        text = format("%s|cff%s%s|r%s%s%s%s", GainMark(gain),
+        AddScaleRow(tooltip, gain, format("%s|cff%s%s|r", GainMark(gain),
             worn and WORN_GAIN_COLOUR or LOADOUT_GAIN_COLOUR,
-            gain.percent and format(L["+%d%% upgrade"], gain.percent) or L["upgrade"], PairNote(gain), PvpNote(gain),
-            OtherSpecNote(gain), LaterNote(gain))
+            gain.percent and format(L["+%d%% upgrade"], gain.percent) or L["upgrade"]),
+            PairNote(gain) .. PvpNote(gain) .. OtherSpecNote(gain) .. LaterNote(gain))
     else
-        text = format("|cff%s%s|r%s%s", LOSS_COLOUR, gain.percent and format("%+d%%", gain.percent) or L["no upgrade"],
-            PairNote(gain), PvpNote(gain))
+        AddScaleRow(tooltip, gain, format("|cff%s%s|r", LOSS_COLOUR,
+            gain.percent and format("%+d%%", gain.percent) or L["no upgrade"]), PairNote(gain) .. PvpNote(gain))
     end
-    tooltip:AddDoubleLine(ScaleName(gain), text, 1, 1, 1, 1, 1, 1)
+end
+
+-- What a chip says the number is by, where its line says it at length (PairNote and the
+-- rest): a word or two each, in the order the line has them. A loss's line has the pair's and
+-- PvP's notes alone, and so has its chip.
+local function ChipNotes(gain)
+    local notes = {}
+    if gain.pair == "partner" then
+        notes[#notes + 1] = L["(dual)"]
+    elseif gain.pair == "both" then
+        notes[#notes + 1] = L["(vs both)"]
+    elseif gain.pair == "alone" then
+        notes[#notes + 1] = L["(other hand empty)"]
+    end
+    if gain.pvp then
+        notes[#notes + 1] = L["(PvP)"]
+    end
+    if gain.upgrade then
+        if type(gain.otherSpecs) == "table" and #gain.otherSpecs > 0 then
+            notes[#notes + 1] = format(L["(%s gear)"], table.concat(gain.otherSpecs, " / "))
+        end
+        if type(gain.atLevel) == "number" then
+            notes[#notes + 1] = format(L["(at level %d)"], gain.atLevel)
+        end
+    end
+    return #notes > 0 and " " .. table.concat(notes, " ") or ""
 end
 
 -- A gain in plain words, with no colour or icon in them: "+12% Main" (or "Main: upgrade"
--- against a piece the scale gives no value), and what it is: "gain" for an upgrade, "loss" for
--- a piece that is worse, "even" for one that is neither. Nothing for a gain whose line says more
--- than that (what the number is by: both hands, PvP levels, another spec's gear, a level to
--- come), and nothing where there is no number and no upgrade.
+-- against a piece the scale gives no value), with what its line says the number is by in a
+-- word or two ("+12% Main (dual)", ChipNotes), and what it is: "gain" for an upgrade, "loss"
+-- for a piece that is worse, "even" for one that is neither. Nothing where there is no number
+-- and no upgrade.
 function TooltipMixin:GetPlainGain(gain)
     if type(gain) ~= "table" or gain.name == nil then
-        return nil
-    end
-    if PairNote(gain) ~= "" or PvpNote(gain) ~= "" or OtherSpecNote(gain) ~= "" or LaterNote(gain) ~= "" then
         return nil
     end
     if type(gain.percent) ~= "number" then
         if not gain.upgrade then
             return nil
         end
-        return format("%s: %s", tostring(gain.name), L["upgrade"]), "gain"
+        return format("%s: %s%s", tostring(gain.name), L["upgrade"], ChipNotes(gain)), "gain"
     end
-    return format("%+d%% %s", gain.percent, tostring(gain.name)),
+    return format("%+d%% %s%s", gain.percent, tostring(gain.name), ChipNotes(gain)),
         gain.upgrade and "gain" or (gain.percent < 0 and "loss" or "even")
 end
 
@@ -1990,9 +2044,9 @@ end
 -- and read as the addon's view too.
 local function AddLossLine(tooltip, loss)
     -- A row as an upgrade's is (AddUpgradeLine), among which it stands.
-    tooltip:AddDoubleLine(ScaleName(loss), format("|cff%s%s|r%s%s%s",
-        LOSS_COLOUR, loss.percent and format("%+d%%", loss.percent) or L["no upgrade"],
-        PairNote(loss), HandNote(loss), PvpNote(loss)), 1, 1, 1, 1, 1, 1)
+    AddScaleRow(tooltip, loss, format("|cff%s%s|r", LOSS_COLOUR,
+        loss.percent and format("%+d%%", loss.percent) or L["no upgrade"]),
+        PairNote(loss) .. HandNote(loss) .. PvpNote(loss))
 end
 
 -- For a list a window draws itself (the auction house's listings of one item): a gain as the
@@ -2117,6 +2171,7 @@ function TooltipMixin:OnItemTooltipFilling(tooltip)
     if comparisonTooltips[tooltip] then
         fillingComparison = tooltip
         chipsTaken[tooltip] = nil
+        comparisonFillings = comparisonFillings + 1
     elseif type(tooltip) == "table" and tooltip.CompareHeader ~= nil then
         fillingComparison = nil
     end
@@ -2125,8 +2180,8 @@ end
 -- For a host that draws a comparison tooltip's stat changes as chips of its own (Daylight
 -- UI's card), from a handler of the client's filling of that tooltip with the worn piece: the
 -- gains of the line this addon would add to it, each in plain words (GetPlainGain) with what
--- it is, handed to `take(text, kind)`, which answers true for one it took. A gain whose line
--- says more than a chip can stays a line, and so does every gain where `take` took none. The
+-- it is, handed to `take(text, kind)`, which answers true for one it took. A gain `take` did
+-- not take stays a line. The
 -- filling is the client's latest of a comparison tooltip, so it is answered once, and only
 -- where that tooltip shows the worn piece the host names (`wornItemID`, nil where it names
 -- none). Returns how many were taken.
@@ -2134,24 +2189,42 @@ function TooltipMixin:TakeComparisonChips(wornItemID, take)
     local tooltip = fillingComparison
     fillingComparison = nil
     if not tooltip or type(take) ~= "function" then
+        self:NoteChipAsking("worn %s: no comparison tooltip of the client's was being filled (%d fillings of one so far)",
+            tostring(wornItemID), comparisonFillings)
         return 0
     end
+    local name = TooltipName(tooltip)
     local worn = ItemShownIn(tooltip)
     if worn and wornItemID ~= nil and worn:GetItemID() ~= wornItemID then
+        self:NoteChipAsking("%s: it shows item %s, the host named %s", name, tostring(worn:GetItemID()), tostring(wornItemID))
         return 0
     end
     local looked = worn and ItemShownIn(tooltip:GetOwner()) or nil
-    if not looked or not WantsLoadoutLines(looked) or not CaerdonEquipment.GetReplacementGains then
+    if not looked then
+        self:NoteChipAsking("%s: %s", name, worn and "the tooltip it stands beside names no item" or "it shows no item")
+        return 0
+    elseif not WantsLoadoutLines(looked) or not CaerdonEquipment.GetReplacementGains then
+        self:NoteChipAsking("%s: no lines wanted (the setting, or no equipment)", name)
         return 0
     end
-    local taken, count = {}, 0
-    for _, gain in ipairs(CaerdonEquipment:GetReplacementGains(looked, worn) or {}) do
+    local taken, count, offered = {}, 0, {}
+    local gains, why = CaerdonEquipment:GetReplacementGains(looked, worn)
+    for _, gain in ipairs(gains or {}) do
         local text, kind = self:GetPlainGain(gain)
-        if text and not taken[text] and take(text, kind) == true then
-            taken[text] = true
-            count = count + 1
+        if not text then
+            offered[#offered + 1] = "a gain with no number that is no upgrade: not offered"
+        elseif not taken[text] then
+            local answer = take(text, kind)
+            offered[#offered + 1] = format("%s (%s): %s", text, tostring(kind), answer == true and "taken" or "not taken")
+            if answer == true then
+                taken[text] = true
+                count = count + 1
+            end
         end
     end
+    self:NoteChipAsking("%s: looked at %s, worn %s: %d gains%s; %s", name, tostring(looked:GetItemLink()),
+        tostring(worn:GetItemLink()), #(gains or {}), #(gains or {}) == 0 and format(" (%s)", tostring(why or "no reason given")) or "",
+        #offered > 0 and table.concat(offered, ", ") or "nothing offered")
     chipsTaken[tooltip] = count > 0 and taken or nil
     return count
 end

@@ -1473,8 +1473,16 @@ local CHIP_INKS = { gain = "GOOD", loss = "DAMAGE", even = "LABEL" }
 
 function SwapChipsMixin:AddChips(lines, data)
     local tooltip = NS.Tooltip
-    if type(lines) ~= "table" or type(lines.Chip) ~= "function" or type(data) ~= "table" or data.style ~= "rich" or
-        not tooltip then
+    if not tooltip then
+        return
+    elseif type(lines) ~= "table" or type(data) ~= "table" then
+        tooltip:NoteChipAsking("Daylight UI asked with no lines or no data")
+        return
+    elseif data.style ~= "rich" then
+        tooltip:NoteChipAsking("Daylight UI asked for item %s in its %s look: no chips there", tostring(data.itemID), tostring(data.style))
+        return
+    elseif type(lines.Chip) ~= "function" then
+        tooltip:NoteChipAsking("Daylight UI asked for item %s with no chip in its lines", tostring(data.itemID))
         return
     end
     local colours

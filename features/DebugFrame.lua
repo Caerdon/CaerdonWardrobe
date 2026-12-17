@@ -3079,6 +3079,15 @@ function DebugFrameMixin:BuildClipboardPayload(item)
                 addLine(2, entry.sample)
             end
         end
+        -- What a host that draws the gains as chips (Daylight UI) asked for, and what came of it.
+        local chips = NS.Tooltip.GetChipReport and NS.Tooltip:GetChipReport()
+        if chips then
+            addKV(1, "Chips Asked For By A Host", string.format("%d, the oldest first; %d fillings of a comparison tooltip noted",
+                #chips.askings, chips.fillings))
+            for _, asking in ipairs(chips.askings) do
+                addLine(2, string.format("%.1f s ago: %s", asking.ago, asking.text))
+            end
+        end
     end
 
     -- Item sets (tier bonuses): what there is to tell whether putting a piece on would cost or

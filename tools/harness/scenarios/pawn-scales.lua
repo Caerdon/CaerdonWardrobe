@@ -1891,8 +1891,8 @@ return function(H, S)
         local list = equipment:GetLoadoutUpgradeList(item) or {}
         Check(#list == 1 and list[1].worn == true and list[1].percent == 25 and list[1].pair == "partner" and
             tostring(list[1].partner):find("Scale Tester's Shield", 1, true) ~= nil, "hands: the tooltip's entry names the partner")
-        Check(TooltipLines(world, MACE):find("+25% upgrade|r  |cff808080(with Scale Tester's Shield)|r", 1, true) ~= nil,
-            "hands: and its line says with what: " .. TooltipLines(world, MACE))
+        Check(TooltipLines(world, MACE):find("+25% upgrade|r |   >> |cff808080(with Scale Tester's Shield)|r", 1, true) ~= nil,
+            "hands: and what it is by on a row under it: " .. TooltipLines(world, MACE))
         -- The shield leaves the bags: every icon is drawn again, since the mace's verdict went by it.
         world.refreshes = {}
         world.inBag[5] = nil
@@ -1946,7 +1946,7 @@ return function(H, S)
         Equal(info.pawnIdentifiedUpgrade, true, "hands: one that beats both is the yellow upgrade")
         list = equipment:GetLoadoutUpgradeList(item) or {}
         Check(#list == 1 and list[1].pair == "both" and list[1].percent == 20 and list[1].partner == nil, "hands: its entry says it is for both hands")
-        Check(TooltipLines(world, STAFF):find("+20% upgrade|r  |cff808080(for both hands)|r", 1, true) ~= nil,
+        Check(TooltipLines(world, STAFF):find("+20% upgrade|r |   >> |cff808080(for both hands)|r", 1, true) ~= nil,
             "hands: and so does its line: " .. TooltipLines(world, STAFF))
         -- The comparison tooltips of both worn pieces say the same, and the list's best gain.
         local shieldGains = equipment:GetReplacementGains(item, world.env.CaerdonItem:CreateFromItemID(SHIELD))
@@ -2057,7 +2057,8 @@ return function(H, S)
             PawnChanged(world)
             local feature = world.namespace.Tooltip
             local function Piece(id) return world.env.CaerdonItem:CreateFromItemID(id) end
-            local NOTE_OFF, NOTE_MAIN = "  |cff808080(in the off hand)|r", "  |cff808080(in the main hand)|r"
+            -- Which hand, on a row of its own under the gain's.
+            local NOTE_OFF, NOTE_MAIN = " |   >> |cff808080(in the off hand)|r", " |   >> |cff808080(in the main hand)|r"
 
             -- A one-hander worth 9 on Guardian's scale and 8 on the off hand's: no upgrade for
             -- the main hand (10), and one for the off hand, against that hand's piece alone (6;
@@ -2674,10 +2675,10 @@ return function(H, S)
         rawset(world.env, "UnitLevel", function() return 1 end)
         step = Shown({ GUARDIAN }, { GUARDIAN })
         local later = tostring(shown.lines[1])
-        Check(#shown.lines == 1 and later:find("Gear_64Grey", 1, true) ~= nil and not later:find("JumpUpArrow", 1, true),
+        Check(#shown.lines == 2 and later:find("Gear_64Grey", 1, true) ~= nil and not later:find("JumpUpArrow", 1, true),
             "later: the line has the mark for later in the arrow's place (" .. later .. ")")
-        Check(later:find("+150% upgrade", 1, true) ~= nil and
-            later:find("(at level " .. tostring(minLevel) .. ")", 1, true) ~= nil, "later: with the gain, and the level after it")
+        Check(later:find("+150% upgrade", 1, true) ~= nil, "later: with the gain")
+        Equal(shown.lines[2], "  >> |cff808080(at level " .. tostring(minLevel) .. ")|r", "later: and the level on a row under it")
         Equal(step.scales, "", "later: Pawn's note for the scale gives way to it as well")
         local laterList = world.env.CaerdonEquipment:GetLoadoutUpgradeList(piece)
         Equal(laterList and laterList[1].atLevel, minLevel, "later: the entry says the level")
@@ -3471,9 +3472,10 @@ return function(H, S)
                     world.env.CaerdonWardrobeConfig.Tooltip.KeepPawnUpgradeNotes = true
                     told, lines = Told(940212, { { ScaleName = FERAL, PercentUpgrade = 0.52 }, { ScaleName = MAGE, PercentUpgrade = 0.1 } })
                     Equal(told, FERAL .. " " .. MAGE, "pvp note, kept: Pawn is told of both")
-                    Equal(lines[3], "|cff8ec3e6|T134400:0|t Arena|r >> |cff808080-11%|r  |cff808080(at PvP levels)|r",
-                        "pvp note, kept: the addon's number at PVP levels, in grey, and it says so")
-                    Equal(#lines, 3, "pvp note, kept: and nothing else")
+                    Equal(lines[3], "|cff8ec3e6|T134400:0|t Arena|r >> |cff808080-11%|r",
+                        "pvp note, kept: the addon's number at PVP levels, in grey")
+                    Equal(lines[4], "  >> |cff808080(at PvP levels)|r", "pvp note, kept: and a row under it that says so")
+                    Equal(#lines, 4, "pvp note, kept: and nothing else")
                     world.env.CaerdonWardrobeConfig.Tooltip.KeepPawnUpgradeNotes = false
                     -- A piece that is an upgrade at the floors has the addon's own line, which
                     -- takes Pawn's place by itself: nothing is named here.
@@ -3515,7 +3517,8 @@ return function(H, S)
                     local item
                     local YELLOW = "|TInterface\\Buttons\\JumpUpArrow:0:0:0:0:32:32:0:32:0:32:255:255:0|t|cffffff00"
                     local RED = "|TInterface\\Buttons\\JumpUpArrow:0:0:0:0:32:32:0:32:0:32:255:89:89|t|cffff5959"
-                    local AT_PVP = "  |cff808080(at PvP levels)|r"
+                    -- On a row of its own under the gain's.
+                    local AT_PVP = " ||   >> |cff808080(at PvP levels)|r"
                     local BEAR, ARENA = "|cff8ec3e6|T132276:0|t Bear|r >> ", "|cff8ec3e6|T134400:0|t Arena|r >> "
                     local PAWN = { { ScaleName = GUARDIAN, PercentUpgrade = 0.52 } }
                     -- A piece for the open world (76): none over the worn piece at its floor,
@@ -3909,9 +3912,9 @@ return function(H, S)
         step = Shown({ GUARDIAN }, { GUARDIAN })
         Equal(info.upgradeMatchesSpec, false, "off-spec: the piece is gear for another loot spec")
         Equal(info.pawnIdentifiedUpgrade, true, "off-spec: and an upgrade of Pawn's on the played spec's scale")
-        Equal(shown.lines[1], Line("8ec3e6", 132276, "Bear", "+150% upgrade") .. "  |cff808080(Balance / Restoration gear)|r",
-            "off-spec: the worn gear's line in red, with whose gear the piece is")
-        Equal(#shown.lines, 1, "off-spec: one line")
+        Equal(shown.lines[1], Line("8ec3e6", 132276, "Bear", "+150% upgrade"), "off-spec: the worn gear's line in red")
+        Equal(shown.lines[2], "  >> |cff808080(Balance / Restoration gear)|r", "off-spec: with whose gear the piece is on a row under it")
+        Equal(#shown.lines, 2, "off-spec: those two rows")
         Equal(step.scales, "", "off-spec: Pawn's note for the scale gives way to it")
         -- Listed for the toon's loot spec among others: the yellow line, and no such note.
         world.itemSpecs = { 101, 103 }
@@ -3923,8 +3926,8 @@ return function(H, S)
         world.lootSpec = 104
         step = Shown({ GUARDIAN }, { GUARDIAN })
         Equal(info.upgradeMatchesSpec, false, "off-spec: the arrow goes by the loot spec")
-        Equal(shown.lines[1], Line("8ec3e6", 132276, "Bear", "+150% upgrade") .. "  |cff808080(Balance / Guardian gear)|r",
-            "off-spec: and so does the line")
+        Equal(shown.lines[1], Line("8ec3e6", 132276, "Bear", "+150% upgrade"), "off-spec: and so does the line")
+        Equal(shown.lines[2], "  >> |cff808080(Balance / Guardian gear)|r", "off-spec: and the row under it")
         world.lootSpec = 0
         -- A spec the client has no name for is left out, and with no name at all there is no note.
         world.itemSpecs = { 199 }
@@ -4103,7 +4106,7 @@ return function(H, S)
         -- asked all the same. A gain is in red and says whose gear the piece is; a loss says
         -- no more than a loss does.
         world.itemSpecs = { 102 }
-        Equal(Beside(beside2, ring2), Line("8ec3e6", nil, "Guardian", "+25% upgrade") .. "  |cff808080(Feral gear)|r",
+        Equal(Beside(beside2, ring2), Line("8ec3e6", nil, "Guardian", "+25% upgrade") .. " |   >> |cff808080(Feral gear)|r",
             "replacing: gear for another loot spec has the worn gear's line in red, with whose gear it is")
         Equal(Beside(beside1, ring1), Loss("8ec3e6", nil, "Guardian", "-25%"), "replacing: and its loss is a loss like any other")
         world.itemSpecs = nil
@@ -4928,14 +4931,29 @@ return function(H, S)
             Equal(Plain({ name = "Guardian", percent = 0, upgrade = false }), "+0% Guardian / even", "plain gain: the same")
             Equal(Plain({ name = "Guardian", upgrade = true }), "Guardian: upgrade / gain", "plain gain: an upgrade with no number")
             Equal(Plain({ name = "Guardian", upgrade = false }), "nil / nil", "plain gain: nothing with no number and no upgrade")
-            for what, more in pairs({ ["both hands"] = { pair = "both" }, ["PvP levels"] = { pvp = true },
-                ["another spec's gear"] = { otherSpecs = { "Balance" } }, ["a level to come"] = { atLevel = 30 } }) do
+            -- What the line says the number is by, in a word or two.
+            for what, case in pairs({
+                ["with the piece carried for the other hand"] = { { pair = "partner", partner = "[Blade]" }, "+25% Guardian (dual) / gain" },
+                ["a two-hander against both hands"] = { { pair = "both" }, "+25% Guardian (vs both) / gain" },
+                ["with the other hand empty"] = { { pair = "alone" }, "+25% Guardian (other hand empty) / gain" },
+                ["PvP levels"] = { { pvp = true }, "+25% Guardian (PvP) / gain" },
+                ["another spec's gear"] = { { otherSpecs = { "Balance", "Feral" } }, "+25% Guardian (Balance / Feral gear) / gain" },
+                ["a level to come"] = { { atLevel = 30 }, "+25% Guardian (at level 30) / gain" },
+                ["several, in the line's order"] = { { pair = "partner", partner = "[Blade]", pvp = true, atLevel = 30 },
+                    "+25% Guardian (dual) (PvP) (at level 30) / gain" },
+            }) do
                 local gain = { name = "Guardian", percent = 25, upgrade = true, worn = true }
-                for key, value in pairs(more) do
+                for key, value in pairs(case[1]) do
                     gain[key] = value
                 end
-                Equal(Plain(gain), "nil / nil", "plain gain: nothing where the line says more (" .. what .. ")")
+                Equal(Plain(gain), case[2], "plain gain: a short note for what its line says the number is by (" .. what .. ")")
             end
+            Equal(Plain({ name = "Guardian", upgrade = true, pair = "partner", partner = "[Blade]" }),
+                "Guardian: upgrade (dual) / gain", "plain gain: the note on an upgrade with no number")
+            -- A loss's line has the pair's and PvP's notes alone, and so has its chip.
+            Equal(Plain({ name = "Guardian", percent = -17, upgrade = false, pair = "both", pvp = true,
+                otherSpecs = { "Balance" }, atLevel = 30 }), "-17% Guardian (vs both) (PvP) / loss",
+                "plain gain: a loss's notes are its line's")
             Equal(Plain(nil), "nil / nil", "plain gain: nothing for no gain")
             Equal(Plain({ percent = 25, upgrade = true }), "nil / nil", "plain gain: nothing for a gain with no name")
         end
@@ -4962,12 +4980,20 @@ return function(H, S)
             end
             local ours = Line("8ec3e6", nil, "Guardian", "+25% upgrade", true)
             Equal(feature:TakeComparisonChips(RING2, function() return true end), 0, "chips: nothing is taken outside a filling")
+            Check(feature:GetChipReport().askings[1].text:find("no comparison tooltip of the client's was being filled", 1, true) ~= nil,
+                "chips: which the export says")
 
             world.onCompareFill = Taking(true)
             Equal(Built(beside2, ring2), "", "chips: a gain taken as a chip is no line of the addon's")
             Equal(table.concat(offered, " | "), "+25% Guardian/gain | +25% Guardian/gain",
                 "chips: offered in plain words, with what it is, at each of the client's two fillings")
             Equal(table.concat(counts, " "), "1 1", "chips: and counted as taken")
+            local function LastAsking()
+                local askings = feature:GetChipReport().askings
+                return askings[#askings] and askings[#askings].text or "none"
+            end
+            Check(LastAsking():find(": 1 gains; +25% Guardian (gain): taken", 1, true) ~= nil,
+                "chips: the export has what was offered and the answer: " .. LastAsking())
             local said
             for _, entry in ipairs(feature:GetComparisonReport()) do
                 if entry.last and entry.last:find(RING2, 1, true) then
@@ -4987,6 +5013,8 @@ return function(H, S)
             world.onCompareFill = Taking(true, 940001)
             Equal(Built(beside2, ring2), ours, "chips: nothing is taken for a worn piece the host does not name")
             Equal(table.concat(counts, " ") .. " / " .. #offered, "0 0 / 0", "chips: and nothing is offered")
+            Check(LastAsking():find(": it shows item " .. RING2 .. ", the host named 940001", 1, true) ~= nil,
+                "chips: the export has which piece each named: " .. LastAsking())
 
             -- A host asks once for a filling: a second asking takes nothing.
             world.onCompareFill = function(tip, wornPiece)
