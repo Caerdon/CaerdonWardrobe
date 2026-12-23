@@ -507,6 +507,7 @@ local function EmptyTheAddonsCaches()
     CaerdonProfessionTools:InvalidateCaches()
     CaerdonBagSlots:InvalidateCaches()
     CaerdonWeaponSkills:InvalidateCaches()
+    CaerdonBestUpgrades:InvalidateCaches()
     CaerdonIngredients:InvalidateCaches()
     CaerdonAuctionValue:InvalidateCaches()
     if CaerdonAPI.InvalidateTalentTrees then

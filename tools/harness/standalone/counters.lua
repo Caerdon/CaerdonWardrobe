@@ -273,6 +273,7 @@ local function StartSession(options)
     local invalidate = { InvalidateCaches = function() end, NoteCollectionChanged = function() end }
     CaerdonFoodDrink, CaerdonProfessionTools, CaerdonBagSlots, CaerdonIngredients, CaerdonWeaponSkills =
         invalidate, invalidate, invalidate, invalidate, invalidate
+    CaerdonBestUpgrades = { InvalidateCaches = function() end, IsOutdone = function() return false end }
     -- The equipment code, with the one function of its own that the counters wrap.
     CaerdonEquipment = { InvalidateCaches = function() end, NoteCollectionChanged = function() end,
         GetEquipmentSetsOf = function() end }

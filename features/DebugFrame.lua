@@ -4667,6 +4667,53 @@ function DebugFrameMixin:BuildClipboardPayload(item)
         end
     end
 
+    -- The best upgrade in the bags and the bank (Icon.BestUpgradeOnly): what the arrow of this
+    -- piece was decided by, and where the setting is on, whether it keeps the arrow and which
+    -- pieces do in its place. For equipment alone.
+    if CaerdonBestUpgrades and item.GetBestUpgradeInfo and item:GetCaerdonItemType() == CaerdonItemType.Equipment then
+        addLine(0, "")
+        addLine(0, "[Best Upgrade]")
+        addKV(1, "Only The Best Keeps The Arrow (the setting)", CaerdonBestUpgrades:IsOn())
+        local _, _, _, _, rankInfo = item:GetCaerdonStatus()
+        if rankInfo and rankInfo.isUpgrade then
+            addKV(1, "Arrow Given For", tostring(rankInfo.upgradeBy))
+            if rankInfo.upgradeRanks then
+                for _, rank in ipairs(rankInfo.upgradeRanks) do
+                    local slots, against = {}, {}
+                    for index, slot in ipairs(rank.slots) do
+                        slots[index] = tostring(slot)
+                        against[index] = string.format("%.2f", rank.against[index] or 0)
+                    end
+                    addLine(2, string.format("- %s%s: %.2f against %s in slots %s", rank.measure,
+                        rank.scale and (" on " .. tostring(rank.scale)) or "", rank.value, table.concat(against, ", "),
+                        table.concat(slots, ", ")))
+                end
+            else
+                addKV(1, "Ranked", "no: an arrow that cannot be ranked against another piece's keeps it")
+            end
+        else
+            addKV(1, "Arrow Given For", "no upgrade")
+        end
+        local bestState = CaerdonBestUpgrades:GetDebugState()
+        if bestState then
+            addKV(1, "Pieces Of Equipment Read", string.format("%d in the bags and the bank (as far as open), %d groups, %d without their arrow",
+                bestState.copies, bestState.groups, bestState.outdone))
+            addKV(1, "Every Piece Has Its Verdict", not bestState.waiting and "yes" or
+                string.format("no: every arrow stays (asked again %d times)", bestState.rechecks))
+            local bestInfo = item:GetBestUpgradeInfo()
+            if bestInfo then
+                addKV(1, "This Copy Keeps Its Arrow", not bestInfo.outdone)
+                for _, better in ipairs(bestInfo.better) do
+                    addLine(2, string.format("- keeps it as well or in its place: %s (item %d, %s %d slot %d, %.2f)",
+                        tostring(C_Item.GetItemNameByID(better.itemID)), better.itemID,
+                        better.stored and "bank container" or "bag", better.bag, better.slot, better.value))
+                end
+            else
+                addKV(1, "This Copy Keeps Its Arrow", "not ranked (no copy in a slot of the bags or the bank, or no ranked upgrade)")
+            end
+        end
+    end
+
     -- Waylaid Crates: the plan for the crates the toon owns, and what this item is to it (a
     -- crate, or goods a crate keeps). Only on a client that has the crates.
     if CaerdonCrates and item.GetCrateInfo and CaerdonCrates:IsAvailable() then

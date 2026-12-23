@@ -373,6 +373,9 @@ function CaerdonWardrobeConfigMixin:OnEvent(event, ...)
         if CaerdonWardrobeConfig.Tooltip.ShowWeaponToTrain == nil then
             CaerdonWardrobeConfig.Tooltip.ShowWeaponToTrain = NS:GetDefaultConfig().Tooltip.ShowWeaponToTrain
         end
+        if CaerdonWardrobeConfig.Tooltip.ShowBetterUpgrade == nil then
+            CaerdonWardrobeConfig.Tooltip.ShowBetterUpgrade = NS:GetDefaultConfig().Tooltip.ShowBetterUpgrade
+        end
         if CaerdonWardrobeConfig.Tooltip.ShowToonsWithCopy == nil then
             CaerdonWardrobeConfig.Tooltip.ShowToonsWithCopy = NS:GetDefaultConfig().Tooltip.ShowToonsWithCopy
         end
@@ -480,6 +483,9 @@ function CaerdonWardrobeConfigMixin:OnEvent(event, ...)
         end
         if CaerdonWardrobeConfig.Icon.ItemLevelOverPawn == nil then
             CaerdonWardrobeConfig.Icon.ItemLevelOverPawn = NS:GetDefaultConfig().Icon.ItemLevelOverPawn
+        end
+        if CaerdonWardrobeConfig.Icon.BestUpgradeOnly == nil then
+            CaerdonWardrobeConfig.Icon.BestUpgradeOnly = NS:GetDefaultConfig().Icon.BestUpgradeOnly
         end
         NS:LoadCharacterConfig()
 
@@ -721,6 +727,10 @@ function NS:GetDefaultConfig()
             -- has no verdict, and (the second) even where Pawn's scores prefer the worn piece.
             ShowItemLevelUpgrades = true,
             ItemLevelOverPawn = false,
+            -- Of the upgrades for one slot in the bags and the bank, only the best keeps its
+            -- arrow (CaerdonBestUpgrades.lua). Off by default: the arrow has always been on
+            -- every upgrade.
+            BestUpgradeOnly = false,
         },
 
         Binding = {
@@ -801,6 +811,9 @@ function NS:GetDefaultConfig()
             -- The row under a weapon kept to train its weapon skill with: the skill and its
             -- rank against its cap.
             ShowWeaponToTrain = true,
+            -- The row under an upgrade that lost its arrow to a better piece
+            -- (Icon.BestUpgradeOnly): which piece, and where it is.
+            ShowBetterUpgrade = true,
             -- Among the rows that name toons (ShowRecipeLearners), those of the toons that already
             -- have a copy. Off: they only say why an item has no mail icon.
             ShowToonsWithCopy = false,

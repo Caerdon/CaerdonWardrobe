@@ -3182,7 +3182,9 @@ end
 --        every slot: compared already, as the worn gear.
 -- Then: the piece's value, the value to beat, emptySlot, whether a piece to beat was the
 -- gear set's (fromSet) or the worn gear standing in (fromWorn), and for a weapon weighed for
--- both hands WeaponComparison's note; the values are then the hands'.
+-- both hands WeaponComparison's note; the values are then the hands'. Last, for a piece
+-- compared slot by slot, the slots it was compared with (for the ranking of the bags'
+-- upgrades, UpgradeRanks).
 local function JudgeLoadout(loadout, link, inventoryTypeName, inventorySlots)
     SetPvpMode(loadout, link, HAND_KINDS[inventoryTypeName] and BOTH_HANDS or inventorySlots)
     local value = LoadoutValue(loadout, loadout.scale, link)
@@ -3241,10 +3243,10 @@ local function JudgeLoadout(loadout, link, inventoryTypeName, inventorySlots)
     end
     -- A piece the scale gives nothing is no upgrade, for an empty slot either.
     if value > 0 and (emptySlot or (lowest ~= nil and value > lowest * PAWN_UPGRADE_THRESHOLD)) then
-        return "upgrade", value, lowest, emptySlot, fromSet, fromWorn
+        return "upgrade", value, lowest, emptySlot, fromSet, fromWorn, nil, inventorySlots
     end
     if lowest ~= nil and not emptySlot then
-        return "equipped", value, lowest, false, fromSet, fromWorn
+        return "equipped", value, lowest, false, fromSet, fromWorn, nil, inventorySlots
     end
     return nil
 end
@@ -3367,16 +3369,17 @@ local function JudgeWornUnprotected(item, judge, inventoryTypeName, inventorySlo
     if not link or IsArmorTypeRefused(link) then
         return nil
     end
-    local verdict, value, lowest, emptySlot, _, _, pair = JudgeLoadout(judge, link, inventoryTypeName, inventorySlots)
+    local verdict, value, lowest, emptySlot, _, _, pair, judgedSlots = JudgeLoadout(judge, link, inventoryTypeName,
+        inventorySlots)
     local off, offWhy = JudgeOffHand(judge, link, inventoryTypeName)
-    return verdict, value, lowest, emptySlot, pair, off, offWhy
+    return verdict, value, lowest, emptySlot, pair, off, offWhy, judgedSlots
 end
 
 -- The worn gear's judge on a piece (JudgeLoadout's verdict and numbers). No verdict for a
 -- trinket, which Pawn does not score, and where anything fails.
 -- Then the off hand's own verdict, for a weapon whose hands are judged apart (JudgeOffHand's
 -- table, or nil and why): the first verdict is then the main hand's, and the piece's is
--- EitherHand of the two.
+-- EitherHand of the two. Last, the slots a piece compared slot by slot was compared with.
 local function JudgeWorn(item, judge)
     local inventoryTypeName = item:GetInventoryTypeName()
     if inventoryTypeName == "INVTYPE_TRINKET" then
@@ -3386,12 +3389,12 @@ local function JudgeWorn(item, judge)
     if not inventorySlots then
         return nil
     end
-    local ok, verdict, value, lowest, emptySlot, pair, off, offWhy = pcall(JudgeWornUnprotected, item, judge,
-        inventoryTypeName, inventorySlots)
+    local ok, verdict, value, lowest, emptySlot, pair, off, offWhy, judgedSlots = pcall(JudgeWornUnprotected, item,
+        judge, inventoryTypeName, inventorySlots)
     if not ok then
         return nil
     end
-    return verdict, value, lowest, emptySlot, pair, off, offWhy
+    return verdict, value, lowest, emptySlot, pair, off, offWhy, judgedSlots
 end
 
 -- The off hand's numbers (JudgeOffHand's table), for the Debug Frame export.
@@ -5186,6 +5189,83 @@ local ITEM_PROFICIENCY_USE_ERROR = Enum.TransmogUseErrorType and Enum.TransmogUs
 -- the collection has nowhere to put it, so the item teaches nothing.
 local NO_COLLECTION_CATEGORY = Enum.TransmogCollectionType and Enum.TransmogCollectionType.None or 0
 
+-- What an upgrade's arrow for what is worn was decided by, for the ranking of the upgrades in
+-- the bags and the bank (CaerdonBestUpgrades.lua): of two pieces only the better keeps its
+-- arrow where the player asked for that. Two pieces are compared only where their entries say
+-- the same thing was measured against the same gear: the measure, the scale, the slots and
+-- the value of what is in each of them (against). A piece with no entries is ranked with
+-- nothing and keeps its arrow. Each entry:
+--   measure    "value": Pawn's value on the worn gear's scale (the addon's own comparison,
+--              JudgeWorn); "level": the item level (the arrow for a higher item level)
+--   scale      the scale's name, for "value"
+--   slots      the slots the piece was compared with, or { "hands" } for a weapon weighed for
+--              both hands (a two-hander against both weapons, a one-hander alone against a
+--              two-hander), whose value is then what the hands would hold
+--   against    what is in each of those slots, by the measure (0 for an empty slot)
+--   value      the piece's own, by the measure
+--   threshold  how much more than what it replaces a piece has to be (Pawn's 0.5%; 1 for a
+--              level, which has to be higher)
+-- nil where the arrow cannot be ranked so: Pawn's own verdict with no numbers, the unique
+-- rule, a weapon weighed with a partner from the bags (the two are one plan), a set marked for
+-- PVP (its pieces are scored at their floors where every piece in a comparison has one, so two
+-- comparisons need not be on one footing), and for a higher item level a weapon (one-handers
+-- and two-handers are not one slot by level), a piece of a unique family and a PVP context.
+local function UpgradeRanks(by, candidate, inventoryTypeName, uniqueCategoryKey, judge, main, value, lowest,
+                            emptySlot, pair, off, judgedSlots)
+    if by == "own" then
+        if not judge or judge.pvp then
+            return nil
+        end
+        local ranks = {}
+        if main == "upgrade" then
+            if pair == "both" or pair == "alone" then
+                ranks[#ranks + 1] = { measure = "value", scale = judge.scale, slots = { "hands" }, against = { lowest or 0 },
+                    value = value, threshold = PAWN_UPGRADE_THRESHOLD }
+            elseif pair or not judgedSlots then
+                return nil
+            else
+                local against = {}
+                for index, slotID in ipairs(judgedSlots) do
+                    local baseline = LoadoutBaseline(judge, slotID)
+                    if baseline then
+                        against[index] = baseline.value
+                    elseif emptySlot then
+                        against[index] = 0
+                    else
+                        return nil
+                    end
+                end
+                ranks[#ranks + 1] = { measure = "value", scale = judge.scale, slots = judgedSlots, against = against,
+                    value = value, threshold = PAWN_UPGRADE_THRESHOLD }
+            end
+        end
+        if off and off.verdict == "upgrade" then
+            ranks[#ranks + 1] = { measure = "value", scale = off.scale, slots = { INVSLOT_OFFHAND },
+                against = { off.emptySlot and 0 or off.toBeat }, value = off.value, threshold = PAWN_UPGRADE_THRESHOLD }
+        end
+        return #ranks > 0 and ranks or nil
+    elseif by == "level" then
+        if HAND_KINDS[inventoryTypeName] or uniqueCategoryKey or IsInPvpContext() then
+            return nil
+        end
+        local slots = GetInventorySlotsForType(inventoryTypeName)
+        local level = CandidateLevel(candidate)
+        if not slots or not level then
+            return nil
+        end
+        local against = {}
+        for index, slotID in ipairs(slots) do
+            local diff = GetSlotUpgradeDiff(slotID, inventoryTypeName, level, nil)
+            if diff == nil then
+                return nil
+            end
+            against[index] = level - diff
+        end
+        return { { measure = "level", slots = slots, against = against, value = level, threshold = 1 } }
+    end
+    return nil
+end
+
 -- Wowhead Transmog Guide - https://www.wowhead.com/transmogrification-overview-frequently-asked-questions
 -- linkTooltip: what C_TooltipInfo.GetHyperlink said for the item's link, from a caller that has
 -- just asked (the status). The PVP floor is read from it; without it the tooltip is fetched.
@@ -5586,6 +5666,13 @@ function CaerdonEquipmentMixin:GetTransmogInfo(linkTooltip)
     -- yellow arrow's, and Pawn's word for that scale does not count.
     local wornJudge, wornJudgeHidden = nil, nil
     local ownVerdict, ownValue, ownLowest, ownEmptySlot, ownPair = nil, nil, nil, nil, nil
+    -- The slots the worn gear's comparison was made with, for the ranking (UpgradeRanks).
+    local ownSlots = nil
+    -- What the arrow was given for, for the ranking: "own" (the addon's comparison for what
+    -- is worn), "pawn" (Pawn's verdict alone), "unique", "level" or "loadout".
+    local upgradeBy = nil
+    -- Pawn's word, the scales the addon judges itself left out, is for other specs alone.
+    local pawnWordOffTreeOnly = false
     -- A weapon whose hands are judged apart: the off hand's own verdict, on its own scale
     -- (JudgeOffHand's table). The verdict on the worn gear's scale is then the main hand's
     -- (ownMain), and the piece's is an upgrade where either hand's is.
@@ -5607,7 +5694,8 @@ function CaerdonEquipmentMixin:GetTransmogInfo(linkTooltip)
         pawnOffTreeScales = GetPawnOffTreeScales()
         wornJudge, wornJudgeHidden = GetWornJudge()
         if wornJudge then
-            ownMain, ownValue, ownLowest, ownEmptySlot, ownPair, ownOff = JudgeWorn(item, wornJudge)
+            local _
+            ownMain, ownValue, ownLowest, ownEmptySlot, ownPair, ownOff, _, ownSlots = JudgeWorn(item, wornJudge)
             ownVerdict = EitherHand(ownMain, ownOff)
             if ownVerdict then
                 ownJudgedScales = {}
@@ -5636,6 +5724,7 @@ function CaerdonEquipmentMixin:GetTransmogInfo(linkTooltip)
             local noneStands
             pawnOffTreeOnly, pawnUpgradeScales, noneStands, pawnStandingScales =
                 IsPawnUpgradeOffTreeOnly(item, pawnOffTreeScales or NO_SCALES, pawnSetSpecs, ownJudgedScales)
+            pawnWordOffTreeOnly = pawnOffTreeOnly
             if noneStands then
                 pawnStands = false
             end
@@ -5692,8 +5781,14 @@ function CaerdonEquipmentMixin:GetTransmogInfo(linkTooltip)
         end
 
         shouldShowUpgrade = pawnUpgrade
+        if pawnUpgrade then
+            -- The addon's own comparison, where Pawn's word on a scale of the toon's own is not
+            -- part of it.
+            upgradeBy = (ownVerdict == "upgrade" and not (pawnStands and not pawnWordOffTreeOnly)) and "own" or "pawn"
+        end
     elseif uniqueUpgradeCandidate and not uniqueUpgradeBlocked then
         shouldShowUpgrade = true
+        upgradeBy = "unique"
     end
 
     -- Item-level fallback: never fires for a lower armor class than what is equipped
@@ -5733,6 +5828,7 @@ function CaerdonEquipmentMixin:GetTransmogInfo(linkTooltip)
         if not pawnPrefersEquipped then
             if itemLevelCounts then
                 shouldShowUpgrade = true
+                upgradeBy = "level"
             else
                 -- The setting takes the arrow, not the level gain, which has a setting of its
                 -- own: the piece is no upgrade and keeps its gain for the drawing.
@@ -5758,6 +5854,7 @@ function CaerdonEquipmentMixin:GetTransmogInfo(linkTooltip)
             not wantsLoadouts and pawnSetSpecs or nil)
         if loadoutNames then
             shouldShowUpgrade = true
+            upgradeBy = "loadout"
             pawnOffTreeUpgrade = true
             pawnUpgradeScales = loadoutNames
             pawnComparison = "an upgrade for gear kept beside what is worn: " .. loadoutNumbers
@@ -5798,10 +5895,17 @@ function CaerdonEquipmentMixin:GetTransmogInfo(linkTooltip)
         isUpgrade = true
     else
         pawnOffTreeUpgrade = false
+        upgradeBy = nil
     end
+    local upgradeRanks = upgradeBy and UpgradeRanks(upgradeBy, candidate, inventoryTypeName, uniqueCategoryKey,
+        wornJudge, ownMain, ownValue, ownLowest, ownEmptySlot, ownPair, ownOff, ownSlots) or nil
 
     return {
         isUpgrade = isUpgrade,
+        -- What the arrow was given for, and its numbers for the ranking of the bags' upgrades
+        -- (UpgradeRanks; nil where it cannot be ranked).
+        upgradeBy = upgradeBy,
+        upgradeRanks = upgradeRanks,
         isTransmog = isTransmog,
         isBindOnPickup = isBindOnPickup,
         appearanceID = appearanceID,

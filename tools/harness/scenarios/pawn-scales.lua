@@ -1653,12 +1653,24 @@ return function(H, S)
     PawnChanged(world)
     info = Info(world, { GUARDIAN }, {})
     Equal(info.pawnOffTreeUpgrade, true, "own set: the set put aside is still measured")
+    -- The ranking of the bags' upgrades (CaerdonBestUpgrades.lua) leaves an arrow for gear
+    -- not worn alone: it is given for a loadout, and has nothing to rank by.
+    Equal(info.upgradeBy, "loadout", "ranking: an arrow for a set put aside is the loadout's")
+    Equal(info.upgradeRanks, nil, "ranking: and is not ranked")
     -- With the played spec's scale hidden in Pawn and no scale of the toon's own shown, the
     -- addon scores the worn gear on the hidden one, under a set of no spec as under any other.
     do
         local hiddenInfo, hiddenItem = Info(world, {}, {})
         Equal(hiddenInfo.pawnIdentifiedUpgrade, true,
             "own set: under a set of no spec the worn gear is judged on the hidden scale of the spec played")
+        -- The addon's own comparison is ranked by its numbers: the piece's value against what
+        -- is in the slot it was compared with, on that scale.
+        Equal(hiddenInfo.upgradeBy, "own", "ranking: the yellow arrow is the addon's own comparison")
+        local rank = hiddenInfo.upgradeRanks and hiddenInfo.upgradeRanks[1]
+        Equal(rank and rank.measure, "value", "ranking: by Pawn's value")
+        Equal(rank and rank.value, 30, "ranking: the piece's")
+        Equal(rank and table.concat(rank.slots, ","), "5", "ranking: in the slot it was compared with")
+        Equal(rank and table.concat(rank.against, ","), "12", "ranking: against what is worn there")
         local said = tostring(equipment:GetWornVerdictDescription(hiddenItem))
         Check(said:find("an upgrade, Druid: Guardian (not shown in Pawn): 30.00 vs 12.00 equipped", 1, true) ~= nil and
             said:find("Pawn for that scale: not asked", 1, true) ~= nil, "own set: and the export says on which: " .. said)

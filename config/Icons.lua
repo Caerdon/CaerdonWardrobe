@@ -617,8 +617,14 @@ function CaerdonWardrobeConfigIcons:Register()
         Entry("equal", "Same item level", "A piece of the item level you have equipped. Shown where \"Same item level as equipped\" below is set to the neutral icon.", nil, { NeedsNeutralSameLevel }),
     })
     local showUpgrade = self:AddCheckbox({ key = "showUpgradeIcon", text = "Show the upgrade arrow", tooltip = "Shows the arrow when Pawn calls an item an upgrade or, without a Pawn verdict, when its item level is higher than what is equipped.", configSection = "Icon", configValue = "ShowUpgradeIcon" })
-    self:AddCheckbox({ key = "showUpgradeInBankAndBags", text = "In bags and bank", tooltip = "Show the arrow on items in your bags and bank. Everywhere else it follows the option above.", configSection = "Icon", configSubsection = "ShowUpgrades", configValue = "BankAndBags" },
+    local inBags = self:AddCheckbox({ key = "showUpgradeInBankAndBags", text = "In bags and bank", tooltip = "Show the arrow on items in your bags and bank. Everywhere else it follows the option above.", configSection = "Icon", configSubsection = "ShowUpgrades", configValue = "BankAndBags" },
         { indent = 1, dependsOn = showUpgrade })
+    -- Which of the bags' upgrades get the arrow (CaerdonBestUpgrades.lua), with the row that
+    -- says why a piece has none.
+    local bestOnly = self:AddCheckbox({ key = "bestUpgradeOnly", text = "Only on the best one for each slot", tooltip = "Of several upgrades for the same slot, only the one you would put on keeps the arrow: the best in your bags, and a piece in your bank only where it beats those. Two rings or two trinkets keep theirs where both are worth wearing. The arrow stays on every piece where the pieces cannot be ranked on one measure: Pawn's verdict without numbers, gear you are not wearing, a weapon weighed together with another.", configSection = "Icon", configValue = "BestUpgradeOnly" },
+        { indent = 2, dependsOn = inBags })
+    self:AddCheckbox({ key = "showBetterUpgrade", text = "Say in its tooltip which piece is better", tooltip = "Adds a row to the tooltip of an upgrade that has no arrow because another piece is better: that piece, and whether it is in your bags or your bank.", configSection = "Tooltip", configValue = "ShowBetterUpgrade" },
+        { indent = 3, dependsOn = bestOnly })
     -- The auction house's column for the arrow: one more place the arrow shows, so its switch
     -- is here under the arrow's, which it needs, and named as the place above it is. What the
     -- column is, is the tooltip's to say.
@@ -893,7 +899,7 @@ function CaerdonWardrobeConfigIcons:Register()
     self:AddSection("Other icons")
     local otherIcons = {
         Entry("openable", "Can be opened", "Something in your bags that opens to give what is inside it: a bag of loot, a clam, a crate."),
-        Entry("locked", "Locked", "A lockbox that has to be unlocked before it can be opened."),
+        Entry("locked", "Locked", "A lockbox or a practice lock that has not been unlocked yet."),
         Entry("readable", "Can be read", "Something in your bags that can be read: a book, a letter, a note."),
         Entry("refundable", "Can still be refunded", "Bought from a vendor that still takes it back for what it cost."),
         Entry("canCombine", "A pile to combine", "Pieces that combine into something once you have enough of them."),

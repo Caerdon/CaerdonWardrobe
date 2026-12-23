@@ -189,6 +189,8 @@ local function ShowItemTooltip(tooltip)
         xpcall(function() Tooltip:AddCrateRows(tooltip, copyItem or shownItem) end, geterrorhandler())
         -- The weapon line is of the copy alone: one weapon is kept for a skill.
         xpcall(function() Tooltip:AddWeaponToTrain(tooltip, copyItem) end, geterrorhandler())
+        -- Why an upgrade has no arrow: of the copy alone, which is what the bags' ranking is of.
+        xpcall(function() Tooltip:AddBetterUpgrade(tooltip, copyItem) end, geterrorhandler())
         -- The auction line is of the copy too: the icon is one of the bags and the bank, and
         -- a spare pile has a verdict of its own.
         -- Why the copy has the sell icon, or the auction icon in its place: of the copy as well.
@@ -732,6 +734,41 @@ function TooltipMixin:AddWeaponToTrain(tooltip, copyItem)
     local size = self:GetQuestRowIconSize(tooltip)
     tooltip:AddDoubleLine(self:GetRowIcon("train", size) .. format(L["Kept to train %s"], tostring(info.skillName)),
         format("%d/%d", info.rank, info.maxRank), 1, 1, 1, 1, 1, 1)
+end
+
+-- An upgrade that lost its arrow to a better piece (Icon.BestUpgradeOnly, CaerdonBestUpgrades):
+-- one row that says which, as the arrow is gone and the player would look for it. The arrow,
+-- yellow as on the button, and "Better in your bags" or "...bank"; on the right the better
+-- piece's name in its quality's colour (the best of them, where two keep theirs). Only for the
+-- copy in its slot: the ranking is of the bags and the bank. Tooltip.ShowBetterUpgrade turns
+-- it off.
+local BETTER_ARROW = "|TInterface\\Buttons\\JumpUpArrow:%d:%d:0:0:32:32:0:32:0:32:255:255:0|t "
+
+function TooltipMixin:AddBetterUpgrade(tooltip, copyItem)
+    local tooltipConfig = CaerdonWardrobeConfig and CaerdonWardrobeConfig.Tooltip
+    if tooltipConfig and tooltipConfig.ShowBetterUpgrade == false then
+        return
+    end
+    if not copyItem or copyItem:IsItemEmpty() or not copyItem.GetBestUpgradeInfo then
+        return
+    end
+    local info = copyItem:GetBestUpgradeInfo()
+    local better = info and info.outdone and info.better[1]
+    if not better then
+        return
+    end
+    local size = self:GetQuestRowIconSize(tooltip)
+    local icon = NS.IconThemes and NS.IconThemes:GetInline("upgrade", size)
+    icon = icon and (icon .. " ") or format(BETTER_ARROW, size, size)
+    local name = C_Item.GetItemNameByID(better.itemID) or (better.link and better.link:match("|h%[(.-)%]|h")) or
+        tostring(better.itemID)
+    local quality = C_Item.GetItemQualityByID and C_Item.GetItemQualityByID(better.itemID)
+    local r, g, b = 1, 1, 1
+    if quality then
+        r, g, b = C_Item.GetItemQualityColor(quality)
+    end
+    tooltip:AddDoubleLine(icon .. (better.stored and L["Better in your bank"] or L["Better in your bags"]), name,
+        1, 1, 1, r, g, b)
 end
 
 -- An item the player has a rule for (the Items page, CaerdonItemRules): one row that shows

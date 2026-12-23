@@ -46,6 +46,13 @@ T.SightingCases = {
         fits = function(facts) return facts.hasLoot and facts.lockedLine end,
     },
     {
+        -- Only recorded: what else the item is to the toon (a quest's, one to sell) keeps its icon.
+        id = "lockedEmpty",
+        rule = "an item without loot whose bag tooltip says Locked is locked, where it has no other icon",
+        slotState = true,
+        fits = function(facts) return not facts.hasLoot and facts.lockedLine end,
+    },
+    {
         id = "readable",
         rule = "a readable item is readable, unless it has the quest icon or starts a quest",
         slotState = true,
@@ -254,9 +261,10 @@ local function ReadSlot(bag, slot)
         facts.refundable = not (purchase.itemCount == 0 and purchase.money == 0 and purchase.currencyCount == 0)
     end
 
-    if facts.hasLoot then
-        -- Locked or not is a line of the slot's own tooltip; nothing else says it.
-        local tooltip = ReadTooltip(C_TooltipInfo.GetBagItem(bag, slot))
+    -- Locked or not is a line of the slot's own tooltip; nothing else says it. A practice lock
+    -- has the line and no loot.
+    local tooltip = ReadTooltip(C_TooltipInfo.GetBagItem(bag, slot))
+    if facts.hasLoot or tooltip.lockedLine then
         facts.lockedLine, facts.openableLine = tooltip.lockedLine, tooltip.openableLine
         facts.tooltipNotReady = tooltip.notReady and true or nil
     end

@@ -103,6 +103,7 @@ local SPARE_RULES = {
     gear = { status = "sellable", text = L["Not an upgrade"] },
     toy = { status = "sellable", text = L["Toy you already have"] },
     junk = { status = "sellable", text = L["Does nothing when worn"] },
+    pickedLock = { status = "sellable", text = L["Already picked"] },
     questDone = { status = "sellable", text = L["Its quests are done"] },
     bag = { status = "sellable", text = L["No bigger than your bags"] },
     otherClass = { status = "sellable", text = L["For another class"] },
@@ -173,6 +174,26 @@ local function IsBagSlotLocked(bag, slot)
         end
     end
     return false
+end
+
+-- Locks that are there to be picked and hold nothing: picked, there is nothing left to do with
+-- one. By item ID, and not "a lock with no loot": a lockbox wrongly taken for one would be
+-- sold with what is in it.
+local PRACTICE_LOCKS = {
+    [6712] = true, -- Practice Lock (Engineering)
+}
+
+-- Whether this is the copy of such a lock in a bag slot and it has been picked. Not while the
+-- slot's tooltip cannot be read.
+local function IsPickedPracticeLock(item)
+    if not PRACTICE_LOCKS[item:GetItemID() or 0] then
+        return false
+    end
+    local itemLocation = item:GetItemLocation()
+    if not (itemLocation and itemLocation:IsBagAndSlot()) then
+        return false
+    end
+    return IsBagSlotLocked(itemLocation:GetBagAndSlot()) == false
 end
 
 -- The skill's name and the rank of a requirement line, "Requires Cooking (125)": the line
@@ -345,6 +366,7 @@ local function ResetTooltipData(embeddedLink)
     t.isRetrieving = false
     t.isKnownSpell = false
     t.isLocked = false
+    t.hasLockLine = false
     t.isOpenable = false
     t.supercedingSpellNotKnown = false
     t.foundRedRequirements = false
@@ -1185,6 +1207,10 @@ function CaerdonItemMixin:GetTooltipData(data)
         if leftUnmet or rightUnmet then
             tooltipData.foundRedRequirements = true
         end
+        -- The lock's line, whatever its type (an ErrorLine for a toon that cannot pick it).
+        if lineText == LOCKED then
+            tooltipData.hasLockLine = true
+        end
         -- Since 12.0 the "Use:" / "Equip:" / "Use: Teaches you" lines carry their own
         -- types instead of None, so they must be included here or the text checks
         -- below (equip effects, re-learn, reputation, customization unlocks) never run.
@@ -1750,6 +1776,15 @@ function CaerdonItemMixin:GetWeaponSkillInfo()
         return CaerdonWeaponSkills:GetItemInfo(itemID, self:GetItemLink(), itemLocation:GetBagAndSlot())
     end
     return CaerdonWeaponSkills:GetItemInfo(itemID, self:GetItemLink())
+end
+
+-- An upgrade in the bags or the bank, where only the best keeps its arrow (Icon.BestUpgradeOnly):
+-- whether this copy lost its arrow to a better piece, and which pieces keep theirs. nil with
+-- the setting off, for a copy in no slot of the bags or the bank, and for one that is no
+-- ranked upgrade. See CaerdonBestUpgrades:GetCopyInfo for the fields. The drawing goes by
+-- CaerdonBestUpgrades:IsOutdone, from the verdict it already has.
+function CaerdonItemMixin:GetBestUpgradeInfo()
+    return CaerdonBestUpgrades:GetCopyInfo(self)
 end
 
 -- An ingredient of a recipe, as recorded when the profession windows were open: this toon's
@@ -2877,6 +2912,9 @@ function CaerdonItemMixin:GetBindingStatus(tooltipData)
         isBindOnPickup = isBindOnPickup,
         unusableItem = unusableItem,
         isLocked = isLocked,
+        -- The item is one with a lock: its link's tooltip says "Locked", in a line of any type.
+        -- Whether a copy still is locked is its slot's to say (GetCopyStatus).
+        hasLockLine = (tooltipData and tooltipData.hasLockLine) or false,
         skillTooLow = skillTooLow,
         -- Red race / class requirement line: this toon can never use the item.
         raceClassRestricted = raceClassRestricted,
@@ -2964,6 +3002,9 @@ local function GetCopySpellFacts(itemLink)
     return facts
 end
 
+-- What a lock with nothing behind it replaces (GetCopyStatus).
+local LOCK_REPLACES = { [""] = true, collected = true, oldexpansion = true }
+
 -- The part of the status that belongs to one copy of an item in its bag slot: something to
 -- open, locked, readable, refundable, or a stack that can be combined. GetCaerdonStatus keeps
 -- its verdict per link, and none of this follows from the link, so it is added here, after the
@@ -2977,6 +3018,10 @@ end
 -- its small mark. The readable icon is back once every quest known for the item is behind the
 -- toon. An item that starts a quest (verdictMark "quest": the star or the grey gear with the
 -- quest icon as its small mark) keeps that the same way, and its one small mark is the quest's.
+--
+-- A lock with nothing behind it (a rogue's practice lock: no loot by the client's word) is
+-- locked until it is picked, but only where the item would show nothing else to act on: there
+-- is nothing in it to lose, so a quest that takes it, a sale or a mail says more.
 function CaerdonItemMixin:GetCopyStatus(mogStatus, bindingResult, verdictMark)
     if not self:HasItemLocationBankOrBags() then
         return mogStatus
@@ -3013,6 +3058,9 @@ function CaerdonItemMixin:GetCopyStatus(mogStatus, bindingResult, verdictMark)
         else
             mogStatus = "openable"
         end
+    elseif bindingResult and bindingResult.hasLockLine and LOCK_REPLACES[mogStatus or ""] and
+        IsBagSlotLocked(containerID, containerSlot) then
+        mogStatus = "locked"
     elseif readable then
         if mogStatus == "quest" then
             copyMark = "readable"
@@ -3197,6 +3245,11 @@ local function StatusCacheKey(item, itemLink)
         if keepPart then
             key = key .. keepPart
         end
+    end
+    -- A practice lock that has been picked is one to sell, and one still locked is not: the
+    -- link is the same.
+    if IsPickedPracticeLock(item) then
+        key = key .. "|u"
     end
     -- A Waylaid Crate, and what the toon's crates take, where a copy that lies in no slot of
     -- the toon's is judged another way than one that does (CaerdonCrates.lua).
@@ -3965,6 +4018,14 @@ function CaerdonItemMixin:GetCaerdonStatus(feature, locationInfo)
         mogStatus = Spare("sellable", "junk", mogStatus)
     end
 
+    -- A practice lock that has been picked. What the item's quests take of it keeps the quest
+    -- icon below (a Craftsman's Writ asks for one).
+    local isPickedLock = IsPickedPracticeLock(self)
+    if isPickedLock and (mogStatus == nil or mogStatus == "" or mogStatus == "oldexpansion") and
+        itemSellPrice and itemSellPrice > 0 then
+        mogStatus = Spare("sellable", "pickedLock", mogStatus)
+    end
+
     -- A quest's item whose quests are all behind the toon, and that does nothing else.
     if questsOver and (mogStatus == nil or mogStatus == "" or mogStatus == "oldexpansion") and
         self:IsSpentQuestItem(bindingResult) then
@@ -4166,7 +4227,8 @@ function CaerdonItemMixin:GetCaerdonStatus(feature, locationInfo)
             not (classReagentInfo and classReagentInfo.keptByClass) and
             self:GetProfessionToolInfo() == nil and not self:IsIngredientKeptFromAuction()
         -- A consumable is left as it came where the player wants no auction icon on those.
-        if (isSellable or isPlainTradeGood) and not self:IsConsumableKeptFromAuction() then
+        -- Nor is a picked practice lock: the auction house's price is for one still to pick.
+        if (isSellable or isPlainTradeGood) and not isPickedLock and not self:IsConsumableKeptFromAuction() then
             local auctionInfo = self:GetAuctionValueInfo()
             if auctionInfo and auctionInfo.shouldAuction then
                 -- "auction" still draws as sellable where the auction icon is off;
