@@ -308,6 +308,9 @@ function CaerdonWardrobeConfigMixin:OnEvent(event, ...)
         if CaerdonWardrobeConfig.Icon.WeaponToTrain == nil then
             CaerdonWardrobeConfig.Icon.WeaponToTrain = NS:GetDefaultConfig().Icon.WeaponToTrain
         end
+        if CaerdonWardrobeConfig.Icon.WeaponTrainMargin == nil then
+            CaerdonWardrobeConfig.Icon.WeaponTrainMargin = NS:GetDefaultConfig().Icon.WeaponTrainMargin
+        end
         if CaerdonWardrobeConfig.Icon.ShowOutdatedFood == nil then
             CaerdonWardrobeConfig.Icon.ShowOutdatedFood = NS:GetDefaultConfig().Icon.ShowOutdatedFood
         end
@@ -369,6 +372,9 @@ function CaerdonWardrobeConfigMixin:OnEvent(event, ...)
         end
         if CaerdonWardrobeConfig.Tooltip.ShowWeaponToTrain == nil then
             CaerdonWardrobeConfig.Tooltip.ShowWeaponToTrain = NS:GetDefaultConfig().Tooltip.ShowWeaponToTrain
+        end
+        if CaerdonWardrobeConfig.Tooltip.ShowBetterUpgrade == nil then
+            CaerdonWardrobeConfig.Tooltip.ShowBetterUpgrade = NS:GetDefaultConfig().Tooltip.ShowBetterUpgrade
         end
         if CaerdonWardrobeConfig.Tooltip.ShowToonsWithCopy == nil then
             CaerdonWardrobeConfig.Tooltip.ShowToonsWithCopy = NS:GetDefaultConfig().Tooltip.ShowToonsWithCopy
@@ -478,6 +484,9 @@ function CaerdonWardrobeConfigMixin:OnEvent(event, ...)
         if CaerdonWardrobeConfig.Icon.ItemLevelOverPawn == nil then
             CaerdonWardrobeConfig.Icon.ItemLevelOverPawn = NS:GetDefaultConfig().Icon.ItemLevelOverPawn
         end
+        if CaerdonWardrobeConfig.Icon.BestUpgradeOnly == nil then
+            CaerdonWardrobeConfig.Icon.BestUpgradeOnly = NS:GetDefaultConfig().Icon.BestUpgradeOnly
+        end
         NS:LoadCharacterConfig()
 
         CaerdonWardrobe:RefreshItems("settings", "the saved settings were loaded")
@@ -492,6 +501,8 @@ end
 --   Icon.OtherSets: gear set ID = false, the same for a set tied to a scale that no spec owns.
 --   Icon.GearSetScales: gear set ID = the Pawn scale the set is scored on.
 --   Icon.PvpSets: gear set ID = true for a set that is scored at PVP levels.
+--   Icon.TrainWeaponSkills: weapon skill ID = false for a skill the player does not want
+--   trained on this toon (CaerdonWeaponSkills.lua). Nothing there: every skill.
 -- The table has no defaults, no version and no migrations: it is made by the first choice on a
 -- page, and a reader takes a missing table or key as "never chosen".
 function NS:LoadCharacterConfig()
@@ -659,6 +670,10 @@ function NS:GetDefaultConfig()
             -- (CaerdonWeaponSkills.lua): "mark" keeps it with the mark for it, "keep" with no
             -- icon, "sell" leaves it to the other rules.
             WeaponToTrain = "mark",
+            -- How many points short of its cap a weapon skill's training stops ("0", "1", "2",
+            -- "3", "5", "10": a dropdown's values are text). Which skills a toon trains is the
+            -- toon's (CaerdonWardrobeCharacterConfig.Icon.TrainWeaponSkills).
+            WeaponTrainMargin = "0",
             ShowOutdatedFood = true,
             -- The sell icon on a healing or mana potion once enough better ones of its kind
             -- are carried (CaerdonFoodDrink.lua).
@@ -712,6 +727,10 @@ function NS:GetDefaultConfig()
             -- has no verdict, and (the second) even where Pawn's scores prefer the worn piece.
             ShowItemLevelUpgrades = true,
             ItemLevelOverPawn = false,
+            -- Of the upgrades for one slot in the bags and the bank, only the best keeps its
+            -- arrow (CaerdonBestUpgrades.lua). Off by default: the arrow has always been on
+            -- every upgrade.
+            BestUpgradeOnly = false,
         },
 
         Binding = {
@@ -792,6 +811,9 @@ function NS:GetDefaultConfig()
             -- The row under a weapon kept to train its weapon skill with: the skill and its
             -- rank against its cap.
             ShowWeaponToTrain = true,
+            -- The row under an upgrade that lost its arrow to a better piece
+            -- (Icon.BestUpgradeOnly): which piece, and where it is.
+            ShowBetterUpgrade = true,
             -- Among the rows that name toons (ShowRecipeLearners), those of the toons that already
             -- have a copy. Off: they only say why an item has no mail icon.
             ShowToonsWithCopy = false,

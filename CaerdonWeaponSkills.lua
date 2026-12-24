@@ -5,7 +5,8 @@
 -- whether it is the one to train with (the equipment branch of GetCaerdonStatus marks it,
 -- where it would be sold or would have no icon):
 --
---   the toon has the weapon's skill, and its rank is below its cap;
+--   the toon has the weapon's skill, the player wants it trained on this toon, and its rank is
+--   below where training stops (the cap, or as many points short of it as the player chose);
 --   no weapon of that skill is worn (the worn one is what is trained with);
 --   the toon is of the weapon's level;
 --   and of the weapons of that skill in the bags and the bank it is the best, by item level.
@@ -85,6 +86,39 @@ function CaerdonWeaponSkills:GetSetting()
     return Setting()
 end
 
+-- How many points short of its cap a skill's training stops (Icon.WeaponTrainMargin, a
+-- dropdown's text: "0", "1", ...). The last points come slowest, and come by themselves with a
+-- weapon the toon wears for its own sake, so a player may leave them to that. Points, not a
+-- rank: the cap is five a level, and "295" would mean nothing below level 59.
+local MAX_MARGIN = 20
+local function Margin()
+    local iconConfig = CaerdonWardrobeConfig and CaerdonWardrobeConfig.Icon
+    local margin = tonumber(iconConfig and iconConfig.WeaponTrainMargin)
+    if not margin or margin < 0 then
+        return 0
+    end
+    return math.min(math.floor(margin), MAX_MARGIN)
+end
+
+function CaerdonWeaponSkills:GetMargin()
+    return Margin()
+end
+
+-- Whether the player wants this skill trained on this toon (the Icons page's list, kept with
+-- the toon: CaerdonWardrobeCharacterConfig.Icon.TrainWeaponSkills, skill ID = false for one
+-- not wanted). Nothing there: every skill is, so a skill learned later is wanted from the
+-- start. Per toon, as only this toon's bags are judged by it: a hunter who never throws, an
+-- alt that trains nothing.
+local function IsWanted(skillID)
+    local icon = type(CaerdonWardrobeCharacterConfig) == "table" and CaerdonWardrobeCharacterConfig.Icon
+    local chosen = type(icon) == "table" and icon.TrainWeaponSkills
+    return not (type(chosen) == "table" and chosen[skillID] == false)
+end
+
+function CaerdonWeaponSkills:IsWanted(skillID)
+    return IsWanted(skillID)
+end
+
 local function SkillInfoByID()
     local skillInfo = C_SkillInfo
     return skillInfo and skillInfo.GetSkillLineInfoByID or nil
@@ -139,12 +173,13 @@ local function SkillOf(item)
 end
 
 -- The toon's skill as the client has it: { skillID, name, rank, maxRank, modifier, learned,
--- short }. learned: the client answers for it with a cap above none. short: its rank is
--- below that cap. What the client answers for a skill the toon has not is not on record, so
--- the answer is kept as it came (raw) for the export.
+-- stopAt, short, wanted }. learned: the client answers for it with a cap above none. stopAt:
+-- the rank its training stops at (the cap less the player's margin). short: its rank is below
+-- that. wanted: the player wants it trained on this toon. What the client answers for a skill
+-- the toon has not is not on record, so the answer is kept as it came (raw) for the export.
 local function ReadSkill(skillID)
     local byID = SkillInfoByID()
-    local skill = { skillID = skillID, learned = false, short = false }
+    local skill = { skillID = skillID, learned = false, short = false, wanted = IsWanted(skillID) }
     if not byID then
         return skill
     end
@@ -158,7 +193,10 @@ local function ReadSkill(skillID)
     skill.maxRank = type(info.maxRank) == "number" and info.maxRank or nil
     skill.modifier = type(info.modifier) == "number" and info.modifier or nil
     skill.learned = skill.rank ~= nil and skill.maxRank ~= nil and skill.maxRank > 0
-    skill.short = skill.learned and skill.rank < skill.maxRank
+    if skill.learned then
+        skill.stopAt = skill.maxRank - Margin()
+        skill.short = skill.rank < skill.stopAt
+    end
     return skill
 end
 
@@ -338,11 +376,11 @@ local function BuildContext()
             best = nil
         end
         skill.best = best
-        if best and skill.short and not skill.worn then
+        if best and skill.wanted and skill.short and not skill.worn then
             ctx.kept[SlotKey(best.bag, best.slot)] = best
         end
         parts[#parts + 1] = string.format("%d:%s:%s:%s", skillID,
-            not skill.learned and "none" or skill.short and "short" or "cap",
+            not skill.learned and "none" or not skill.wanted and "unwanted" or skill.short and "short" or "stop",
             skill.worn and "worn" or "-",
             best and string.format("%d.%d:%d:%d", best.bag, best.slot, best.itemID, best.level) or "-")
     end
@@ -364,7 +402,9 @@ end
 -- The verdict for one weapon; nil for anything that trains no weapon skill, and on a client
 -- without weapon skills. bag, slot: where the copy lies, for one in a slot.
 --   skillID, skillName, rank, maxRank, modifier: the skill, as the client has it
---   learned, short: the toon has it; its rank is below its cap
+--   learned, short: the toon has it; its rank is below where training stops
+--   stopAt, margin: that rank; how many points short of the cap it is
+--   wanted: the player wants the skill trained on this toon
 --   worn: a weapon of the skill is worn
 --   usable: the toon is of the weapon's level
 --   level: its item level
@@ -391,6 +431,7 @@ function CaerdonWeaponSkills:GetItemInfo(itemID, itemLink, bag, slot)
     local info = {
         skillID = skillID, skillName = skill.name, rank = skill.rank, maxRank = skill.maxRank,
         modifier = skill.modifier, learned = skill.learned, short = skill.short, worn = skill.worn,
+        stopAt = skill.stopAt, margin = Margin(), wanted = skill.wanted,
         level = level, minLevel = minLevel, usable = minLevel <= (UnitLevel("player") or 1),
         best = skill.best, weapons = skill.weapons, raw = skill.raw,
         inSlot = bag ~= nil and slot ~= nil,
@@ -401,13 +442,19 @@ function CaerdonWeaponSkills:GetItemInfo(itemID, itemLink, bag, slot)
         info.reason = "the toon has not this skill"
         return info
     end
-    -- From here on the verdict follows from the skill's rank against its cap, so the refresh
-    -- watcher reads that for this skill (AddSkillReading).
+    if not skill.wanted then
+        info.reason = "the player does not want this skill trained on this toon"
+        return info
+    end
+    -- From here on the verdict follows from the skill's rank against where its training stops,
+    -- so the refresh watcher reads that for this skill (AddSkillReading).
     if not skill.worn then
         skillsRead[skillID] = true
     end
     if not skill.short then
-        info.reason = "the skill is at its cap"
+        info.reason = info.margin > 0 and
+            string.format("the skill is %d or less short of its cap, where the player stops training it", info.margin) or
+            "the skill is at its cap"
     elseif skill.worn then
         info.reason = "a weapon of this skill is worn, and that is the one it is trained with"
     elseif not info.usable then
@@ -442,19 +489,40 @@ function CaerdonWeaponSkills:KeyPart(itemID, bag, slot)
 end
 
 -- For the refresh watcher (CaerdonRefresh.lua, the skills watch): whether each skill a
--- verdict was made from is below its cap. Not its rank: a weapon skill gains a point with
--- every few swings, and only reaching the cap changes a verdict. A level gained raises the
--- cap, which is a change here too.
+-- verdict was made from is below where its training stops. Not its rank: a weapon skill gains
+-- a point with every few swings, and only reaching that point changes a verdict. A level
+-- gained raises the cap, which is a change here too. A skill the player does not want trained
+-- is no part of it. (A change of the margin on the settings page refreshes by itself, and the
+-- next skill event finds the reading changed with it: one refresh more, once.)
 function CaerdonWeaponSkills:AddSkillReading(reading)
     if Setting() == "sell" or not SkillInfoByID() then
         return
     end
     for skillID in pairs(skillsRead) do
         local skill = ReadSkill(skillID)
-        if skill.learned then
-            reading["weapon skill " .. tostring(skillID)] = skill.short and "below its cap" or "at its cap"
+        if skill.learned and skill.wanted then
+            reading["weapon skill " .. tostring(skillID)] = skill.short and "below where training stops" or
+                "where training stops"
         end
     end
+end
+
+-- For the Icons page: the weapon skills the toon has, in the order of their names, each
+-- { skillID, name, rank, maxRank, wanted }. nil on a client without weapon skills to train.
+function CaerdonWeaponSkills:GetSkills()
+    if not self:IsAvailable() then
+        return nil
+    end
+    local skills = {}
+    for _, skillID in ipairs(SKILL_IDS) do
+        local skill = ReadSkill(skillID)
+        if skill.learned then
+            skills[#skills + 1] = { skillID = skillID, name = tostring(skill.name or skillID), rank = skill.rank,
+                maxRank = skill.maxRank, wanted = skill.wanted }
+        end
+    end
+    table.sort(skills, function(left, right) return left.name < right.name end)
+    return skills
 end
 
 -- For the Debug Frame export: every weapon skill as the client has it, the ones worn, the
@@ -466,7 +534,7 @@ function CaerdonWeaponSkills:GetDebugState()
     if not ctx.available then
         return nil
     end
-    local state = { setting = Setting(), skills = {}, read = {} }
+    local state = { setting = Setting(), margin = Margin(), skills = {}, read = {} }
     state.bank = ctx.bank == "now" and "read now (its containers answer)" or
         ctx.bank == "remembered" and string.format(
             "as written down while it was open (%s), less what the client no longer counts there",
@@ -480,7 +548,10 @@ function CaerdonWeaponSkills:GetDebugState()
         else
             text = string.format("skill %d %s: rank %s of %s (modifier %s)%s%s", skillID, tostring(skill.name),
                 tostring(skill.rank), tostring(skill.maxRank), tostring(skill.modifier),
-                not skill.learned and "; not one the toon has" or skill.short and "; below its cap" or "; at its cap",
+                not skill.learned and "; not one the toon has" or
+                    not skill.wanted and "; not to be trained on this toon, by the player's choice" or
+                    string.format("; training stops at %s, %s", tostring(skill.stopAt),
+                        skill.short and "below that" or "reached"),
                 skill.worn and "; a weapon of it is worn" or "")
         end
         local weapons = {}

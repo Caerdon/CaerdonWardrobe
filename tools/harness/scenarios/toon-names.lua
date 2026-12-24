@@ -104,6 +104,8 @@ return function(H, S)
             CaerdonRefreshData = { [SERVER] = { Zzyxa = { standings = { [72] = 4, [47] = 5 }, chosenGearSet = 3 },
                 Zzalt = { standings = { [47] = 5 }, values = { [47] = 100 }, level = 20 } } },
             CaerdonLearnerData = { [SERVER] = { Zzyxa = { answers = { [RECIPE] = "known" }, spells = {} }, Zzalt = { answers = {}, spells = {} } } },
+            CaerdonClassReagentData = { [SERVER] = { Zzyxa = { class = "HUNTER", spells = {}, trainer = {} },
+                Zzalt = { class = "SHAMAN", spells = { [131] = { name = "Water Breathing", reagents = "Shiny Fish Scales" } }, trainer = {} } } },
             CaerdonLedgerData = { [SERVER] = { Zzyxa = { bags = { [RECIPE] = 1 } }, Zzalt = { bags = {} } } },
             CaerdonToonData = { [SERVER] = { Zzyxa = { keeps = { Tailoring = "known" } } } },
         }
@@ -116,7 +118,7 @@ return function(H, S)
             Check(type(records) == "table" and type(records[FULL]) == "table" and records.Zzyxa == nil,
                 "two names: " .. name .. " has the toon's record under both names and none under the first")
         end
-        Equal(#env.CaerdonAPI:GetToonTables(), 6, "two names: which is every table filed by realm and toon")
+        Equal(#env.CaerdonAPI:GetToonTables(), 7, "two names: which is every table filed by realm and toon")
         local mine = env.CaerdonRecipeData[SERVER][FULL]
         Check(mine.knownRecipes.Bolt == 7 and mine.recipes.Tailoring.recipes[5001] ~= nil and mine.scannedProfessions.Tailoring == true,
             "two names: the recorded recipes came along, with nothing recorded again")
@@ -124,7 +126,7 @@ return function(H, S)
         Equal(env.CaerdonLearnerData[SERVER][FULL].answers[RECIPE], "known", "two names: and what the toon said it can learn")
         Equal(env.CaerdonToons:GetOwnProfessionChoice("Tailoring"), "known", "two names: and what the player chose for its profession")
         local taken = env.CaerdonAPI:GetToonTakeOver()
-        Check(taken ~= nil and taken.from == "Zzyxa" and taken.tables == 6, "two names: the export has what was taken over: " ..
+        Check(taken ~= nil and taken.from == "Zzyxa" and taken.tables == 7, "two names: the export has what was taken over: " ..
             tostring(taken and taken.tables))
         -- The other toon is under the name it was filed under, until it is played.
         Check(env.CaerdonRecipeData[SERVER].Zzalt ~= nil, "two names: another toon's record stays under its first name")

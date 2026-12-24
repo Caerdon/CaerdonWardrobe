@@ -43,7 +43,9 @@
 --
 -- Where the player switched it on, the piles are mailed as the mailbox opens, with no click
 -- (author decisions): what a click on "Send all" would send, by the first list of the visit
--- that waits for no verdict, once a visit, and only to a toon the game itself lists among
+-- that waits for no verdict, once a visit, of the piles that lay in the bags as the mailbox
+-- opened (one taken out of the inbox is listed and waits for a click), and only to a toon
+-- the game itself lists among
 -- the account's characters: a toon mailed by its record waits for its button. A toon such a
 -- mail failed for gets no automatic mail again while the game runs. And only where the
 -- postage of all of it is a small share of what the toon carries (AUTO_SHARE): a toon with
@@ -63,6 +65,7 @@ local RETRY_EVERY = 0.5    -- seconds between two looks while verdicts are waite
 local PICKUP_TIMEOUT = 1   -- seconds a pile may take to be on the pointer
 local ATTACH_TIMEOUT = 2   -- seconds a pile may take to be in the unsent mail
 local SEND_TIMEOUT = 8     -- seconds the game may take to say what came of a mail
+local BUSY_TIMEOUT = 10    -- seconds a mail waits for a mail command of the game's under way
 local ERROR_GRACE = 1.5    -- seconds after the game said something during a send with no word of the mail
 local CONFIRM_TIMEOUT = 60 -- seconds the game's question about a recipient is waited on
 local CLEAR_TIMEOUT = 2    -- seconds the unsent mail may take to be empty again
@@ -134,6 +137,14 @@ local autoFailed = {}
 -- This visit's automatic mailing did not begin for its postage: { piles, postage, money }.
 -- Gone once mails are begun by a click, and with the mailbox.
 local held = nil
+-- The piles the carried bags held as this visit's mailbox opened: [slot key] = { itemID,
+-- count, link }. An automatic mailing takes only these: what reaches the bags during the
+-- visit (out of the inbox) waits for a click.
+local opening = {}
+-- What came of the automatic mailing of the last few mailboxes, for the export (see
+-- NoteAutomatic); `autoRecord` is this visit's.
+local autoRecords = {}
+local autoRecord = nil
 -- For the export.
 local history = { builds = 0, runs = 0, mails = 0, piles = 0, postage = 0, failed = 0, skipped = 0, automatic = 0,
     held = 0 }
@@ -146,6 +157,43 @@ local function Note(what)
     if #heard > 16 then
         table.remove(heard, 1)
     end
+end
+
+-- Each mailing's steps and what the game said of mail meanwhile, for the export: the last few
+-- mailings, whichever mailbox they were at. A mailing that ends with no word from the game
+-- (a timeout) says nothing of why by its end alone. { began, visit, sinceOpen, automatic,
+-- reason, steps = { { at, what, count, lastAt } }, dropped }; a step the same as the one
+-- before it is counted on that one.
+local MAX_TRACES, MAX_STEPS = 4, 60
+local traces = {}
+
+local function Step(what, ...)
+    local trace = run and run.trace
+    if not trace then
+        return
+    end
+    if select("#", ...) > 0 then
+        what = string.format(what, ...)
+    end
+    local now = GetTime()
+    local steps = trace.steps
+    local last = steps[#steps]
+    if last and last.what == what then
+        last.count, last.lastAt = last.count + 1, now
+    elseif #steps >= MAX_STEPS then
+        trace.dropped = trace.dropped + 1
+    else
+        steps[#steps + 1] = { at = now, what = what, count = 1, lastAt = now }
+    end
+end
+
+-- Whether the game has a mail command of the toon's under way (C_Mail.IsCommandPending; the
+-- game's own "open all" waits for it to be done before the next one), as words.
+local function PendingText()
+    if not (C_Mail and C_Mail.IsCommandPending) then
+        return "the game cannot be asked for a mail command under way"
+    end
+    return C_Mail.IsCommandPending() and "a mail command under way" or "no mail command under way"
 end
 
 -- Whether the game itself has the toon at a mailbox: true or false, nil where it cannot be
@@ -342,15 +390,16 @@ local function ResolveRecipient(toon)
     return nil, "unseen"
 end
 
--- The same, kept for the visit once a name was found: a toon that has none is asked about
--- again with every list.
+-- The same, kept for the visit once the game's list had the name: a toon that has none, or
+-- only the name of its records, is asked about again with every list, since the game's list
+-- may have it a moment later.
 local function Recipient(toon)
     local found = recipients[toon]
     if found then
         return found.name, found.how
     end
     local name, how = ResolveRecipient(toon)
-    if name then
+    if name and how == "client" then
         recipients[toon] = { name = name, how = how }
     end
     return name, how
@@ -705,6 +754,8 @@ local MailboxClosed
 
 local function Finish(reason, row)
     driver:UnregisterEvent("UI_ERROR_MESSAGE")
+    Step("ended: %s%s", reason, AnyAttached() and "; piles left in the unsent mail" or "")
+    run.trace.reason = reason
     lastResult = { reason = reason, sent = run.sent, mails = run.mails, skipped = run.skipped, postage = run.postage,
         asked = run.total, failed = run.failed, name = row and row.name or nil, text = run.endText,
         skippedText = run.skippedText, leftAttached = AnyAttached(), automatic = run.automatic == true }
@@ -720,6 +771,7 @@ end
 
 -- Takes this code's piles back out of the unsent mail, and waits for it to be empty.
 local function Clear(now)
+    Step("this code's piles taken back out of the unsent mail")
     for _, row in ipairs(run.attached) do
         if row.mailSlot and HasSendMailItem(row.mailSlot) then
             ClickSendMailItemButton(row.mailSlot, true)
@@ -741,6 +793,7 @@ end
 
 -- A pile that is not sent after all: it changed, its verdict did, or the game did not take it.
 local function Skip(row, text)
+    Step("%s x%d left out%s", tostring(row.name), row.count or 1, text and (": " .. text) or "")
     row.done = true
     run.skipped = run.skipped + 1
     history.skipped = history.skipped + 1
@@ -752,6 +805,7 @@ end
 -- The mail to the toon whose turn it is did not go: no more is sent to it during this visit.
 local function ToonFailed(reason, text, now)
     local group = run.queue[run.at]
+    Step("the mail to %s did not go: %s%s", group.toon, reason, text and (" (" .. text .. ")") or "")
     local entry = { reason = reason, text = text }
     stopped[group.toon] = entry
     if run.automatic then
@@ -768,6 +822,7 @@ end
 -- The mail went: its piles are sent.
 local function MailSent()
     local group = run.queue[run.at]
+    Step("the mail to %s went", group.toon)
     local went = sent[group.toon]
     if not went then
         went = { recipient = group.recipient, rows = {} }
@@ -818,6 +873,7 @@ local function SendOn(now)
             return ToonFailed("cancelled", nil, now)
         elseif run.confirm then
             -- The game asks whether to send to this recipient: the mail is left alone.
+            Step("the game asks about the recipient: left alone")
             if now - run.confirm >= CONFIRM_TIMEOUT then
                 if run.automatic then
                     autoFailed[run.queue[run.at].toon] = "confirm"
@@ -830,6 +886,8 @@ local function SendOn(now)
             return ToonFailed("said", run.errorText, now)
         elseif now - run.sentAt >= SEND_TIMEOUT then
             -- No word at all: nothing more is sent before the player has looked.
+            Step("no word of the mail for %d s: %s; %s", SEND_TIMEOUT, PendingText(),
+                AnyAttached() and "piles still in the unsent mail" or "the unsent mail empty")
             local group = run.queue[run.at]
             stopped[group.toon] = { reason = "timeout" }
             if run.automatic then
@@ -839,6 +897,7 @@ local function SendOn(now)
             history.failed = history.failed + 1
             return End("timeout", nil, now)
         end
+        Step("waiting for word of the mail: %s", PendingText())
         return
     end
 
@@ -857,6 +916,7 @@ local function SendOn(now)
 
     if state == "pickup" then
         if CursorHasItem() then
+            Step("on the pointer: into mail slot %d", run.current.mailSlot)
             run.state, run.stepAt = "attach", now
             run.calling = true
             ClickSendMailItemButton(run.current.mailSlot)
@@ -871,6 +931,7 @@ local function SendOn(now)
     if state == "attach" then
         local row = run.current
         if HasSendMailItem(row.mailSlot) then
+            Step("in the unsent mail")
             run.attached[#run.attached + 1] = row
             run.state = "fill"
         elseif now - run.stepAt >= ATTACH_TIMEOUT then
@@ -902,6 +963,7 @@ local function SendOn(now)
         end
         -- A mail begins with the unsent mail empty: the one before may still be leaving it.
         if AnyAttached() then
+            Step("waiting for the unsent mail to be empty")
             run.beginAt = run.beginAt or now
             if now - run.beginAt >= CLEAR_TIMEOUT then
                 return Finish("attached")
@@ -921,6 +983,18 @@ local function SendOn(now)
             run.state = "begin"
             return
         end
+        -- The game takes one mail command at a time and drops a mail sent while another is
+        -- under way, with no word of it (the inbox a mailbox opens with, seen in the WoW
+        -- Forever client): the mail waits for it, as the game's own "open all" does.
+        if C_Mail and C_Mail.IsCommandPending and C_Mail.IsCommandPending() then
+            run.busySince = run.busySince or now
+            if now - run.busySince >= BUSY_TIMEOUT then
+                return End("busy", nil, now)
+            end
+            Step("waiting for the mail command under way")
+            return
+        end
+        run.busySince = nil
         local price = tonumber(GetSendMailPrice()) or 0
         if (tonumber(GetMoney()) or 0) < price then
             return End("money", nil, now)
@@ -928,6 +1002,7 @@ local function SendOn(now)
         run.price = price
         run.state, run.sentAt = "sending", now
         run.answer, run.errorAt, run.errorText, run.confirm = nil, nil, nil, nil
+        Step("SendMail to %s: %d piles, postage %dc; %s", tostring(group.recipient), #run.attached, price, PendingText())
         run.calling = true
         SendMail(group.recipient, Subject(run.attached), "")
         run.calling = nil
@@ -946,6 +1021,7 @@ local function SendOn(now)
     local item = LoadedItem(row.bag, row.slot)
     local info = item and item:GetMailInfo(CaerdonWardrobe:GetFeature("Bags"), { bag = row.bag, slot = row.slot })
     if not info or info.why == "waiting" then
+        Step("waiting for the verdict of %s x%d", tostring(row.name), row.count or 1)
         run.waitingSince = run.waitingSince or now
         if now - run.waitingSince >= VERDICT_TIMEOUT then
             group.index = group.index + 1
@@ -969,15 +1045,56 @@ local function SendOn(now)
     row.mailSlot = mailSlot
     run.current = row
     run.state, run.stepAt, run.errorText = "pickup", now, nil
+    Step("%s x%d picked up from bag %d slot %d, for mail slot %d", tostring(row.name), row.count or 1, row.bag, row.slot,
+        mailSlot)
     run.calling = true
     C_Container.PickupContainerItem(row.bag, row.slot)
     run.calling = nil
+end
+
+-- What the carried bags hold now, slot by slot.
+local function ReadCarried()
+    local piles = {}
+    for bag = 0, LastBag() do
+        for slot = 1, C_Container.GetContainerNumSlots(bag) or 0 do
+            local info = C_Container.GetContainerItemInfo(bag, slot)
+            if info and info.itemID then
+                piles[SlotKey(bag, slot)] = { itemID = info.itemID, count = tonumber(info.stackCount) or 1,
+                    link = info.hyperlink }
+            end
+        end
+    end
+    return piles
+end
+
+-- Whether a row's pile lay in its slot as the mailbox opened, as it does now: not one taken
+-- out of the inbox since, nor a pile that grew by one.
+local function LayAtOpening(row)
+    local was = opening[SlotKey(row.bag, row.slot)]
+    if not was or was.itemID ~= row.itemID or was.count ~= row.count then
+        return false
+    end
+    return type(was.link) ~= "string" or type(row.link) ~= "string" or was.link == row.link
 end
 
 -- Whether an automatic mailing takes a toon's piles: one the game lists among the account's
 -- characters, that no automatic mail failed for since the game began.
 local function AutomaticTakes(group)
     return group.sendable and #group.rows > 0 and group.how == "client" and not autoFailed[group.toon]
+end
+
+-- The piles of a toon that an automatic mailing takes: those that lay in the bags as the
+-- mailbox opened.
+local function AutomaticRows(group)
+    local rows = {}
+    if AutomaticTakes(group) then
+        for _, row in ipairs(group.rows) do
+            if LayAtOpening(row) then
+                rows[#rows + 1] = row
+            end
+        end
+    end
+    return rows
 end
 
 -- What mailing the piles an automatic mailing would take costs, and how many they are: the
@@ -989,11 +1106,57 @@ local function AutomaticPostage()
     end
     local piles = 0
     for _, group in ipairs(list.groups) do
-        if AutomaticTakes(group) then
-            piles = piles + #group.rows
-        end
+        piles = piles + #AutomaticRows(group)
     end
     return piles * math.max(tonumber(GetSendMailPrice()) or 0, POSTAGE_FLOOR), piles
+end
+
+-- What came of this visit's automatic mailing, for the export: when, how (`outcome`: began,
+-- held, late, or why Send did not begin), and the list it went by, toon by toon (how the
+-- name was come by, how many piles it had and how many the mailing took; `arrived`, the
+-- piles left to a click for reaching the bags after the mailbox opened). `later` is the
+-- first list after it with piles it would have taken and had not seen, which says that
+-- verdicts or names came after it had looked.
+local function NoteAutomatic(now, outcome)
+    local record = { visit = visit, at = now - visitAt, outcome = outcome, waiting = list.waiting,
+        rows = #list.rows, taken = 0, arrived = 0, groups = {}, seen = {} }
+    for _, group in ipairs(list.groups) do
+        local rows = AutomaticRows(group)
+        for _, row in ipairs(rows) do
+            record.seen[SlotKey(row.bag, row.slot)] = true
+        end
+        local taken = #rows
+        local arrived = AutomaticTakes(group) and #group.rows - taken or 0
+        record.taken, record.arrived = record.taken + taken, record.arrived + arrived
+        record.groups[#record.groups + 1] = { toon = group.toon, how = group.how, blocked = group.blocked,
+            stopped = group.stopped and group.stopped.reason or nil, failed = autoFailed[group.toon],
+            rows = #group.rows, taken = taken, arrived = arrived }
+    end
+    autoRecord = record
+    autoRecords[#autoRecords + 1] = record
+    if #autoRecords > 6 then
+        table.remove(autoRecords, 1)
+    end
+end
+
+-- Whether a list made after this visit's automatic mailing has piles it would have taken
+-- that it had not seen.
+local function WatchAfterAutomatic(now)
+    local record = autoRecord
+    if not record or record.visit ~= visit or record.later then
+        return
+    end
+    local piles = 0
+    for _, group in ipairs(list.groups) do
+        for _, row in ipairs(AutomaticRows(group)) do
+            if not record.seen[SlotKey(row.bag, row.slot)] then
+                piles = piles + 1
+            end
+        end
+    end
+    if piles > 0 then
+        record.later = { at = now - visitAt, piles = piles }
+    end
 end
 
 -- The automatic mailing of this visit: by the first list that waits for no verdict, once. A
@@ -1006,6 +1169,7 @@ local function TryAutomatic(now)
     elseif now - visitAt >= AUTO_WAIT then
         -- Too long after the mailbox opened to be what the player expects of opening it.
         autoVisit = visit
+        NoteAutomatic(now, "late")
         return
     elseif list.waiting > 0 then
         return
@@ -1016,11 +1180,16 @@ local function TryAutomatic(now)
     if piles > 0 and postage > money * AUTO_SHARE then
         held = { piles = piles, postage = postage, money = money, share = AUTO_SHARE }
         history.held = history.held + 1
+        NoteAutomatic(now, "held")
         Tell()
         return
     end
-    if CaerdonMailList:Send(nil, true) then
+    NoteAutomatic(now, "began")
+    local began, why = CaerdonMailList:Send(nil, true)
+    if began then
         history.automatic = history.automatic + 1
+    else
+        autoRecord.outcome = why
     end
 end
 
@@ -1033,6 +1202,9 @@ local function OnUpdate()
     if mailOpen and Wanted() and (dirty or (list.waiting > 0 and now >= nextLook)) then
         CaerdonMailList:BuildMailList()
         Tell()
+        if autoVisit == visit then
+            WatchAfterAutomatic(now)
+        end
         TryAutomatic(now)
     end
 end
@@ -1041,7 +1213,8 @@ end
 -- to. Returns whether it began, and why not: "sending", "noMailbox", "combat", "cursor",
 -- "attached" (the unsent mail holds something), "nothing". An automatic mailing goes only to
 -- the toons the game lists among the account's characters, and to none a mail of one failed
--- for since the game began.
+-- for since the game began, and takes only the piles that lay in the bags as the mailbox
+-- opened.
 function CaerdonMailList:Send(toon, automatic)
     if run then
         return false, "sending"
@@ -1059,21 +1232,33 @@ function CaerdonMailList:Send(toon, automatic)
     end
     local queue, total = {}, 0
     for _, group in ipairs(list.groups) do
-        if (toon == nil or group.toon == toon) and group.sendable and #group.rows > 0 and
-            (not automatic or AutomaticTakes(group)) then
+        if (toon == nil or group.toon == toon) and group.sendable and #group.rows > 0 then
             local rows = {}
-            for index, row in ipairs(group.rows) do
-                rows[index] = row
+            if automatic then
+                rows = AutomaticRows(group)
+            else
+                for index, row in ipairs(group.rows) do
+                    rows[index] = row
+                end
             end
-            queue[#queue + 1] = { toon = group.toon, recipient = group.recipient, rows = rows, index = 1 }
-            total = total + #rows
+            if #rows > 0 then
+                queue[#queue + 1] = { toon = group.toon, recipient = group.recipient, rows = rows, index = 1 }
+                total = total + #rows
+            end
         end
     end
     if #queue == 0 then
         return false, "nothing"
     end
+    local now = GetTime()
     run = { queue = queue, at = 1, state = "begin", total = total, sent = 0, mails = 0, skipped = 0, postage = 0,
-        failed = {}, attached = {}, automatic = automatic == true }
+        failed = {}, attached = {}, automatic = automatic == true,
+        trace = { began = now, visit = visit, sinceOpen = now - visitAt, automatic = automatic == true, steps = {}, dropped = 0 } }
+    traces[#traces + 1] = run.trace
+    if #traces > MAX_TRACES then
+        table.remove(traces, 1)
+    end
+    Step("began %s: %d piles for %d toons; %s", automatic and "by itself" or "by a click", total, #queue, PendingText())
     lastResult = nil
     held = nil
     history.runs = history.runs + 1
@@ -1093,10 +1278,29 @@ function CaerdonMailList:IsSending()
     return run ~= nil
 end
 
+-- The mailings' records for the export, with their times from now and from each one's start.
+local function CopyTraces(now)
+    local copies = {}
+    for index, trace in ipairs(traces) do
+        local steps = {}
+        for stepIndex, step in ipairs(trace.steps) do
+            steps[stepIndex] = { at = step.at - trace.began, what = step.what, count = step.count, over = step.lastAt - step.at }
+        end
+        copies[index] = { ago = now - trace.began, visit = trace.visit, sinceOpen = trace.sinceOpen, automatic = trace.automatic,
+            reason = trace.reason, steps = steps, dropped = trace.dropped }
+    end
+    return copies
+end
+
 -- For the Debug Frame export: the module's state.
 function CaerdonMailList:GetDebugState()
-    local blocked, stoppedToons = 0, 0
+    local blocked, stoppedToons, arrived = 0, 0, 0
     for _, group in ipairs(list.groups) do
+        for _, row in ipairs(group.rows) do
+            if not LayAtOpening(row) then
+                arrived = arrived + 1
+            end
+        end
         if group.blocked then
             blocked = blocked + 1
         end
@@ -1120,10 +1324,11 @@ function CaerdonMailList:GetDebugState()
         attachments = MaxAttachments(), sending = run ~= nil, state = run and run.state or nil,
         builds = history.builds, runs = history.runs, mails = history.mails, piles = history.piles,
         postage = history.postage, failed = history.failed, skipped = history.skipped,
-        last = lastResult, seenDays = SEEN_DAYS,
+        last = lastResult, seenDays = SEEN_DAYS, traces = CopyTraces(now),
         automatic = self:IsAutomatic(), automaticDone = autoVisit ~= nil and autoVisit == visit,
         automaticRuns = history.automatic, automaticFailed = autoFailed, sentToons = sent,
         held = held, heldBack = history.held, automaticShare = AUTO_SHARE,
+        automaticRecords = autoRecords, automaticWait = AUTO_WAIT, arrived = arrived,
     }
 end
 
@@ -1141,6 +1346,8 @@ local function MailboxOpened(by)
     Note(string.format("%s: mailbox %d", by, visit))
     lastResult = nil
     held = nil
+    autoRecord = nil
+    opening = ReadCarried()
     wipe(sent)
     wipe(stopped)
     wipe(recipients)
@@ -1174,6 +1381,13 @@ end
 function EVENTS.BAG_UPDATE_DELAYED()
     dirty = true
 end
+
+-- Heard for a mailing's record alone (TRACED, below).
+local function OnlyNoted() end
+EVENTS.MAIL_SUCCESS = OnlyNoted
+EVENTS.MAIL_SEND_INFO_UPDATE = OnlyNoted
+EVENTS.MAIL_INBOX_UPDATE = OnlyNoted
+EVENTS.MAIL_UNLOCK_SEND_ITEMS = OnlyNoted
 
 function EVENTS.MAIL_SEND_SUCCESS()
     if run and run.state == "sending" then
@@ -1250,7 +1464,21 @@ end
 EVENTS.ADDON_ACTION_FORBIDDEN = OnRefused
 EVENTS.ADDON_ACTION_BLOCKED = OnRefused
 
+-- What the game says of mail while a mailing runs, for its record (Step).
+local TRACED = { MAIL_SEND_SUCCESS = true, MAIL_FAILED = true, MAIL_SUCCESS = true, MAIL_SEND_INFO_UPDATE = true,
+    MAIL_INBOX_UPDATE = true, UI_ERROR_MESSAGE = true, SECURE_TRANSFER_CONFIRM_SEND_MAIL = true,
+    SECURE_TRANSFER_CANCEL = true, MAIL_LOCK_SEND_ITEMS = true, MAIL_UNLOCK_SEND_ITEMS = true,
+    ADDON_ACTION_FORBIDDEN = true, ADDON_ACTION_BLOCKED = true }
+
 driver:SetScript("OnEvent", function(_, event, ...)
+    if run and TRACED[event] then
+        local said = {}
+        for index = 1, math.min(select("#", ...), 2) do
+            local value = (select(index, ...))
+            said[index] = (issecretvalue(value) and "(secret)") or tostring(value)
+        end
+        Step("heard %s%s", event, #said > 0 and (" " .. table.concat(said, ", ")) or "")
+    end
     local handler = EVENTS[event]
     if handler then
         handler(...)

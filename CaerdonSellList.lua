@@ -31,7 +31,8 @@
 --
 -- Automatic (a setting, off as the addon comes): the first list of a visit that waits for no
 -- verdict is sold as a click would sell it, once a visit and only in its first seconds, so
--- never more than the buyback holds. What was sold is remembered while the game runs (the sold records), and found again
+-- never more than the buyback holds, and only the piles that lay in the bags as the window
+-- opened: one bought since is listed and waits for a click. What was sold is remembered while the game runs (the sold records), and found again
 -- among the buyback's rows by item and count, read anew each time: the rows keep no place.
 -- A record that leaves the rows right after the game was asked to buy a row of its kind back
 -- (BuybackItem, whoever called it) was bought back: its item is not sold automatically again
@@ -95,6 +96,10 @@ local history = { builds = 0, batches = 0, sold = 0, earned = 0, automatic = 0, 
 -- it (made, or not to be made).
 local visitAt = 0
 local autoVisit = nil
+-- The piles the carried bags held as this visit's window opened: [slot key] = { itemID,
+-- count, link }. An automatic sale takes only these: what was bought during the visit waits
+-- for a click.
+local opening = {}
 -- What this code sold and may still be in the buyback: { itemID, link, name, icon, quality,
 -- count, price, worth, rule, ruleText, byRule, visit, automatic, soldAt, seen (a row of its
 -- kind was there since), buying (when it was asked back from here) }, in the order sold.
@@ -417,6 +422,31 @@ function CaerdonSellList:Look()
         self:BuildSellList()
     end
     return self:GetState()
+end
+
+-- What the carried bags hold now, slot by slot.
+local function ReadCarried()
+    local piles = {}
+    for bag = 0, LastBag() do
+        for slot = 1, C_Container.GetContainerNumSlots(bag) or 0 do
+            local info = C_Container.GetContainerItemInfo(bag, slot)
+            if info and info.itemID then
+                piles[bag * 1000 + slot] = { itemID = info.itemID, count = tonumber(info.stackCount) or 1,
+                    link = info.hyperlink }
+            end
+        end
+    end
+    return piles
+end
+
+-- Whether a row's pile lay in its slot as the vendor's window opened, as it does now: not one
+-- bought since, nor a pile that grew by one.
+local function LayAtOpening(row)
+    local was = opening[row.bag * 1000 + row.slot]
+    if not was or was.itemID ~= row.itemID or was.count ~= row.count then
+        return false
+    end
+    return type(was.link) ~= "string" or type(row.link) ~= "string" or was.link == row.link
 end
 
 -- Whether the pile a row was made of still lies in its slot as it was.
@@ -847,7 +877,8 @@ end
 
 -- Sells the batch: the rows of the list that are in it, as they were shown. Returns whether
 -- it began, and why not: "selling", "noVendor", "combat", "nothing". An automatic batch is the
--- first of the rows, as many, whose item was not bought back since the game began.
+-- first of the rows, as many, whose item was not bought back since the game began and that lay
+-- in the bags as the window opened.
 function CaerdonSellList:SellBatch(automatic)
     if sale then
         return false, "selling"
@@ -862,7 +893,7 @@ function CaerdonSellList:SellBatch(automatic)
     local rows = {}
     for _, row in ipairs(list.rows) do
         if automatic then
-            if not boughtBack[row.itemID] and #rows < BatchSize() then
+            if not boughtBack[row.itemID] and LayAtOpening(row) and #rows < BatchSize() then
                 rows[#rows + 1] = row
             end
         elseif row.inBatch then
@@ -894,6 +925,12 @@ end
 -- For the Debug Frame export: the module's state.
 function CaerdonSellList:GetDebugState()
     local interacting = GameAtVendor()
+    local arrived = 0
+    for _, row in ipairs(list.rows) do
+        if not LayAtOpening(row) then
+            arrived = arrived + 1
+        end
+    end
     return {
         open = merchantOpen, interacting = interacting, enabled = self:IsEnabled(), watched = watched,
         dismissed = dismissedVisit ~= nil and dismissedVisit == visit, visit = visit,
@@ -904,7 +941,7 @@ function CaerdonSellList:GetDebugState()
         automatic = self:IsAutomatic(),
         automaticDone = autoVisit ~= nil and autoVisit == visit, automaticBatches = history.automatic,
         records = #soldRecords, back = history.back, pushedOut = history.pushedOut,
-        boughtBack = boughtBack, backHooked = backHooked,
+        boughtBack = boughtBack, backHooked = backHooked, arrived = arrived,
     }
 end
 
@@ -914,6 +951,7 @@ function EVENTS.MERCHANT_SHOW()
     merchantOpen = true
     visit = visit + 1
     visitAt = GetTime()
+    opening = ReadCarried()
     lastResult = nil
     dirty = true
     driver:SetScript("OnUpdate", OnUpdate)

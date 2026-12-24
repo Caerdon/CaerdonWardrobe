@@ -217,6 +217,9 @@ local function ToonsChanged(detail)
     if CaerdonLearners and CaerdonLearners.OnToonsChanged then
         CaerdonLearners:OnToonsChanged()
     end
+    if CaerdonClassReagents and CaerdonClassReagents.OnToonsChanged then
+        CaerdonClassReagents:OnToonsChanged()
+    end
     if CaerdonWardrobe and CaerdonWardrobe.RefreshItems then
         CaerdonWardrobe:RefreshItems("toons", detail)
     end

@@ -1886,6 +1886,13 @@ function CaerdonWardrobeMixin:SetItemButtonStatus(originalButton, item, feature,
         arrowOnPiece = false
         levelGain = nil
     end
+    -- Only the best upgrade in the bags and the bank keeps its arrow, where the player asked
+    -- for that (Icon.BestUpgradeOnly, CaerdonBestUpgrades.lua): neither arrow nor level gain
+    -- on a copy another piece is better than. Its status stays the upgrade it is.
+    if transmogInfo and transmogInfo.isUpgrade and CaerdonBestUpgrades:IsOutdone(item) then
+        arrowOnPiece = false
+        levelGain = nil
+    end
     local upgradeSlotAvailable = displayInfo and displayInfo.upgradeIcon.shouldShow and arrowOnPiece and
         not isTabard
     local shouldShowUpgradeIcon = globalUpgradeEnabled and upgradeSlotAvailable
@@ -3512,6 +3519,33 @@ function CaerdonWardrobeMixin:AskAgainShowing(statuses, moving)
     return #found / 2
 end
 
+-- Every button of a copy in one of these slots of the bags or the bank is asked for again as
+-- it was last asked for: for a change in how a copy is drawn that leaves every verdict as it
+-- was (the best upgrade, CaerdonBestUpgrades.lua). Nothing is judged again. Returns how many
+-- buttons it was.
+--   slots   { ["bag:slot"] = true }
+--   why     for the counters, what changed
+function CaerdonWardrobeMixin:AskAgainAtSlots(slots, why)
+    local found = {}
+    for feature, asked in pairs(askedByFeature) do
+        for button, request in pairs(asked) do
+            local item = request.item
+            if item and item.HasItemLocationBankOrBags and item:HasItemLocationBankOrBags() then
+                local bag, slot = item:GetItemLocation():GetBagAndSlot()
+                if slots[tostring(bag) .. ":" .. tostring(slot)] then
+                    found[#found + 1] = button
+                    found[#found + 1] = feature
+                end
+            end
+        end
+    end
+    if CaerdonCounters.on and why then CaerdonCounters:Mark("asked again: " .. why) end
+    for index = 1, #found, 2 do
+        Contained(AskButtonAgain, self, found[index], found[index + 1])
+    end
+    return #found / 2
+end
+
 function CaerdonWardrobeMixin:CancelPending(feature)
     for queueKey, request in pairs(self.waitingToProcess) do
         if request.feature == feature then
@@ -3976,6 +4010,7 @@ function CaerdonWardrobeMixin:RefreshItems(reason, detail, changed)
     CaerdonProfessionTools:InvalidateCaches()
     CaerdonBagSlots:InvalidateCaches()
     CaerdonWeaponSkills:InvalidateCaches()
+    CaerdonBestUpgrades:InvalidateCaches()
     CaerdonIngredients:InvalidateCaches(changed)
     CaerdonAuctionValue:InvalidateCaches()
     self.refreshGeneration = self.refreshGeneration + 1

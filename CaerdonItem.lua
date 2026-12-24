@@ -103,6 +103,7 @@ local SPARE_RULES = {
     gear = { status = "sellable", text = L["Not an upgrade"] },
     toy = { status = "sellable", text = L["Toy you already have"] },
     junk = { status = "sellable", text = L["Does nothing when worn"] },
+    pickedLock = { status = "sellable", text = L["Already picked"] },
     questDone = { status = "sellable", text = L["Its quests are done"] },
     bag = { status = "sellable", text = L["No bigger than your bags"] },
     otherClass = { status = "sellable", text = L["For another class"] },
@@ -173,6 +174,26 @@ local function IsBagSlotLocked(bag, slot)
         end
     end
     return false
+end
+
+-- Locks that are there to be picked and hold nothing: picked, there is nothing left to do with
+-- one. By item ID, and not "a lock with no loot": a lockbox wrongly taken for one would be
+-- sold with what is in it.
+local PRACTICE_LOCKS = {
+    [6712] = true, -- Practice Lock (Engineering)
+}
+
+-- Whether this is the copy of such a lock in a bag slot and it has been picked. Not while the
+-- slot's tooltip cannot be read.
+local function IsPickedPracticeLock(item)
+    if not PRACTICE_LOCKS[item:GetItemID() or 0] then
+        return false
+    end
+    local itemLocation = item:GetItemLocation()
+    if not (itemLocation and itemLocation:IsBagAndSlot()) then
+        return false
+    end
+    return IsBagSlotLocked(itemLocation:GetBagAndSlot()) == false
 end
 
 -- The skill's name and the rank of a requirement line, "Requires Cooking (125)": the line
@@ -345,6 +366,7 @@ local function ResetTooltipData(embeddedLink)
     t.isRetrieving = false
     t.isKnownSpell = false
     t.isLocked = false
+    t.hasLockLine = false
     t.isOpenable = false
     t.supercedingSpellNotKnown = false
     t.foundRedRequirements = false
@@ -1185,6 +1207,10 @@ function CaerdonItemMixin:GetTooltipData(data)
         if leftUnmet or rightUnmet then
             tooltipData.foundRedRequirements = true
         end
+        -- The lock's line, whatever its type (an ErrorLine for a toon that cannot pick it).
+        if lineText == LOCKED then
+            tooltipData.hasLockLine = true
+        end
         -- Since 12.0 the "Use:" / "Equip:" / "Use: Teaches you" lines carry their own
         -- types instead of None, so they must be included here or the text checks
         -- below (equip effects, re-learn, reputation, customization unlocks) never run.
@@ -1752,6 +1778,15 @@ function CaerdonItemMixin:GetWeaponSkillInfo()
     return CaerdonWeaponSkills:GetItemInfo(itemID, self:GetItemLink())
 end
 
+-- An upgrade in the bags or the bank, where only the best keeps its arrow (Icon.BestUpgradeOnly):
+-- whether this copy lost its arrow to a better piece, and which pieces keep theirs. nil with
+-- the setting off, for a copy in no slot of the bags or the bank, and for one that is no
+-- ranked upgrade. See CaerdonBestUpgrades:GetCopyInfo for the fields. The drawing goes by
+-- CaerdonBestUpgrades:IsOutdone, from the verdict it already has.
+function CaerdonItemMixin:GetBestUpgradeInfo()
+    return CaerdonBestUpgrades:GetCopyInfo(self)
+end
+
 -- An ingredient of a recipe, as recorded when the profession windows were open: this toon's
 -- recipes that take it and whether one still gives skill, and the other toons whose recipes
 -- do. nil when no recorded recipe takes it. See CaerdonIngredients:GetItemInfo for the fields.
@@ -1937,6 +1972,30 @@ function CaerdonItemMixin:GetTaughtSpellID()
     return taught
 end
 
+-- A Miscellaneous / Junk item that a recorded recipe takes, and that is nothing else: no use
+-- and no equipment slot. A material as much as a trade good is, though the client calls it no
+-- crafting reagent (Coarse Gorilla Hair 4096 of WoW Forever, which a Leatherworking recipe
+-- takes). The class holds hearthstones, lockboxes and the trophy fish too, so the recipe is
+-- what tells it: without a recording that names it, nothing is said of the item.
+function CaerdonItemMixin:IsJunkMaterial()
+    local itemID = self:GetItemID()
+    if not itemID or not Enum.ItemMiscellaneousSubclass then
+        return false
+    end
+    local _, _, _, equipLoc, _, classID, subClassID = C_Item.GetItemInfoInstant(itemID)
+    if classID ~= Enum.ItemClass.Miscellaneous or subClassID ~= Enum.ItemMiscellaneousSubclass.Junk then
+        return false
+    end
+    if equipLoc and equipLoc ~= "" and equipLoc ~= "INVTYPE_NON_EQUIP_IGNORE" then
+        return false
+    end
+    if C_Item.GetItemSpell(itemID) ~= nil then
+        return false
+    end
+    -- nil where no recorded recipe of any toon takes it.
+    return self:GetIngredientInfo() ~= nil
+end
+
 -- What to do with an ingredient this toon has no use for. Returns the status that replaces an
 -- empty one, or nil, and the ingredient info where it was read:
 --   "send":     a recipe of another toon of the realm that counts for that toon takes it
@@ -1949,8 +2008,9 @@ end
 --               mark on what a toon keeps (Icon.ShowKeptIngredients): the icon of the
 --               profession most of those recipes are of (the info's keptFor). Whatever else
 --               is true of it (a tool, the pet's food): it is kept all the same.
--- Only for an item that is a material and nothing else: a trade good, or what the client
--- itself calls a crafting reagent. A recipe can take anything, and an item of another class
+-- Only for an item that is a material and nothing else: a trade good, what the client itself
+-- calls a crafting reagent, or a junk item a recorded recipe takes that has no use and goes in
+-- no slot (IsJunkMaterial). A recipe can take anything, and an item of another class
 -- has a use of its own that no recipe says anything about: a hunter's arrows are what an
 -- engineer's Explosive Arrow is made of (Razor Arrow 3030, class Projectile).
 -- Neither for an ingredient a recipe of its own counts for, one a recipe of its own could
@@ -1967,9 +2027,16 @@ end
 -- an item no recorded recipe takes at all (no ingredient info). That rests on what is not in
 -- the recordings, so it is held to more than the rest: an item of the class Trade Goods that
 -- the client itself calls a crafting reagent and that has no use of its own (an engineer's
--- explosives are trade goods), no optional slot of a recorded recipe takes it, and every
--- profession of every toon of the realm has a recording of all its recipes
--- (CaerdonIngredients:GetUnusedFacts). The third value is then "unused".
+-- explosives are trade goods) or a junk material, which only a recorded recipe that counts
+-- for no toon leaves without a use (with no recording that names it, it is no material); no
+-- optional slot of a recorded recipe takes it; and every profession of every toon of the
+-- realm has a recording of all its recipes (CaerdonIngredients:GetUnusedFacts). The third
+-- value is then "unused".
+--
+-- A class reagent (GetClassReagentInfo) counts as a material here, unless a spell of this
+-- toon's class takes it, which keeps it. One no toon's spell is seen to take is one of the
+-- items the unused rule speaks of; one another class's spell takes is the class reagent
+-- rule's (GetClassReagentStatus), after this one.
 function CaerdonItemMixin:GetIngredientStatus(petAside)
     local iconConfig = CaerdonWardrobeConfig.Icon
     local showSend = iconConfig.ShowIngredientsForOtherToons == true
@@ -1988,8 +2055,18 @@ function CaerdonItemMixin:GetIngredientStatus(petAside)
         return nil, info
     end
     local _, _, _, _, _, itemClassID = C_Item.GetItemInfoInstant(itemID)
-    if itemClassID ~= Enum.ItemClass.Tradegoods and not self:GetIsCraftingReagent() then
+    -- A class reagent is a material too, unless a spell of this toon's class takes it: then
+    -- it is the class's, and kept (CaerdonClassReagents).
+    local reagentInfo = self:GetClassReagentInfo()
+    if reagentInfo and reagentInfo.keptByClass then
         return nil, info
+    end
+    local junkMaterial = false
+    if itemClassID ~= Enum.ItemClass.Tradegoods and not self:GetIsCraftingReagent() and not reagentInfo then
+        junkMaterial = self:IsJunkMaterial()
+        if not junkMaterial then
+            return nil, info
+        end
     end
     if info and info.hasUse then
         return "ingredient", info
@@ -2022,8 +2099,12 @@ function CaerdonItemMixin:GetIngredientStatus(petAside)
             return "sellable", info
         end
     end
-    if showUnused and (info == nil or info.isUnused) and itemClassID == Enum.ItemClass.Tradegoods and
-        self:GetIsCraftingReagent() and C_Item.GetItemSpell(itemID) == nil then
+    -- A class reagent no spell is seen to take is one no toon is known to have a use for; one
+    -- a spell of another class takes is that rule's (GetClassReagentStatus). A junk material
+    -- is one by its recording, so only a recipe that counts for no toon leaves it unused.
+    local unusedKind = (itemClassID == Enum.ItemClass.Tradegoods and self:GetIsCraftingReagent()) or
+        (reagentInfo ~= nil and not reagentInfo.known) or junkMaterial
+    if showUnused and (info == nil or info.isUnused) and unusedKind and C_Item.GetItemSpell(itemID) == nil then
         -- Asked last: it walks every toon's professions the first time.
         local facts = CaerdonIngredients:GetUnusedFacts(itemID)
         if facts and facts.heldBack == 0 and not facts.optional then
@@ -2058,7 +2139,7 @@ function CaerdonItemMixin:GetIngredientKeptFor()
         return nil
     end
     local _, _, _, _, _, itemClassID = C_Item.GetItemInfoInstant(itemID)
-    if itemClassID ~= Enum.ItemClass.Tradegoods and not self:GetIsCraftingReagent() then
+    if itemClassID ~= Enum.ItemClass.Tradegoods and not self:GetIsCraftingReagent() and not self:IsJunkMaterial() then
         return nil
     end
     return info.keptFor
@@ -2205,6 +2286,70 @@ function CaerdonItemMixin:IsOtherClassConsumable(bindingResult)
         return false
     end
     return self:IsSellable()
+end
+
+-- A class reagent: an item of the client's reagent classes (Reagent, and Miscellaneous /
+-- Reagent, where WoW Forever has Shiny Fish Scales, Fish Oil and Light Feather), with what
+-- the toons' records say of the spells that take it (CaerdonClassReagents). nil for any
+-- other item, otherwise
+--   { takenBy = { { class, toon, realm, isPlayer, spell, source, level, kind } ... } or nil,
+--     known = some class's spell is seen to take it,
+--     classes = { the class names whose spells take it, sorted },
+--     ownClass = this toon's class,
+--     keptByClass = a spell of this toon's class takes it }
+function CaerdonItemMixin:GetClassReagentInfo()
+    local itemID = self:GetItemID()
+    if not itemID then
+        return nil
+    end
+    local _, _, _, _, _, classID, subClassID = C_Item.GetItemInfoInstant(itemID)
+    local itemClass = Enum.ItemClass
+    local isReagent = (classID == itemClass.Reagent and Enum.ItemReagentSubclass and
+        subClassID == Enum.ItemReagentSubclass.Reagent) or
+        (classID == itemClass.Miscellaneous and Enum.ItemMiscellaneousSubclass and
+        subClassID == Enum.ItemMiscellaneousSubclass.Reagent)
+    if not isReagent then
+        return nil
+    end
+    local takenBy = CaerdonClassReagents:GetRecordedClasses(itemID)
+    local ownClass = CaerdonClassReagents:GetOwnClass()
+    local info = { takenBy = takenBy, known = false, classes = {}, ownClass = ownClass, keptByClass = false }
+    local seen = {}
+    for _, entry in ipairs(type(takenBy) == "table" and takenBy or {}) do
+        if type(entry) == "table" and type(entry.class) == "string" then
+            info.known = true
+            if entry.class == ownClass then
+                info.keptByClass = true
+            end
+            if not seen[entry.class] then
+                seen[entry.class] = true
+                info.classes[#info.classes + 1] = entry.class
+            end
+        end
+    end
+    table.sort(info.classes)
+    return info
+end
+
+-- "sellable" for a class reagent another class's spell takes and no spell of this toon's
+-- class does, and nil otherwise; second value: the info above. Not where a recipe of the
+-- toon's that counts takes it, or nothing says whether one does (the ingredient rule keeps
+-- it), and not where no vendor pays. A quest that takes it comes after and replaces the coin.
+function CaerdonItemMixin:GetClassReagentStatus()
+    local info = self:GetClassReagentInfo()
+    if not (info and info.known) or info.keptByClass then
+        return nil, info
+    end
+    local ingredient = self:GetIngredientInfo()
+    if ingredient and (ingredient.hasUse or (ingredient.undecided or 0) > 0) then
+        return nil, info
+    end
+    local itemLink = self:GetItemLink()
+    local sellPrice = itemLink and select(11, C_Item.GetItemInfo(itemLink))
+    if not sellPrice or sellPrice <= 0 then
+        return nil, info
+    end
+    return "sellable", info
 end
 
 -- The player's other toons on this realm that have this recipe item's profession and whether
@@ -2767,6 +2912,9 @@ function CaerdonItemMixin:GetBindingStatus(tooltipData)
         isBindOnPickup = isBindOnPickup,
         unusableItem = unusableItem,
         isLocked = isLocked,
+        -- The item is one with a lock: its link's tooltip says "Locked", in a line of any type.
+        -- Whether a copy still is locked is its slot's to say (GetCopyStatus).
+        hasLockLine = (tooltipData and tooltipData.hasLockLine) or false,
         skillTooLow = skillTooLow,
         -- Red race / class requirement line: this toon can never use the item.
         raceClassRestricted = raceClassRestricted,
@@ -2854,6 +3002,9 @@ local function GetCopySpellFacts(itemLink)
     return facts
 end
 
+-- What a lock with nothing behind it replaces (GetCopyStatus).
+local LOCK_REPLACES = { [""] = true, collected = true, oldexpansion = true }
+
 -- The part of the status that belongs to one copy of an item in its bag slot: something to
 -- open, locked, readable, refundable, or a stack that can be combined. GetCaerdonStatus keeps
 -- its verdict per link, and none of this follows from the link, so it is added here, after the
@@ -2867,6 +3018,10 @@ end
 -- its small mark. The readable icon is back once every quest known for the item is behind the
 -- toon. An item that starts a quest (verdictMark "quest": the star or the grey gear with the
 -- quest icon as its small mark) keeps that the same way, and its one small mark is the quest's.
+--
+-- A lock with nothing behind it (a rogue's practice lock: no loot by the client's word) is
+-- locked until it is picked, but only where the item would show nothing else to act on: there
+-- is nothing in it to lose, so a quest that takes it, a sale or a mail says more.
 function CaerdonItemMixin:GetCopyStatus(mogStatus, bindingResult, verdictMark)
     if not self:HasItemLocationBankOrBags() then
         return mogStatus
@@ -2903,6 +3058,9 @@ function CaerdonItemMixin:GetCopyStatus(mogStatus, bindingResult, verdictMark)
         else
             mogStatus = "openable"
         end
+    elseif bindingResult and bindingResult.hasLockLine and LOCK_REPLACES[mogStatus or ""] and
+        IsBagSlotLocked(containerID, containerSlot) then
+        mogStatus = "locked"
     elseif readable then
         if mogStatus == "quest" then
             copyMark = "readable"
@@ -3087,6 +3245,11 @@ local function StatusCacheKey(item, itemLink)
         if keepPart then
             key = key .. keepPart
         end
+    end
+    -- A practice lock that has been picked is one to sell, and one still locked is not: the
+    -- link is the same.
+    if IsPickedPracticeLock(item) then
+        key = key .. "|u"
     end
     -- A Waylaid Crate, and what the toon's crates take, where a copy that lies in no slot of
     -- the toon's is judged another way than one that does (CaerdonCrates.lua).
@@ -3855,6 +4018,14 @@ function CaerdonItemMixin:GetCaerdonStatus(feature, locationInfo)
         mogStatus = Spare("sellable", "junk", mogStatus)
     end
 
+    -- A practice lock that has been picked. What the item's quests take of it keeps the quest
+    -- icon below (a Craftsman's Writ asks for one).
+    local isPickedLock = IsPickedPracticeLock(self)
+    if isPickedLock and (mogStatus == nil or mogStatus == "" or mogStatus == "oldexpansion") and
+        itemSellPrice and itemSellPrice > 0 then
+        mogStatus = Spare("sellable", "pickedLock", mogStatus)
+    end
+
     -- A quest's item whose quests are all behind the toon, and that does nothing else.
     if questsOver and (mogStatus == nil or mogStatus == "" or mogStatus == "oldexpansion") and
         self:IsSpentQuestItem(bindingResult) then
@@ -3977,6 +4148,12 @@ function CaerdonItemMixin:GetCaerdonStatus(feature, locationInfo)
         end
     end
 
+    -- A class reagent another class's spell takes and none of this toon's class does: one to
+    -- sell, as a consumable for another class is (docs/dev-notes.md, Class Reagents).
+    if (mogStatus == nil or mogStatus == "") and self:GetClassReagentStatus() == "sellable" then
+        mogStatus = Spare("sellable", "otherClass", mogStatus)
+    end
+
     -- Quest value replaces the "nothing left to do with this" results, something to send to
     -- another toon, and anything to learn: the item has to be there at the turn-in, and the
     -- learnable icon is read as "sell it, use it or send it". An upgrade keeps its arrow; one
@@ -4040,12 +4217,18 @@ function CaerdonItemMixin:GetCaerdonStatus(feature, locationInfo)
         -- Nor is an ingredient the toon keeps for its own recipes; where the player has the
         -- auction icon on those as well, the mark of a kept ingredient gives way to it.
         -- Nor is what the player's item rules keep: kept is not for sale, at a vendor or here.
+        -- Nor a spell reagent the toon's class keeps (a Light Feather is a crafting reagent to
+        -- the client, and a priest's all the same).
+        -- A junk item a recorded recipe takes is such a good too (IsJunkMaterial).
+        local classReagentInfo = isCraftingReagent and self:GetClassReagentInfo() or nil
         local isPlainTradeGood = not isKept and
             (mogStatus == nil or mogStatus == "" or mogStatus == "ingredient") and
-            (itemClassID == Enum.ItemClass.Tradegoods or isCraftingReagent) and
+            (itemClassID == Enum.ItemClass.Tradegoods or isCraftingReagent or self:IsJunkMaterial()) and
+            not (classReagentInfo and classReagentInfo.keptByClass) and
             self:GetProfessionToolInfo() == nil and not self:IsIngredientKeptFromAuction()
         -- A consumable is left as it came where the player wants no auction icon on those.
-        if (isSellable or isPlainTradeGood) and not self:IsConsumableKeptFromAuction() then
+        -- Nor is a picked practice lock: the auction house's price is for one still to pick.
+        if (isSellable or isPlainTradeGood) and not isPickedLock and not self:IsConsumableKeptFromAuction() then
             local auctionInfo = self:GetAuctionValueInfo()
             if auctionInfo and auctionInfo.shouldAuction then
                 -- "auction" still draws as sellable where the auction icon is off;

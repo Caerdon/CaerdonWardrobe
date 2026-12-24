@@ -25,6 +25,12 @@ local function SlotKey(bag, slot)
     return key
 end
 
+-- Seconds after a lock was picked at which the locked icons are asked for again: the slot's
+-- tooltip was seen to change 0.2 to 0.4 seconds after the cast, and the second is for a slow
+-- connection.
+local UNLOCK_ASK_DELAYS = { 0.5, 1.5 }
+local LOCKED_STATUS = { locked = true }
+
 function BagsMixin:Init()
     for i = 1, NUM_TOTAL_BAG_FRAMES + 1 do
         local frame = _G["ContainerFrame" .. i]
@@ -50,12 +56,17 @@ end
 
 function BagsMixin:UNIT_SPELLCAST_SUCCEEDED(unitTarget, castGUID, spellID)
     if unitTarget == "player" then
-        -- Tracking unlock spells to know to refresh
+        -- Pick Lock. No event names the picked copy, and none comes when its slot stops saying
+        -- "Locked" (every event around a pick was recorded on WoW Forever: no BAG_UPDATE, no
+        -- ITEM_LOCK_CHANGED, no ITEM_UNLOCKED). So the cast is what is heard, and every button
+        -- that shows the locked icon is asked for again a moment later, in whichever window.
         -- May have to add some other abilities but this is a good place to start.
         if spellID == 1804 then
-            C_Timer.After(0.1, function()
-                self:Refresh()
-            end)
+            for _, delay in ipairs(UNLOCK_ASK_DELAYS) do
+                C_Timer.After(delay, function()
+                    CaerdonWardrobe:AskAgainShowing(LOCKED_STATUS)
+                end)
+            end
         end
     end
 end

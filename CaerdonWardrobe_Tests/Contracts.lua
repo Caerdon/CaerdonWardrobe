@@ -3720,3 +3720,308 @@ T.Contract({
         return "info"
     end,
 })
+
+------------------------------------------------------------------------------------------
+-- Class reagents
+------------------------------------------------------------------------------------------
+
+-- A class reagent (a shaman's Shiny Fish Scales for Water Breathing, a mage's Light Feather
+-- for Slow Fall) is one to keep for a toon whose spells take it and one to sell for every
+-- other. The client has no function that names a spell's reagents; the spell's tooltip is
+-- the one place it says them (SPELL_REAGENTS), and the toon's spells are its spellbook's.
+-- Noted here, to build the rule on: every line of the tooltip data of a few classic spells
+-- that took a reagent (any toon can ask for any spell's), with the fields each line carries;
+-- the spellbook's items by kind, and whether it lists spells still to learn (FutureSpell)
+-- with the level they come at; each of the toon's spells whose tooltip has a reagent line,
+-- with that line; and what C_SpellBook.GetCurrentLevelSpells names for every level up to the
+-- cap, since a Forever spellbook lists no spell still to learn (a priest of a low level,
+-- version 1); and the nodes of WoW Forever's Legacy trees, where Reagent Economy takes the
+-- reagents off a class's spells, with whether the toon's own reagent spells are usable.
+local REAGENT_SPELLS = {
+    { id = 131, name = "Water Breathing (shaman, Shiny Fish Scales)" },
+    { id = 546, name = "Water Walking (shaman, Fish Oil)" },
+    { id = 20608, name = "Reincarnation (shaman, Ankh)" },
+    { id = 130, name = "Slow Fall (mage, Light Feather)" },
+    { id = 1706, name = "Levitate (priest, Light Feather)" },
+    { id = 23028, name = "Arcane Brilliance (mage, Arcane Powder)" },
+    { id = 3561, name = "Teleport: Stormwind (mage, Rune of Teleportation)" },
+    { id = 21849, name = "Gift of the Wild (druid, Wild Berries)" },
+    { id = 698, name = "Ritual of Summoning (warlock)" },
+    { id = 2094, name = "Blind (rogue, Blinding Powder)" },
+    { id = 19752, name = "Divine Intervention (paladin, Symbol of Divinity)" },
+}
+local REAGENT_ITEMS = { 17057, 17058, 17056, 17030, 17020, 17031, 17021, 17033, 5530 }
+
+local function LineRecord(line)
+    local record = {}
+    for key, value in pairs(line) do
+        local kind = TypeOf(value)
+        if kind == "string" or kind == "number" or kind == "boolean" then
+            record[key] = value
+        elseif kind == "table" and key ~= "leftColor" and key ~= "rightColor" then
+            record[key] = "(table)"
+        elseif kind == "secret" then
+            record[key] = "(secret)"
+        end
+    end
+    return record
+end
+
+T.Contract({
+    id = "spell.reagentLines",
+    version = 3,
+    title = "What a spell's tooltip data says of its reagents, and whether the spellbook lists spells still to learn",
+    perToon = true,
+    run = function(c)
+        if not (C_TooltipInfo and C_TooltipInfo.GetSpellByID and C_Spell and C_Spell.RequestLoadSpellData) then
+            return "skip", "the client has no spell tooltip data to ask"
+        end
+        c:Note("SPELL_REAGENTS", tostring(SPELL_REAGENTS))
+        local reagentWord = type(SPELL_REAGENTS) == "string" and strtrim((SPELL_REAGENTS:gsub("|n", ""))) or nil
+
+        local itemNames = {}
+        for _, itemID in ipairs(REAGENT_ITEMS) do
+            local item = T.LoadItem(itemID, 5)
+            local name = item and item:GetItemName()
+            if name then
+                itemNames[#itemNames + 1] = { id = itemID, name = name }
+            end
+        end
+        c:Note("reagentItems", itemNames)
+
+        local function NamesReagent(text)
+            if type(text) ~= "string" or issecretvalue(text) then
+                return false
+            end
+            if reagentWord and text:find(reagentWord, 1, true) then
+                return true
+            end
+            for _, entry in ipairs(itemNames) do
+                if text:find(entry.name, 1, true) then
+                    return true
+                end
+            end
+            return false
+        end
+
+        local function LoadSpell(spellID)
+            if C_Spell.IsSpellDataCached and C_Spell.IsSpellDataCached(spellID) then
+                return true
+            end
+            C_Spell.RequestLoadSpellData(spellID)
+            local deadline = GetTime() + 5
+            while GetTime() < deadline do
+                T.Sleep(0.2)
+                if not C_Spell.IsSpellDataCached or C_Spell.IsSpellDataCached(spellID) then
+                    return true
+                end
+            end
+            return false
+        end
+
+        local probed = {}
+        local withReagentLine = 0
+        for _, spell in ipairs(REAGENT_SPELLS) do
+            local entry = { id = spell.id, expected = spell.name, cached = LoadSpell(spell.id) }
+            entry.clientName = C_Spell.GetSpellName and C_Spell.GetSpellName(spell.id) or nil
+            local data = C_TooltipInfo.GetSpellByID(spell.id)
+            if type(data) == "table" and type(data.lines) == "table" then
+                entry.lines = {}
+                for index, line in ipairs(data.lines) do
+                    local record = LineRecord(line)
+                    record.index = index
+                    record.namesReagent = NamesReagent(line.leftText) or NamesReagent(line.rightText)
+                    if record.namesReagent then
+                        entry.hasReagentLine = true
+                    end
+                    entry.lines[#entry.lines + 1] = record
+                end
+                if entry.hasReagentLine then
+                    withReagentLine = withReagentLine + 1
+                end
+            else
+                entry.lines = "no tooltip data"
+            end
+            probed[#probed + 1] = entry
+        end
+        c:Note("probedSpells", probed)
+        c:Note("probedWithReagentLine", withReagentLine)
+
+        -- The toon's own spellbook: its kinds of items, the spells still to learn, and every
+        -- spell whose tooltip has a reagent line.
+        local SB = C_SpellBook
+        if not (SB and SB.GetNumSpellBookSkillLines and SB.GetSpellBookSkillLineInfo and SB.GetSpellBookItemInfo) then
+            c:Note("spellbook", "the client has no C_SpellBook to walk")
+            return "info"
+        end
+        local bank = Enum.SpellBookSpellBank.Player
+        local kinds, lines, future, reagentSpells = {}, {}, {}, {}
+        for lineIndex = 1, SB.GetNumSpellBookSkillLines() or 0 do
+            local lineInfo = SB.GetSpellBookSkillLineInfo(lineIndex)
+            if type(lineInfo) == "table" then
+                local counts = {}
+                local offset, count = lineInfo.itemIndexOffset or 0, lineInfo.numSpellBookItems or 0
+                for slot = offset + 1, offset + count do
+                    local info = SB.GetSpellBookItemInfo(slot, bank)
+                    if type(info) == "table" then
+                        local kind = tostring(info.itemType)
+                        for name, value in pairs(Enum.SpellBookItemType) do
+                            if value == info.itemType then
+                                kind = name
+                            end
+                        end
+                        counts[kind] = (counts[kind] or 0) + 1
+                        kinds[kind] = (kinds[kind] or 0) + 1
+                        local spellID = info.spellID or info.actionID
+                        if info.itemType == Enum.SpellBookItemType.FutureSpell and #future < 40 then
+                            future[#future + 1] = string.format("%s (%s, %s), learned at %s", tostring(info.name),
+                                tostring(spellID), tostring(lineInfo.name),
+                                tostring(SB.GetSpellBookItemLevelLearned and SB.GetSpellBookItemLevelLearned(slot, bank)))
+                        end
+                        if (info.itemType == Enum.SpellBookItemType.Spell or info.itemType == Enum.SpellBookItemType.FutureSpell)
+                            and type(spellID) == "number" then
+                            local data = C_TooltipInfo.GetSpellByID(spellID)
+                            for _, line in ipairs(type(data) == "table" and data.lines or {}) do
+                                if NamesReagent(line.leftText) or NamesReagent(line.rightText) then
+                                    local record = LineRecord(line)
+                                    record.spell = string.format("%s (%s, %s)", tostring(info.name), tostring(spellID), kind)
+                                    reagentSpells[#reagentSpells + 1] = record
+                                end
+                            end
+                        end
+                    end
+                end
+                lines[#lines + 1] = { name = lineInfo.name, counts = counts, isGuild = lineInfo.isGuild,
+                    offSpecID = lineInfo.offSpecID }
+            end
+            if lineIndex % 2 == 0 then
+                T.Yield()
+            end
+        end
+        c:Note("spellbookKinds", kinds)
+        c:Note("spellbookLines", lines)
+        c:Note("futureSpells", #future > 0 and future or "none")
+        c:Note("spellsWithReagentLine", #reagentSpells > 0 and reagentSpells or "none")
+
+        -- The spells of each level, whether the toon has reached it or not: what the client
+        -- names for a level still to come is what a toon below it will learn. Each spell is
+        -- loaded before its tooltip is read, and every one with a reagent line is listed with it.
+        local toon = T.GetToon()
+        c:Note("toon", string.format("%s, level %s", tostring(toon.class), tostring(toon.level)))
+        if not SB.GetCurrentLevelSpells then
+            c:Note("levelSpells", "the client has no C_SpellBook.GetCurrentLevelSpells")
+            return "info"
+        end
+        local maxLevel = (GetMaxLevelForPlayerExpansion and GetMaxLevelForPlayerExpansion()) or 60
+        c:Note("maxLevel", maxLevel)
+        local byLevel, levelReagents, levelsWithSpells, spellCount = {}, {}, 0, 0
+        local levels, pending = {}, {}
+        for level = 1, maxLevel do
+            local spells = SB.GetCurrentLevelSpells(level)
+            levels[level] = type(spells) == "table" and spells or {}
+            for _, spellID in ipairs(levels[level]) do
+                if C_Spell.IsSpellDataCached and not C_Spell.IsSpellDataCached(spellID) then
+                    C_Spell.RequestLoadSpellData(spellID)
+                    pending[#pending + 1] = spellID
+                end
+            end
+        end
+        local deadline = GetTime() + 10
+        local uncached = #pending
+        while uncached > 0 and GetTime() < deadline do
+            T.Sleep(0.3)
+            uncached = 0
+            for _, spellID in ipairs(pending) do
+                if not C_Spell.IsSpellDataCached(spellID) then
+                    uncached = uncached + 1
+                end
+            end
+        end
+        c:Note("levelSpellsLoaded", string.format("%d asked for, %d not loaded after the wait", #pending, uncached))
+        for level = 1, maxLevel do
+            local spells = levels[level]
+            if #spells > 0 then
+                levelsWithSpells = levelsWithSpells + 1
+                local names = {}
+                for _, spellID in ipairs(spells) do
+                    spellCount = spellCount + 1
+                    local name = C_Spell.GetSpellName and C_Spell.GetSpellName(spellID) or "?"
+                    local known = SB.IsSpellKnown and SB.IsSpellKnown(spellID) or false
+                    names[#names + 1] = string.format("%s (%s%s)", tostring(name), tostring(spellID), known and ", known" or "")
+                    local data = C_TooltipInfo.GetSpellByID(spellID)
+                    for _, line in ipairs(type(data) == "table" and data.lines or {}) do
+                        if NamesReagent(line.leftText) or NamesReagent(line.rightText) then
+                            levelReagents[#levelReagents + 1] = string.format("level %d: %s (%s): %s", level, tostring(name),
+                                tostring(spellID), tostring(line.leftText))
+                        end
+                    end
+                end
+                byLevel[#byLevel + 1] = string.format("%d: %s", level, table.concat(names, ", "))
+            end
+            T.Yield()
+        end
+        c:Note("levelsWithSpells", levelsWithSpells)
+        c:Note("levelSpellCount", spellCount)
+        c:Note("levelSpells", #byLevel > 0 and byLevel or "none")
+        c:Note("levelSpellsWithReagentLine", #levelReagents > 0 and levelReagents or "none")
+
+        -- WoW Forever's Legacy trees (Constants.LegacyConsts): a point in Reagent Economy takes
+        -- the reagents off the class's spells. Every node of each tree with its spell and the
+        -- ranks bought, so the perk's node and spell can be found; and, for each of the toon's
+        -- own spells with a reagent line, whether the client calls it usable (a toon with the
+        -- perk and none of the reagent would cast it; one without could not).
+        local reagentUsable = {}
+        for _, record in ipairs(reagentSpells) do
+            local spellID = tonumber(tostring(record.spell):match("%((%d+),"))
+            if spellID and C_Spell.IsSpellUsable then
+                local usable, noMana = C_Spell.IsSpellUsable(spellID)
+                reagentUsable[#reagentUsable + 1] = string.format("%s: usable %s, lacks power %s; line: %s", tostring(record.spell),
+                    tostring(usable), tostring(noMana), tostring(record.leftText))
+            end
+        end
+        c:Note("ownReagentSpellsUsable", #reagentUsable > 0 and reagentUsable or "none")
+
+        local legacy = Constants and Constants.LegacyConsts
+        local TR = C_Traits
+        if type(legacy) ~= "table" or not (TR and TR.GetConfigIDByTreeID and TR.GetTreeNodes and TR.GetNodeInfo and
+            TR.GetEntryInfo and TR.GetDefinitionInfo) then
+            c:Note("legacyTrees", "the client has no Legacy trees")
+            return "info"
+        end
+        local trees = {}
+        for constName, treeID in pairs(legacy) do
+            if type(constName) == "string" and constName:match("^LEGACY_TREE_.+_ID$") and not constName:find("NODE") then
+                local configID = TR.GetConfigIDByTreeID(treeID)
+                local nodes = {}
+                for _, nodeID in ipairs(TR.GetTreeNodes(treeID) or {}) do
+                    local node = configID and TR.GetNodeInfo(configID, nodeID) or nil
+                    if type(node) == "table" then
+                        local spells = {}
+                        for _, entryID in ipairs(node.entryIDs or {}) do
+                            local entry = TR.GetEntryInfo(configID, entryID)
+                            local definition = entry and entry.definitionID and TR.GetDefinitionInfo(entry.definitionID) or nil
+                            local spellID = definition and (definition.spellID or definition.overriddenSpellID) or nil
+                            local name = definition and definition.overrideName
+                            if (not name or name == "") and spellID then
+                                LoadSpell(spellID)
+                                name = C_Spell.GetSpellName(spellID)
+                            end
+                            local known = spellID and SB.IsSpellKnown and SB.IsSpellKnown(spellID) or false
+                            spells[#spells + 1] = string.format("%s (spell %s, entry %s%s)", tostring(name), tostring(spellID),
+                                tostring(entryID), known and ", known" or "")
+                        end
+                        nodes[#nodes + 1] = string.format("node %s: %s; ranks %s of %s (active %s)", tostring(nodeID),
+                            table.concat(spells, " / "), tostring(node.ranksPurchased), tostring(node.maxRanks), tostring(node.activeRank))
+                    end
+                    if #nodes % 10 == 0 then
+                        T.Yield()
+                    end
+                end
+                trees[#trees + 1] = { tree = constName, treeID = treeID, configID = configID, nodes = nodes }
+            end
+        end
+        table.sort(trees, function(a, b) return a.tree < b.tree end)
+        c:Note("legacyTrees", trees)
+        return "info"
+    end,
+})

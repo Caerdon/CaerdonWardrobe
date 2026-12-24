@@ -34,52 +34,38 @@
 --  12. A feature registered after the start: a refresh asks again for the buttons it asked
 --      for, leaves one that is not on screen for when it is, and does not call its Refresh().
 --
--- Its auction house's rows have no word in the API. Every item icon of its windows is set
--- through DaylightUI.Win.Parts.SetItemIcon(frame, texture, quality), which returns the
--- quality's color; a table's row frame has its kind, its index and the row's data on it by
--- then (Windows/Parts.lua, Table:Draw), a search result's data the auction house's key for it
--- (DaylightUI_AuctionHouse/BuyPage.lua, rowOf). API.For(addon).Hook(tbl, name, fn) calls fn
--- after the function with its arguments, keeps the function's results, and returns false
--- for a table it does not take.
+-- Since API 1.31 its auction rows, its mailbox's letters and items, a quest's items and the
+-- picked recipe's result are frames the API hands over as it does the vendor's tiles
+-- (API.md, "Items at the Auction House, in the mail, on quests and recipes"; Windows/Parts.lua,
+-- Parts.ForPlugins, and API.lua, Report.Shelf, in 3.0.1): after each fill of a list, a frame the
+-- fill no longer has lets go ("FrameRemoved"), then "FrameStyled" comes for each frame on show
+-- with its unit. API.AuctionItem(row) is page, a copy of the item key, itemID, auctionID;
+-- API.QuestItem(tile) is questID, type, index, link (nil until the game has the item). A
+-- "mailrow"'s unit is the letter's index, a "mailitem"'s "<letter>:<attachment>", a
+-- "senditem"'s the send slot, a "questitem"'s "<quest>:<type>:<index>", a "craftresult"'s the
+-- recipe's ID. world.Shelf below tells a fill so.
 --
---  13. The auction rows' feature finds its hook points and hooks the function. A search
---      result's row is asked for with the item of its key, on a frame of this addon's over
---      the row's icon; a row of the toon's own auctions with its item. A row filled again as
---      it was asks for nothing, and no other frame whose icon is set is touched.
+--  13. The auction rows' feature finds its hook points and listens for "auctionrow". A
+--      search result's row is asked for with the item of its key, on the frame Daylight UI
+--      attaches to the row, over its icon; a row of the toon's own auctions with its item. A
+--      row filled again as it was asks for nothing; one with another item or another level is
+--      asked for again; one with no item, and one let go, is cleared.
 --  14. A refresh asks again for a row on screen and leaves one that is not for when it is.
---  15. A hook Daylight UI does not take, and a function that is gone: noted, nothing asked.
---
--- Its mailbox has no word in the API either. Mail/Inbox.lua: Inbox.Render(pane) fills the list
--- and the letter, whose pieces are in Inbox.list.pieces and Inbox.letter.pieces afterwards (a
--- line has its spec as `lineSpec`, with the `id` Inbox.LineIds(letters) gave its letter; an
--- item's tile its spec as `spec`, with the item's name, and the size of its icon as `iconSize`),
--- and Inbox.Picked() is the letter picked, with its `index`. The list leaves out the letters its
--- filters hide. Mail/Send.lua: Send.Render(page) fills the Send page, whose tiles are in
--- Send.page.pieces, the last an empty one (`spec.empty`) while a slot is free.
--- API.For(addon).Wrap(tbl, name, fn) calls fn(original, ...) in the function's place.
---
---  16. The mailbox's feature finds its hook points, hooks the two fills and wraps the ids.
---  17. The tiles of the letter picked are asked for with its attachments, the empty places
---      left out, as copies the toon holds; a fill as it was asks for nothing; a tile that is
---      hidden, and one whose name is not its attachment's, is cleared.
---  18. A letter's line is asked for with the letter's first item, by the id of the line, with
---      letters hidden by a filter and after the inbox has moved up; a letter with no item has
---      nothing on its line. The layout editor's one note names the list beside the rows.
---  19. The Send page's tiles are asked for with the items attached; the empty one is left.
+--  15. A hook Daylight UI does not take (the Sell page's), an API without AuctionItem or
+--      QuestItem: noted, nothing of theirs asked, the rest drawn all the same.
+--  16. The mailbox's feature finds its hook points.
+--  17. An open letter's tiles are asked for with the attachments at their places, as copies
+--      the toon holds; a fill as it was asks for nothing; a tile let go, and one whose place
+--      holds nothing in the game, is cleared.
+--  18. A letter's line is asked for with the letter's first item, by its index, and again at
+--      its new index after the inbox has moved up; a letter with no item has nothing on it.
+--  19. The Send page's tiles are asked for with the items attached, by their slots.
 --  20. A refresh asks again for what is on screen and leaves what is not for when it is.
---  21. A wrap Daylight UI does not take, ids that are gone, no word of the letter picked, a
---      mailbox that is gone: noted, and the parts that have their functions are drawn all the
---      same.
---
--- A quest's items, on a quest's page of its NPC window (Npc/Window.lua, tilesFor) and of its
--- quest journal (DaylightUI_Quests/Journal.lua, rewardTiles), are tiles of the same making as a
--- letter's, whose spec has a `link` function that answers with the item's link (a spell's for a
--- spell the quest teaches, nothing for a sample). A vendor's tile has one too, and `shopItem`
--- (Npc/Shop.lua); a material of a recipe has one and `mat` (Craft/Recipe.lua).
---
---  22. The quests' feature hooks the function the icons are set through. A tile that names an
---      item's link is asked for with it, by the QuestLog feature's rules; one that names a
---      spell's, none yet, or is a vendor's or a recipe's, is not.
+--  21. A Daylight UI older than 1.31: the four features note it, nothing of theirs is asked.
+--  22. The quests' feature listens for "questitem". A tile is asked for with its item's link,
+--      by the QuestLog feature's rules, with the count the NPC names while it has the quest open
+--      and the quest log's otherwise; a link that is no item's, or none yet, is not; a sample's
+--      tile is, under a place of its own, and no count is asked of the game for it.
 --
 -- A loot roll's card has a frame kind in the API ("rollcard", API 1.13): a painter is called as
 -- fn(card, parts, info) with parts.icon a texture and info = { rollID, link, done, sample }, and
@@ -90,14 +76,12 @@
 --      game is asked for the tooltip of a roll of its own that is not over.
 --
 -- The profession window's list has a frame kind too ("craftrow": "FrameStyled" comes with the
--- line and the recipe's ID after each fill, Craft/List.lua). The recipe that is picked has
--- none: Craft/Recipe.lua, Recipe.Fill(pane, recipe) fills its pane, whose first piece is then
--- a line whose spec has the recipe (`recipe`) and a `link` function, which answers with the
--- link of the item made and with nothing for an enchantment.
+-- line and the recipe's ID after each fill, Craft/List.lua), and the picked recipe's result line
+-- ("craftresult", 1.31) as above.
 --
---  24. The profession window's feature listens for the list's lines and hooks the pane's fill.
---      A line is asked for with what the client says its recipe makes, the picked recipe's
---      line with what its own spec says, both by the TradeSkill feature's rules.
+--  24. The profession window's feature listens for both. A line, and the picked recipe's
+--      result, is asked for with what the client says its recipe makes, by the TradeSkill
+--      feature's rules.
 --
 -- Daylight UI's bags ask with options of their own for every slot (DaylightUI_Bags/Plugins.lua:
 -- a fixed place, 16 across) and pin the icon to the slot once, when they make its widget.
@@ -107,15 +91,17 @@
 --      back, and off again the icon is pinned where Daylight UI had it. An answer that raises
 --      an error leaves the request to the window's own options.
 --
--- Daylight UI's Rich tooltips (DaylightUI_Tooltip/Rich/Items.lua): on a comparison tooltip's
--- card the client's stat changes are chips at the foot. RichItems.Changes(lines, from, n) makes
--- them from the lines after the item's own (each { left = its text, ... }): it returns the
--- chips, each { text, colour }, and the numbers of the lines they took. The module's parts are
--- reached by DaylightUI:GetModule("Tooltip").ns, and API.Colors() has the colours.
+-- Daylight UI's Rich tooltips: on a comparison tooltip's card the client's stat changes are
+-- chips at the foot. A plugin adds its own with lines.Chip(text, colour) from a function it
+-- registered with API.For(addon).AddTooltipLines("compare", fn), which Daylight UI calls with
+-- (lines, { link, itemID, style }) while the client fills the tooltip; API.Colors() has the
+-- colours (API 1.31).
 --
---  27. The tooltip's feature wraps that function once Daylight UI's tooltips are loaded. A line
---      this addon wrote is the last of the chips, in the colour of what it is, and is taken as
---      the stat changes' lines are; a line that says more than a chip can stays a line.
+--  27. The tooltip's feature registers one such function. In the rich look it hands each gain
+--      the tooltip feature offers (TakeComparisonChips, stood in for here) over as a chip in
+--      the colour of what it is, and answers whether it took it; in the simple look, or with no
+--      chip in the lines, it asks nothing. An older API, or one without a part, registers
+--      nothing and is noted.
 --
 -- The auction module's Sell page (DaylightUI_AuctionHouse/SellPage.lua, 2.8.4) lists what the
 -- bags hold that the auction house takes. Its parts are reached by
@@ -169,9 +155,9 @@ return function(H, S)
         local game = H.StockGame(TOON, ITEMS)
         local world = { game = game, asked = {}, cleared = {}, listeners = {}, info = {}, holders = {}, icons = {},
             stacks = {}, tooltipsAsked = {}, painters = {}, lateRefreshes = 0, iconsSet = 0, hookOwners = {},
-            mailbox = {}, sending = {}, ours = {} }
+            mailbox = {}, sending = {}, ours = {}, tooltipLines = {} }
 
-        local api = { major = apiIs == "another major version" and 2 or 1, minor = 16 }
+        local api = { major = apiIs == "another major version" and 2 or 1, minor = apiIs == "an older API" and 30 or 31 }
         world.modules = {}
         if apiIs ~= "without Colors" then
             function api.Colors()
@@ -199,47 +185,31 @@ return function(H, S)
                 return part == "icon" and world.icons[tile] or nil
             end
         end
-        local parts = {}
-        if apiIs ~= "without SetItemIcon" then
-            function parts.SetItemIcon(frame, texture, quality)
-                world.iconsSet = world.iconsSet + 1
-                return 0.1, 0.2, 0.3
+        -- What an item frame of 1.31 shows (world.itemInfo[frame]), as API.AuctionItem and
+        -- API.QuestItem answer for it (the item key a copy, as Daylight UI hands it).
+        world.itemInfo = {}
+        if apiIs ~= "without AuctionItem" then
+            function api.AuctionItem(frame)
+                local info = world.itemInfo[frame]
+                if not (info and info.page) then
+                    return nil
+                end
+                local key = info.itemKey and H.DeepCopy(info.itemKey) or nil
+                return info.page, key, info.id, info.auctionID
             end
         end
+        if apiIs ~= "without QuestItem" then
+            function api.QuestItem(frame)
+                local info = world.itemInfo[frame]
+                if not (info and info.questID) then
+                    return nil
+                end
+                return info.questID, info.type, info.index, info.link
+            end
+        end
+        local parts = {}
         parts.LINE_ICON = 28
         world.parts = parts
-        -- The mailbox's two pages, as far as the feature reads them. The fills themselves are
-        -- the world's (FillInbox, FillSend), which calls these as Daylight UI does.
-        local inbox = { list = { pieces = {} }, letter = { pieces = {} } }
-        function inbox.Render(pane)
-            world.inboxFills = (world.inboxFills or 0) + 1
-        end
-        if apiIs ~= "without Picked" then
-            function inbox.Picked()
-                return world.picked
-            end
-        end
-        if apiIs ~= "without LineIds" then
-            function inbox.LineIds(letters)
-                local ids = {}
-                for _, letter in ipairs(letters) do
-                    ids[letter] = "letter:" .. letter.serial
-                end
-                return ids
-            end
-        end
-        local send = { page = { pieces = {} } }
-        function send.Render(page)
-            world.sendFills = (world.sendFills or 0) + 1
-        end
-        world.inboxPage, world.sendPage = inbox, send
-        -- The profession window's pane of the recipe that is picked.
-        local recipePage = { pane = { pieces = {} } }
-        function recipePage.Fill(pane, recipe)
-            world.recipeFills = (world.recipeFills or 0) + 1
-        end
-        world.recipePage = recipePage
-        world.ours[parts], world.ours[inbox], world.ours[send], world.ours[recipePage] = true, true, true, true
         function api.For(name)
             return {
                 Paint = function(kind, fn)
@@ -267,17 +237,13 @@ return function(H, S)
                     world.skins[#world.skins + 1] = { addon = addon, fn = fn, owner = name }
                     return true
                 end,
-                Wrap = function(tbl, key, fn)
-                    local original = rawget(tbl, key)
-                    if apiIs == "the wrap refused" or not world.ours[tbl] or type(original) ~= "function" then
-                        return false
-                    end
-                    world.hookOwners[original] = name
-                    tbl[key] = function(...)
-                        return fn(original, ...)
-                    end
-                    return {}
-                end,
+                -- A plugin's tooltip lines (world.tooltipLines[kind]).
+                AddTooltipLines = apiIs ~= "without tooltip lines" and function(kind, fn)
+                    world.tooltipLines[kind] = world.tooltipLines[kind] or {}
+                    local entry = { fn = fn, owner = name }
+                    table.insert(world.tooltipLines[kind], entry)
+                    return entry
+                end or nil,
             }
         end
         -- The frames the API names for another addon to dock to (world.frames[name]), and the
@@ -288,9 +254,19 @@ return function(H, S)
         end
         world.api = api
         game:Set("DaylightUI", { API = api, Win = { Parts = parts },
-            GetModule = function(_, name) return world.modules[name] end,
-            Mail = apiIs ~= "without the mailbox" and { Inbox = inbox, Send = send } or nil,
-            Craft = apiIs ~= "without the mailbox" and { Recipe = recipePage } or nil })
+            GetModule = function(_, name) return world.modules[name] end })
+        -- The quest an NPC has open (world.npcQuest), and how many of an item each of the game's
+        -- lists of a quest names: world.questCounts["<quest>:<list>:<index>"], by the NPC's word
+        -- or the quest log's.
+        world.questCounts, world.questCountsAsked = {}, {}
+        game:Set("GetQuestID", function() return world.npcQuest or 0 end)
+        local function QuestCount(how, questID, list, index)
+            world.questCountsAsked[#world.questCountsAsked + 1] = string.format("%s %s:%s:%s", how, tostring(questID), list, tostring(index))
+            return "Sold Thing", 134400, world.questCounts[string.format("%s:%s:%s", tostring(questID), list, tostring(index))] or 1, 1, true
+        end
+        game:Set("GetQuestItemInfo", function(list, index) return QuestCount("npc", world.npcQuest, list, index) end)
+        game:Set("GetQuestLogChoiceInfo", function(index, questID) return QuestCount("log", questID, "choice", index) end)
+        game:Set("GetQuestLogRewardInfo", function(index, questID) return QuestCount("log", questID, "reward", index) end)
         game:Set("C_TradeSkillUI.GetRecipeInfo", function(recipeID)
             return world.recipes and world.recipes[recipeID] or nil
         end)
@@ -573,26 +549,55 @@ return function(H, S)
             function item:GetCaerdonStatus() return true, "own", nil, {}, nil end
             core:UpdateButton(slot, item, feature, { bag = 0, slot = index }, { fixedStatusPosition = true })
         end
-        -- A row of one of Daylight UI's tables, as the table has it when it fills it, and
-        -- one fill of it: the icon set through the table's field, as Daylight UI calls it.
-        function world.Row(data, parent)
-            local row = client:NewFrame("Button", nil, parent)
-            row:SetSize(600, 36)
-            row.kind, row.index, row.data, row.iconSize = data and data.kind, 1, data, 28
-            row.icon = client:NewFrame("Texture", nil, row)
-            return row
+        -- An item frame of 1.31 as Daylight UI makes it: a button with an icon of the size its
+        -- list makes (a row's or a line's 28, a tile's 34), on a page, and the frame it attaches
+        -- for other addons. `page` is the list's frame; one is made where none is given.
+        function world.ItemFrame(iconSize, page, isDaylights)
+            local frame = client:NewFrame("Button", nil, page or client:NewFrame("Frame"))
+            frame:SetSize(280, 36)
+            local icon = client:NewFrame("Texture", nil, frame)
+            icon:SetSize(iconSize, iconSize)
+            world.icons[frame] = icon
+            if isDaylights ~= false then
+                world.holders[frame] = client:NewFrame("Frame", nil, frame)
+            end
+            return frame
         end
-        function world.FillRow(row)
-            local r, g, b = world.parts.SetItemIcon(row, 134400, 1)
+        -- One fill of a list of 1.31's frames of one kind, as Daylight UI tells it: each frame
+        -- the last fill had and this one has not lets go ("FrameRemoved"), then what each frame
+        -- shows is set (world.itemInfo) and "FrameStyled" comes for each, in order. entries:
+        -- { { frame, unit, info, isPreview }, ... }. `list` names the list (a kind can have two);
+        -- by default the kind.
+        world.told = {}
+        function world.Shelf(kind, entries, list)
+            list = list or kind
+            local now = {}
+            for _, entry in ipairs(entries) do
+                now[entry[1]] = true
+            end
+            for frame, unit in pairs(world.told[list] or {}) do
+                if not now[frame] then
+                    world.itemInfo[frame] = nil
+                    world.Send("FrameRemoved", kind, frame, unit, false)
+                end
+            end
+            local told = {}
+            for _, entry in ipairs(entries) do
+                world.itemInfo[entry[1]] = entry[3]
+                told[entry[1]] = entry[2]
+            end
+            world.told[list] = told
+            for _, entry in ipairs(entries) do
+                world.Send("FrameStyled", kind, entry[1], entry[2], entry[4] or false)
+            end
             client:Tick(3)
-            return r, g, b
         end
-        -- The mailbox's pooled pieces, as a stack of Daylight UI's hands them out: the n-th
+        -- The Sell page's pooled pieces, as a stack of Daylight UI's hands them out: the n-th
         -- piece of a kind is the same frame at every fill, and one a fill does not use is
         -- hidden.
         local pools, pages = {}, {}
         -- The page a pool's pieces are on (a stack's scroll child).
-        function world.MailPage(pool)
+        function world.ListPage(pool)
             pages[pool] = pages[pool] or client:NewFrame("Frame")
             return pages[pool]
         end
@@ -600,7 +605,7 @@ return function(H, S)
             pools[pool] = pools[pool] or {}
             local piece = pools[pool][at]
             if not piece then
-                piece = make(world.MailPage(pool))
+                piece = make(world.ListPage(pool))
                 pools[pool][at] = piece
             end
             piece:Show()
@@ -620,99 +625,6 @@ return function(H, S)
             end)
             line.lineSpec = lineSpec
             return line
-        end
-        local function Tile(pool, at, spec)
-            local tile = Take(pool, at, function(page)
-                local made = client:NewFrame("Button", nil, page)
-                made:SetSize(150, 44)
-                made.iconSize = 34
-                made.icon = client:NewFrame("Texture", nil, made)
-                return made
-            end)
-            tile.spec = spec
-            return tile
-        end
-        function world.MailLine(at) return pools.lines and pools.lines[at] end
-        function world.MailTile(at) return pools.tiles and pools.tiles[at] end
-        function world.SendTile(at) return pools.sendTiles and pools.sendTiles[at] end
-        -- One fill of the inbox page, as Daylight UI does it: an id for each letter, a line
-        -- for each one its filters leave (`hidden`: the letters they hide), the letter that is
-        -- picked with a tile for each attachment it holds (`misnamed`: a place whose tile is
-        -- given another name), and its function. A letter keeps its id while it is the same
-        -- letter (`serials`: which letter is at each index; by default the index itself).
-        function world.FillInbox(pickedLetter, hidden, misnamed, serials)
-            local letters = {}
-            for index = 1, 50 do
-                if world.mailbox[index] then
-                    letters[#letters + 1] = { index = index, serial = serials and serials[index] or index }
-                end
-            end
-            local ids = world.inboxPage.LineIds and world.inboxPage.LineIds(letters) or {}
-            HideAll("lines")
-            HideAll("header")
-            HideAll("tiles")
-            local lines, picked = {}, nil
-            for _, letter in ipairs(letters) do
-                if not (hidden and hidden[letter.index]) then
-                    lines[#lines + 1] = Line("lines", #lines + 1, { id = ids[letter], text = "Letter", sub = "Sender" })
-                end
-                if letter.index == pickedLetter then
-                    picked = letter
-                end
-            end
-            world.inboxPage.list.pieces = lines
-            world.picked = picked
-            local pieces = {}
-            if picked then
-                -- The letter's head is a line too, with no id; its text a plain piece.
-                pieces[1] = Line("header", 1, { text = "Letter", sub = "From Sender" })
-                pieces[2] = Take("text", 1, function(page) return client:NewFrame("Frame", nil, page) end)
-                local shown = 0
-                for place = 1, 16 do
-                    local held = world.mailbox[picked.index][place]
-                    if held then
-                        shown = shown + 1
-                        pieces[#pieces + 1] = Tile("tiles", shown, { count = held[2], quality = 1,
-                            name = misnamed == place and "Another Thing" or ITEMS[held[1]].name })
-                    end
-                end
-            end
-            world.inboxPage.letter.pieces = pieces
-            world.inboxPage.Render()
-            client:Tick(3)
-        end
-        -- One fill of the Send page: a tile for each item attached, and one to drop the next
-        -- on while a slot is free.
-        function world.FillSend(misnamed)
-            HideAll("sendTiles")
-            local pieces = {}
-            for slot = 1, 12 do
-                local held = world.sending[slot]
-                if held then
-                    pieces[#pieces + 1] = Tile("sendTiles", #pieces + 1, { count = held[2], quality = 1,
-                        name = misnamed == slot and "Another Thing" or ITEMS[held[1]].name })
-                end
-            end
-            if #pieces < 12 then
-                pieces[#pieces + 1] = Tile("sendTiles", #pieces + 1, { name = "Drop an item here", empty = true })
-            end
-            world.sendPage.page.pieces = pieces
-            world.sendPage.Render(world.sendPage.page)
-            client:Tick(3)
-        end
-        -- One fill of the picked recipe's pane: the line of what the recipe makes first (its
-        -- spec with the recipe, `carried` where the line is another recipe's), then a text.
-        function world.ResultLine() return pools.result and pools.result[1] end
-        function world.FillRecipe(recipe, link, carried)
-            HideAll("result")
-            local pieces = {}
-            if recipe then
-                pieces[1] = Line("result", 1, { recipe = carried or recipe, text = "Recipe", link = function() return link end })
-                pieces[2] = Take("recipeText", 1, function(page) return client:NewFrame("Frame", nil, page) end)
-            end
-            world.recipePage.pane.pieces = pieces
-            world.recipePage.Fill(world.recipePage.pane, recipe)
-            client:Tick(3)
         end
         -- The auction module, which the world gets as its addon is loaded: the Sell page and
         -- the module's word on the bags, as far as the feature reads them. `what` leaves a
@@ -819,9 +731,10 @@ return function(H, S)
             events[#events + 1] = listener.event .. " as " .. tostring(listener.owner)
         end
         table.sort(events)
-        Equal(table.concat(events, ", "), "FrameRemoved as CaerdonWardrobe, FrameRemoved as CaerdonWardrobe, FrameRemoved as CaerdonWardrobe, " ..
-            "FrameStyled as CaerdonWardrobe, FrameStyled as CaerdonWardrobe",
-            label .. "it listens to the two frame events under this addon's name (as the profession window's feature does, and the roll cards' to one)")
+        Equal(table.concat(events, ", "), string.rep("FrameRemoved as CaerdonWardrobe, ", 7) ..
+            string.rep("FrameStyled as CaerdonWardrobe", 6, ", "),
+            label .. "it listens to the two frame events under this addon's name (as do the profession window's list and its " ..
+            "picked recipe, the auction rows, the mailbox and the quests' items, and the roll cards to one)")
         Equal(#world.client.errors, 0, label .. "no error at the start")
 
         -- 2.
@@ -1036,25 +949,30 @@ return function(H, S)
         local auctionRows = core:GetFeature("DaylightUIAuction")
         Check(auctionRows ~= nil, label .. "auction: the file registers its feature")
         local rowNoted = auctionRows and auctionRows.hookPointsNoted or {}
-        for _, point in ipairs({ "DaylightUI.API.For", "DaylightUI.API.For(addon).Hook", "DaylightUI.Win.Parts.SetItemIcon",
-            "DaylightUI.Win.Parts.SetItemIcon hooked" }) do
+        for _, point in ipairs({ "DaylightUI.API.On", "DaylightUI.API.Attach", "DaylightUI.API.GetPart",
+            "DaylightUI.API.AuctionItem", "DaylightUI.API 1.31 item frames" }) do
             Equal(rowNoted[point] and rowNoted[point].found, 1, label .. "auction: the hook point " .. point .. " is noted as found")
         end
-        Equal(world.hookOwner, "CaerdonWardrobe", label .. "auction: the hook is made under this addon's name")
+        Equal(next(world.hookOwners), nil, label .. "auction: nothing of Daylight UI's is hooked for the rows")
 
+        local function AuctionRow(page)
+            return world.ItemFrame(28, page)
+        end
         local resultKey = { itemID = ARROWS, itemLevel = 16, itemSuffix = 0, battlePetSpeciesID = 0 }
-        local result = world.Row({ kind = "line", key = tostring(ARROWS), base = tostring(ARROWS), itemID = ARROWS,
-            itemKey = resultKey, qty = 3, unit = 2200 })
-        local r, g, b = world.FillRow(result)
-        Equal(table.concat({ r, g, b }, " "), "0.1 0.2 0.3", label .. "auction: Daylight UI's function still answers its caller")
+        local result = AuctionRow()
+        local resultHolder = world.holders[result]
+        local resultUnit = "buy:" .. ARROWS
+        world.Shelf("auctionrow", { { result, resultUnit, { page = "buy", itemKey = resultKey, id = ARROWS } } })
         local asked = world.LastOn(result)
         Equal(asked.id, ARROWS, label .. "auction: a search result's row is asked for with its item")
-        Check(asked.button ~= nil and asked.button ~= result, label .. "auction: on a frame of this addon's, not on the row")
+        Check(asked.button == resultHolder, label .. "auction: on the frame Daylight UI attaches to the row")
         Check(asked.feature == auctionRows, label .. "auction: as this feature's button")
-        Equal(asked.key, "row-" .. ARROWS .. "-16", label .. "auction: under the row's key and the listing's level")
-        Check(asked.locationInfo and asked.locationInfo.itemKey == resultKey, label .. "auction: with the auction house's key, for its tooltip")
+        Equal(asked.key, "row-" .. resultUnit, label .. "auction: under the row's unit")
+        Check(asked.locationInfo and asked.locationInfo.itemKey and asked.locationInfo.itemKey.itemLevel == 16,
+            label .. "auction: with the auction house's key, for its tooltip")
         Equal(asked.item and asked.item.extraData and asked.item.extraData.overrideItemLevel, 16,
             label .. "auction: the item is the Auction feature's for that key (the listing's level beside it)")
+        Check((asked.options or {}).relativeFrame == world.icons[result], label .. "auction: placement: over the row's icon")
         Equal((asked.options or {}).statusProminentSize, core:GetSlotStatusSize(28, 28), label .. "auction: placement: sized to the row's icon")
         Equal((asked.options or {}).keepInsideWhenClipped, true, label .. "auction: placement: inside where the row leaves no room")
         Equal((asked.options or {}).slotScale, core:GetSlotScale(28, 28), label .. "auction: placement: the texts sized to the row's icon too")
@@ -1070,13 +988,27 @@ return function(H, S)
         Equal(shown and shown.bindingStatus and shown.bindingStatus.shouldShow, false, label .. "auction: rules: the Auction feature's answer (no binding text)")
         Equal(shown and shown.statusIcon, nil, label .. "auction: rules: and the whole of a draw on the one button")
 
-        world.FillRow(result)
+        world.Shelf("auctionrow", { { result, resultUnit, { page = "buy", itemKey = resultKey, id = ARROWS } } })
         Equal(world.TimesAskedOn(result), 1, label .. "auction: a row filled again as it was asks for nothing")
-        result.data = { kind = "line", key = tostring(BREAD), itemID = BREAD,
-            itemKey = { itemID = BREAD, itemLevel = 0, itemSuffix = 0, battlePetSpeciesID = 0 } }
-        world.FillRow(result)
+        local breadUnit = "buy:" .. BREAD
+        world.Shelf("auctionrow", { { result, breadUnit, { page = "buy", id = BREAD,
+            itemKey = { itemID = BREAD, itemLevel = 0, itemSuffix = 0, battlePetSpeciesID = 0 } } } })
         Equal(world.LastOn(result).id, BREAD, label .. "auction: a row that shows another result is asked for with it")
-        Check(world.LastOn(result).button == asked.button, label .. "auction: on the same frame")
+        Equal(world.LastOn(result).key, "row-" .. breadUnit, label .. "auction: under its unit")
+        Check(world.LastOn(result).button == resultHolder, label .. "auction: on the same frame")
+        -- The same unit with another listing's level (a refill of the same search).
+        world.Shelf("auctionrow", { { result, breadUnit, { page = "buy", id = BREAD,
+            itemKey = { itemID = BREAD, itemLevel = 12, itemSuffix = 0, battlePetSpeciesID = 0 } } } })
+        Equal(world.LastOn(result).item and world.LastOn(result).item.extraData and world.LastOn(result).item.extraData.overrideItemLevel, 12,
+            label .. "auction: a row whose listing has another level is asked for with it")
+        world.Shelf("auctionrow", { { result, breadUnit, { page = "buy", id = BREAD,
+            itemKey = { itemID = BREAD, itemLevel = 0, itemSuffix = 0, battlePetSpeciesID = 0 } } } })
+        -- The same unit holding another item (Daylight UI's new occupant of a key), and back.
+        world.Shelf("auctionrow", { { result, breadUnit, { page = "buy", id = KNIFE,
+            itemKey = { itemID = KNIFE, itemLevel = 0, itemSuffix = 0, battlePetSpeciesID = 0 } } } })
+        Equal(world.LastOn(result).id, KNIFE, label .. "auction: a row whose unit holds another item is asked for with it")
+        world.Shelf("auctionrow", { { result, breadUnit, { page = "buy", id = BREAD,
+            itemKey = { itemID = BREAD, itemLevel = 0, itemSuffix = 0, battlePetSpeciesID = 0 } } } })
 
         -- A result that names a suffix. The client's link for the key is the item's without
         -- it; on WoW Forever the client also has a real piece of the key's, and the row is
@@ -1085,9 +1017,9 @@ return function(H, S)
         world.keyNames = { [301] = "Sold Thing " .. KNIFE, [302] = "Sold Thing " .. KNIFE .. " of the Bear" }
         world.samples = { [301] = KNIFE, [302] = KNIFE, [303] = BREAD }
         local function Suffixed(suffix)
-            local row = world.Row({ kind = "line", key = KNIFE .. ":" .. suffix, itemID = KNIFE,
-                itemKey = { itemID = KNIFE, itemLevel = 5, itemSuffix = suffix, battlePetSpeciesID = 0 } })
-            world.FillRow(row)
+            local row = AuctionRow()
+            world.Shelf("auctionrow", { { row, "buy:" .. KNIFE .. ":" .. suffix, { page = "buy", id = KNIFE,
+                itemKey = { itemID = KNIFE, itemLevel = 5, itemSuffix = suffix, battlePetSpeciesID = 0 } } } }, "suffixed" .. suffix)
             local item = world.LastOn(row).item
             return item, item and item.extraData or {}
         end
@@ -1113,35 +1045,39 @@ return function(H, S)
             Equal(world.samplesAsked, nil, label .. "auction: (and still nothing asked)")
         end
 
-        local mine = world.Row({ kind = "line", auctionID = 77, key = KNIFE .. ":-15", itemID = KNIFE, qty = 1, unit = 500 })
-        world.FillRow(mine)
+        -- My auctions: the key and the auction's ID.
+        local mine = AuctionRow()
+        world.Shelf("auctionrow", { { mine, "mine:77", { page = "mine", auctionID = 77, id = KNIFE,
+            itemKey = { itemID = KNIFE, itemLevel = 0, itemSuffix = 0, battlePetSpeciesID = 0 } } } }, "mine")
         Equal(world.LastOn(mine).id, KNIFE, label .. "auction: a row of the toon's own auctions is asked for with its item")
-        Equal(world.LastOn(mine).key, "row-" .. KNIFE .. ":-15-0", label .. "auction: under its key")
+        Equal(world.LastOn(mine).key, "row-mine:77", label .. "auction: under its unit")
 
-        -- A row of another kind (were it to carry an item), a row with no item, a tile, a
-        -- frame of no table. Each has its icon and nothing else on it.
-        local step = world.Row({ kind = "step", itemID = ARROWS, qty = 2, unit = 2200 })
-        local noItem = world.Row({ kind = "line", qty = 2 })
-        local tile = world.Row(nil)
-        tile.spec = { texture = 134400 }
-        tile.data = { kind = "line", itemID = ARROWS }
-        local plain = world.Row({ kind = "line", itemID = ARROWS })
-        plain.index = nil
-        for _, other in ipairs({ step, noItem, tile, plain }) do
-            world.FillRow(other)
-        end
-        world.parts.SetItemIcon(nil, 134400, 1)
-        world.parts.SetItemIcon("a word", 134400, 1)
-        Equal(world.TimesAskedOn(step) + world.TimesAskedOn(noItem) + world.TimesAskedOn(tile) + world.TimesAskedOn(plain), 0,
-            label .. "auction: a frame that is no item's row is not asked for")
-        Equal(step:GetNumChildren() + noItem:GetNumChildren() + tile:GetNumChildren() + plain:GetNumChildren(), 4,
-            label .. "auction: and no frame of this addon's is made on it")
+        -- A row the API has no item for, another kind's frame with an item's info, a frame that
+        -- is not Daylight UI's.
+        local noItem, otherKind, foreign = AuctionRow(), AuctionRow(), world.ItemFrame(28, nil, false)
+        world.Shelf("auctionrow", { { noItem, "buy:0", { page = "buy" } }, { foreign, "buy:1", { page = "buy", id = ARROWS } } }, "others")
+        world.itemInfo[otherKind] = { page = "buy", id = ARROWS }
+        world.Send("FrameStyled", "shoptile", otherKind, "buy:1", false)
+        world.client:Tick(3)
+        Equal(world.TimesAskedOn(noItem) + world.TimesAskedOn(otherKind) + world.TimesAskedOn(foreign), 0,
+            label .. "auction: a row with no item, another kind's frame and one Daylight UI attaches nothing to are not asked for")
+        -- A row that showed an item and has none now, and a row that is let go.
+        local clearedBefore13 = world.cleared[resultHolder] or 0
+        world.Shelf("auctionrow", { { result, breadUnit, { page = "buy" } } })
+        Equal(core:GetAskedOf(result), nil, label .. "auction: a row that shows no item any more is cleared")
+        Equal((world.cleared[resultHolder] or 0) - clearedBefore13, 1, label .. "auction: what was drawn on it with it")
+        world.Shelf("auctionrow", { { result, breadUnit, { page = "buy", id = BREAD,
+            itemKey = { itemID = BREAD, itemLevel = 0, itemSuffix = 0, battlePetSpeciesID = 0 } } } })
+        Equal(world.LastOn(result).id, BREAD, label .. "auction: with its item again, it is asked for again")
+        local mineHolder = world.holders[mine]
+        world.Shelf("auctionrow", {}, "mine")
+        Equal(core:GetAskedOf(mineHolder), nil, label .. "auction: a row that is let go is cleared")
         Equal(#world.client.errors, 0, label .. "auction: no error")
 
         -- 14.
         local page = world.client:NewFrame("Frame")
-        local hiddenRow = world.Row({ kind = "line", key = tostring(ARROWS), itemID = ARROWS }, page)
-        world.FillRow(hiddenRow)
+        local hiddenRow = AuctionRow(page)
+        world.Shelf("auctionrow", { { hiddenRow, "buy:" .. ARROWS, { page = "buy", id = ARROWS } } }, "hidden")
         world.client:SetFrameShown(page, false)
         local resultBefore, hiddenRowBefore = world.TimesAskedOn(result), world.TimesAskedOn(hiddenRow)
         auctionRows:Refresh()
@@ -1152,7 +1088,8 @@ return function(H, S)
         world.client:SetFrameShown(page, true)
         world.client:Tick(3)
         Equal(world.TimesAskedOn(hiddenRow), hiddenRowBefore + 1, label .. "auction: and is asked for when its page comes back")
-        world.FillRow(result)
+        world.Shelf("auctionrow", { { result, breadUnit, { page = "buy", id = BREAD,
+            itemKey = { itemID = BREAD, itemLevel = 0, itemSuffix = 0, battlePetSpeciesID = 0 } } } })
         Equal(world.TimesAskedOn(result), resultBefore + 1, label .. "auction: the fill after a refresh's ask asks for nothing")
         Equal(#world.client.errors, 0, label .. "auction: no error at a refresh")
 
@@ -1161,34 +1098,34 @@ return function(H, S)
         Check(mail ~= nil, label .. "mail: the file registers its feature")
         local mailNoted = mail and mail.hookPointsNoted or {}
         local declared = mail and mail.integration and mail.integration.hookPoints or {}
-        Equal(#declared, 10, label .. "mail: ten hook points are declared")
+        Equal(#declared, 4, label .. "mail: four hook points are declared")
         for _, point in ipairs(declared) do
             Equal(mailNoted[point] and mailNoted[point].found, 1, label .. "mail: the hook point " .. point .. " is noted as found")
         end
-        local mailOwners = {}
-        for _, owner in pairs(world.hookOwners) do
-            mailOwners[#mailOwners + 1] = owner
-        end
-        Equal(table.concat(mailOwners, ", "), "CaerdonWardrobe, CaerdonWardrobe, CaerdonWardrobe, CaerdonWardrobe, CaerdonWardrobe, CaerdonWardrobe",
-            label .. "mail: its two hooks and its wrap are made under this addon's name (beside the rows', the quests' and the recipe pane's hooks)")
         local gameMail = core:GetFeature("Mail")
         Check(mail:GetDisplayRules() ~= nil and mail:GetDisplayRules() == gameMail:GetDisplayRules(),
             label .. "mail: rules: the Mail feature's display rules")
         Equal(mail:GetStatusRules(), gameMail:GetStatusRules(), label .. "mail: rules: and its status rules")
 
         -- 17. Three letters: arrows and a knife with an empty place between, nothing, bread.
+        -- Daylight UI hands over the open letter's items by their places in the letter.
         world.mailbox = { { [1] = { ARROWS, 20 }, [3] = { KNIFE } }, {}, { [2] = { BREAD } } }
-        world.FillInbox(1)
-        local firstTile, secondTile = world.MailTile(1), world.MailTile(2)
+        local letterPage = world.client:NewFrame("Frame")
+        local firstTile, secondTile = world.ItemFrame(34, letterPage), world.ItemFrame(34, letterPage)
+        local function OpenLetter(entries)
+            world.Shelf("mailitem", entries)
+        end
+        OpenLetter({ { firstTile, "1:1" }, { secondTile, "1:3" } })
         local onFirst, onSecond = world.LastOn(firstTile), world.LastOn(secondTile)
         Equal(onFirst.id, ARROWS, label .. "mail: a letter's tile is asked for with its attachment")
-        Check(onFirst.button ~= nil and onFirst.button ~= firstTile, label .. "mail: on a frame of this addon's, not on the tile")
+        Check(onFirst.button == world.holders[firstTile], label .. "mail: on the frame Daylight UI attaches to the tile")
         Check(onFirst.feature == mail, label .. "mail: as this feature's button")
         Equal(onFirst.key, "open-1-1", label .. "mail: under the letter and the attachment's place")
         Equal(onFirst.item and onFirst.item.extraData and onFirst.item.extraData.ownCopy, true,
             label .. "mail: as a copy the toon holds")
-        Equal(onSecond.id, KNIFE, label .. "mail: the tile after an empty place is the next attachment the letter holds")
+        Equal(onSecond.id, KNIFE, label .. "mail: each tile by its own place in the letter")
         Equal(onSecond.key, "open-1-3", label .. "mail: under that attachment's place")
+        Check((onFirst.options or {}).relativeFrame == world.icons[firstTile], label .. "mail: placement: over the tile's icon")
         Equal((onFirst.options or {}).statusProminentSize, core:GetSlotStatusSize(34, 34), label .. "mail: placement: sized to the tile's icon")
         Equal((onFirst.options or {}).keepInsideWhenClipped, true, label .. "mail: placement: inside where the letter leaves no room")
         Equal((onFirst.options or {}).fixedLayout, nil, label .. "mail: placement: a tile follows the player's layout")
@@ -1201,66 +1138,68 @@ return function(H, S)
         Equal(world.tooltipsAsked[tooltipsBefore + 1], "inbox:1:3", label .. "mail: the tooltip of a tile's copy is the game's for the letter and the place")
         Check(core:GetAskedOf(firstTile) ~= nil and core:GetAskedOf(firstTile) == onFirst.item,
             label .. "mail: the Debug Frame finds what was asked of the tile from the tile itself")
-        Equal(world.inboxPage.letter.pieces[1]:GetNumChildren() + world.inboxPage.letter.pieces[2]:GetNumChildren(), 1,
-            label .. "mail: the letter's head and its text get no frame of this addon's (the head's one child is its icon)")
 
-        world.FillInbox(1)
+        OpenLetter({ { firstTile, "1:1" }, { secondTile, "1:3" } })
         Equal(world.TimesAskedOn(firstTile) + world.TimesAskedOn(secondTile), 2, label .. "mail: a letter filled again as it was asks for nothing")
-        -- The arrows are taken: the knife moves to the first tile, the second is hidden.
+        -- The arrows are taken: the knife moves to the first tile, the second is let go.
         world.mailbox[1][1] = nil
-        local clearedBefore17 = world.cleared[onSecond.button] or 0
-        world.FillInbox(1)
+        local secondHolder17 = world.holders[secondTile]
+        local clearedBefore17 = world.cleared[secondHolder17] or 0
+        OpenLetter({ { firstTile, "1:3" } })
         Equal(world.LastOn(firstTile).id, KNIFE, label .. "mail: a tile that holds another attachment is asked for with it")
         Equal(world.LastOn(firstTile).key, "open-1-3", label .. "mail: under its place in the letter")
         Check(world.LastOn(firstTile).button == onFirst.button, label .. "mail: on the same frame")
-        Check((world.cleared[onSecond.button] or 0) > clearedBefore17, label .. "mail: a tile that is hidden is cleared")
+        Check((world.cleared[secondHolder17] or 0) > clearedBefore17, label .. "mail: a tile that is let go is cleared")
         Equal(core:GetAskedOf(secondTile), nil, label .. "mail: and nothing is remembered as asked of it")
-        world.FillInbox(3)
-        Equal(world.LastOn(firstTile).id, BREAD, label .. "mail: another letter picked, the tile is asked for with its attachment")
+        OpenLetter({ { firstTile, "3:2" } })
+        Equal(world.LastOn(firstTile).id, BREAD, label .. "mail: another letter open, the tile is asked for with its attachment")
         Equal(world.LastOn(firstTile).key, "open-3-2", label .. "mail: under that letter")
-        -- A tile that does not say the attachment's name is not this addon's to guess at.
+        -- A place the game has nothing at (an attachment just taken), and a unit that is no place.
         local askedBefore17 = world.TimesAskedOn(firstTile)
-        world.FillInbox(3, nil, 2)
-        Equal(world.TimesAskedOn(firstTile), askedBefore17, label .. "mail: a tile whose name is not its attachment's is not asked for")
+        OpenLetter({ { firstTile, "3:5" } })
+        Equal(world.TimesAskedOn(firstTile), askedBefore17, label .. "mail: a tile whose place holds nothing in the game is not asked for")
         Equal(core:GetAskedOf(firstTile), nil, label .. "mail: and is cleared")
-        world.FillInbox(3)
-        Equal(world.TimesAskedOn(firstTile), askedBefore17 + 1, label .. "mail: named as its attachment again, it is asked for")
-        world.FillInbox(nil)
-        Equal(core:GetAskedOf(firstTile), nil, label .. "mail: no letter picked, the tile is cleared")
+        OpenLetter({ { firstTile, "a word" } })
+        Equal(world.TimesAskedOn(firstTile), askedBefore17, label .. "mail: a unit that is no place is not asked for")
+        OpenLetter({ { firstTile, "3:2" } })
+        Equal(world.TimesAskedOn(firstTile), askedBefore17 + 1, label .. "mail: at its place again, it is asked for")
+        OpenLetter({})
+        Equal(core:GetAskedOf(firstTile), nil, label .. "mail: no letter open, the tile is cleared")
         Equal(#world.client.errors, 0, label .. "mail: no error at a letter")
 
-        -- 18.
-        local firstLine, secondLine, thirdLine = world.MailLine(1), world.MailLine(2), world.MailLine(3)
+        -- 18. A line of the list for each letter that holds an item, by the letter's index.
+        local listPage = world.client:NewFrame("Frame")
+        local firstLine, secondLine = world.ItemFrame(28, listPage), world.ItemFrame(28, listPage)
+        local function List(entries)
+            world.Shelf("mailrow", entries)
+        end
+        List({ { firstLine, 1 }, { secondLine, 3 } })
         local onLine = world.LastOn(firstLine)
         Equal(onLine.id, KNIFE, label .. "mail: a letter's line is asked for with the letter's first item")
-        Check(onLine.button ~= nil and onLine.button ~= firstLine, label .. "mail: on a frame of this addon's, not on the line")
+        Check(onLine.button == world.holders[firstLine], label .. "mail: on the frame Daylight UI attaches to the line")
         Equal(onLine.key, "inbox-1", label .. "mail: under the letter's place in the inbox")
         Equal(onLine.item and onLine.item.extraData and onLine.item.extraData.ownCopy, true, label .. "mail: a line's item is a copy the toon holds")
+        Check((onLine.options or {}).relativeFrame == world.icons[firstLine], label .. "mail: placement: over the line's icon")
         Equal((onLine.options or {}).statusProminentSize, core:GetSlotStatusSize(28, 28), label .. "mail: placement: a line's icon is sized to the line's")
         Equal((onLine.options or {}).slotScale, core:GetSlotScale(28, 28), label .. "mail: placement: the texts sized to it too")
         Equal((onLine.options or {}).fixedLayout, nil, label .. "mail: placement: by the player's layout")
         Equal((onLine.options or {}).keepInsideWhenClipped, true, label .. "mail: placement: inside where the list leaves no room")
-        Equal(world.TimesAskedOn(secondLine), 0, label .. "mail: a letter with no item has nothing asked for its line")
-        Equal(secondLine:GetNumChildren(), 1, label .. "mail: and no frame of this addon's on it")
-        Equal(world.LastOn(thirdLine).id, BREAD, label .. "mail: each line by its own letter")
-        Equal(world.LastOn(thirdLine).key, "inbox-3", label .. "mail: under that letter's place")
+        Equal(world.LastOn(secondLine).id, BREAD, label .. "mail: each line by its own letter")
+        Equal(world.LastOn(secondLine).key, "inbox-3", label .. "mail: under that letter's place")
         tooltipsBefore = #world.tooltipsAsked
-        mail:GetTooltipData(nil, world.LastOn(thirdLine).locationInfo)
+        mail:GetTooltipData(nil, world.LastOn(secondLine).locationInfo)
         Equal(world.tooltipsAsked[tooltipsBefore + 1], "inbox:3:nil", label .. "mail: a line's tooltip is the game's for the letter's first item")
-        Check(core:GetAskedOf(thirdLine) == world.LastOn(thirdLine).item, label .. "mail: the Debug Frame finds what was asked of the line")
-        local linesAsked = world.TimesAskedOn(firstLine) + world.TimesAskedOn(thirdLine)
-        world.FillInbox(nil)
-        Equal(world.TimesAskedOn(firstLine) + world.TimesAskedOn(thirdLine), linesAsked, label .. "mail: a list filled again as it was asks for nothing")
-        -- A filter hides the first letter: the first line is the letter with nothing, the
-        -- second the bread's, and the third is hidden.
-        world.FillInbox(nil, { [1] = true })
+        Check(core:GetAskedOf(secondLine) == world.LastOn(secondLine).item, label .. "mail: the Debug Frame finds what was asked of the line")
+        local linesAsked = world.TimesAskedOn(firstLine) + world.TimesAskedOn(secondLine)
+        List({ { firstLine, 1 }, { secondLine, 3 } })
+        Equal(world.TimesAskedOn(firstLine) + world.TimesAskedOn(secondLine), linesAsked, label .. "mail: a list filled again as it was asks for nothing")
+        -- A letter the game says holds nothing: its line is cleared.
+        List({ { firstLine, 2 }, { secondLine, 3 } })
         Equal(core:GetAskedOf(firstLine), nil, label .. "mail: a line that shows a letter with no item is cleared")
-        Equal(world.LastOn(secondLine).id, BREAD, label .. "mail: a line is asked for by its letter, not by its place in the list")
-        Equal(world.LastOn(secondLine).key, "inbox-3", label .. "mail: under the letter's place in the inbox")
-        Equal(core:GetAskedOf(thirdLine), nil, label .. "mail: a line that is hidden is cleared")
-        -- The letter with nothing is deleted: the bread's moves up in the inbox.
+        -- The letter with nothing is deleted: the bread's moves up in the inbox, and Daylight UI
+        -- hands its line over with the new index.
         world.mailbox = { { [3] = { KNIFE } }, { [2] = { BREAD } } }
-        world.FillInbox(nil, nil, nil, { 1, 3 })
+        List({ { firstLine, 1 }, { secondLine, 2 } })
         Equal(world.LastOn(secondLine).key, "inbox-2", label .. "mail: a letter that has moved up is asked for at its new place")
         Equal(world.LastOn(firstLine).id, KNIFE, label .. "mail: and the line above it with its own letter again")
         Equal(mail.GetLayoutNote, nil, label .. "mail: the layout editor has nothing to say of the mailbox")
@@ -1268,111 +1207,71 @@ return function(H, S)
 
         -- 19.
         world.sending = { [1] = { ARROWS, 5 }, [4] = { BREAD } }
-        world.FillSend()
-        local sendFirst, sendSecond, sendEmpty = world.SendTile(1), world.SendTile(2), world.SendTile(3)
+        local sendPage = world.client:NewFrame("Frame")
+        local sendFirst, sendSecond = world.ItemFrame(34, sendPage), world.ItemFrame(34, sendPage)
+        local function Sending(entries)
+            world.Shelf("senditem", entries)
+        end
+        Sending({ { sendFirst, 1 }, { sendSecond, 4 } })
         Equal(world.LastOn(sendFirst).id, ARROWS, label .. "mail: a tile of the Send page is asked for with the item attached")
         Equal(world.LastOn(sendFirst).key, "send-1", label .. "mail: under its slot")
         Equal((world.LastOn(sendFirst).options or {}).hasCount, true, label .. "mail: with its count")
-        Equal(world.LastOn(sendSecond).id, BREAD, label .. "mail: the tile after a free slot is the next item attached")
+        Equal(world.LastOn(sendSecond).id, BREAD, label .. "mail: each tile by its own slot")
         Equal(world.LastOn(sendSecond).key, "send-4", label .. "mail: under that slot")
+        Equal((world.LastOn(sendSecond).options or {}).hasCount, false, label .. "mail: one of an item has no count")
         Equal(world.LastOn(sendSecond).item and world.LastOn(sendSecond).item.extraData.ownCopy, true, label .. "mail: an item being sent is a copy the toon holds")
         tooltipsBefore = #world.tooltipsAsked
         mail:GetTooltipData(nil, world.LastOn(sendSecond).locationInfo)
         Equal(world.tooltipsAsked[tooltipsBefore + 1], "send:4", label .. "mail: its tooltip is the game's for the slot")
-        Equal(world.TimesAskedOn(sendEmpty), 0, label .. "mail: the tile to drop an item on is not asked for")
-        Equal(sendEmpty:GetNumChildren(), 1, label .. "mail: and gets no frame of this addon's")
-        world.FillSend()
+        Sending({ { sendFirst, 1 }, { sendSecond, 4 } })
         Equal(world.TimesAskedOn(sendFirst) + world.TimesAskedOn(sendSecond), 2, label .. "mail: a Send page filled again as it was asks for nothing")
-        -- The arrows are taken back: the bread is on the first tile, the second is the empty one.
+        -- The arrows are taken back: the bread is on the first tile, the second is let go.
         world.sending[1] = nil
-        world.FillSend()
+        Sending({ { sendFirst, 4 } })
         Equal(world.LastOn(sendFirst).id, BREAD, label .. "mail: a tile that holds another item is asked for with it")
-        Equal(core:GetAskedOf(sendSecond), nil, label .. "mail: the tile that is the empty one now is cleared")
-        local sendAsked = world.TimesAskedOn(sendFirst)
-        world.FillSend(4)
-        Equal(world.TimesAskedOn(sendFirst), sendAsked, label .. "mail: a tile of the Send page whose name is not its item's is not asked for")
-        Equal(core:GetAskedOf(sendFirst), nil, label .. "mail: and is cleared")
-        world.FillSend()
-        Equal(world.LastOn(sendFirst).id, BREAD, label .. "mail: named as its item again, it is asked for")
+        Equal(core:GetAskedOf(sendSecond), nil, label .. "mail: the tile that is let go is cleared")
         Equal(#world.client.errors, 0, label .. "mail: no error at the Send page")
 
         -- 20. The default refresh: what the feature asked for is asked for again by the core.
-        world.FillInbox(2)
-        local openTile = world.MailTile(1)
-        Equal(world.LastOn(openTile).id, BREAD, label .. "mail: (the bread's letter is picked)")
-        local hiddenPage = world.MailPage("sendTiles")
-        world.client:SetFrameShown(hiddenPage, false)
-        local tileBefore, lineBefore, sendBefore = world.TimesAskedOn(openTile), world.TimesAskedOn(secondLine), world.TimesAskedOn(sendFirst)
+        OpenLetter({ { firstTile, "2:2" } })
+        Equal(world.LastOn(firstTile).id, BREAD, label .. "mail: (the bread's letter is open)")
+        world.client:SetFrameShown(sendPage, false)
+        local tileBefore, lineBefore, sendBefore = world.TimesAskedOn(firstTile), world.TimesAskedOn(secondLine), world.TimesAskedOn(sendFirst)
         mail:Refresh()
         world.client:Tick(3)
-        Equal(world.TimesAskedOn(openTile), tileBefore + 1, label .. "mail: a refresh asks again for a tile on screen")
+        Equal(world.TimesAskedOn(firstTile), tileBefore + 1, label .. "mail: a refresh asks again for a tile on screen")
         Equal(world.TimesAskedOn(secondLine), lineBefore + 1, label .. "mail: and for a line")
-        Equal(world.LastOn(openTile).id, BREAD, label .. "mail: with what it shows")
+        Equal(world.LastOn(firstTile).id, BREAD, label .. "mail: with what it shows")
         Equal(world.TimesAskedOn(sendFirst), sendBefore, label .. "mail: a tile that is not on screen is not asked for")
-        world.client:SetFrameShown(hiddenPage, true)
+        world.client:SetFrameShown(sendPage, true)
         world.client:Tick(3)
         Equal(world.TimesAskedOn(sendFirst), sendBefore + 1, label .. "mail: and is asked for when its page comes back")
-        world.FillInbox(2)
-        Equal(world.TimesAskedOn(openTile), tileBefore + 1, label .. "mail: the fill after a refresh asks for nothing")
+        OpenLetter({ { firstTile, "2:2" } })
+        Equal(world.TimesAskedOn(firstTile), tileBefore + 1, label .. "mail: the fill after a refresh asks for nothing")
         Equal(#world.client.errors, 0, label .. "mail: no error at a refresh")
 
-        -- 21.
-        local function MailWorld(apiIs)
-            local other = Start(flavor, apiIs)
-            other.mailbox = { { [1] = { ARROWS } } }
-            other.sending = { [1] = { BREAD } }
-            other.FillInbox(1)
-            other.FillSend()
-            local feature = other.core:GetFeature("DaylightUIMail")
-            return other, feature, feature and feature.hookPointsNoted or {}
+        -- 21. A Daylight UI older than 1.31 hands none of these frames over: noted, nothing
+        -- listened for, and the vendor's tiles and the recipes' lines are attached all the same.
+        local older = Start(flavor, "an older API")
+        for _, name in ipairs({ "DaylightUIAuction", "DaylightUIMail", "DaylightUIQuests", "DaylightUICraft" }) do
+            local noted = older.core:GetFeature(name).hookPointsNoted or {}
+            Equal(noted["DaylightUI.API 1.31 item frames"] and noted["DaylightUI.API 1.31 item frames"].missing, 1,
+                label .. "an older API: " .. name .. " notes the item frames as missing")
         end
-        local unwrapped, _, unwrappedNoted = MailWorld("the wrap refused")
-        Equal(unwrappedNoted["DaylightUI.Mail.Inbox.LineIds wrapped"] and unwrappedNoted["DaylightUI.Mail.Inbox.LineIds wrapped"].missing, 1,
-            label .. "a wrap Daylight UI does not take: noted as missing")
-        Equal(unwrapped.TimesAskedOn(unwrapped.MailLine(1)), 0, label .. "a wrap Daylight UI does not take: no line is asked for")
-        Equal(unwrapped.LastOn(unwrapped.MailTile(1)).id, ARROWS, label .. "a wrap Daylight UI does not take: the letter's tiles are asked for all the same")
-        Equal(unwrapped.LastOn(unwrapped.SendTile(1)).id, BREAD, label .. "a wrap Daylight UI does not take: and the Send page's")
-        Equal(#unwrapped.client.errors, 0, label .. "a wrap Daylight UI does not take: no error")
-        local noIds, _, noIdsNoted = MailWorld("without LineIds")
-        Equal(noIdsNoted["DaylightUI.Mail.Inbox.LineIds"] and noIdsNoted["DaylightUI.Mail.Inbox.LineIds"].missing, 1,
-            label .. "ids that are gone: noted as missing")
-        Equal(noIdsNoted["DaylightUI.Mail.Inbox.LineIds wrapped"], nil, label .. "ids that are gone: no wrap is tried")
-        Equal(noIds.TimesAskedOn(noIds.MailLine(1)), 0, label .. "ids that are gone: no line is asked for")
-        Equal(noIds.LastOn(noIds.MailTile(1)).id, ARROWS, label .. "ids that are gone: the letter's tiles are asked for all the same")
-        Equal(#noIds.client.errors, 0, label .. "ids that are gone: no error")
-        local noPicked, _, noPickedNoted = MailWorld("without Picked")
-        Equal(noPickedNoted["DaylightUI.Mail.Inbox.Picked"] and noPickedNoted["DaylightUI.Mail.Inbox.Picked"].missing, 1,
-            label .. "no word of the letter picked: noted as missing")
-        Equal(noPicked.TimesAskedOn(noPicked.MailTile(1)), 0, label .. "no word of the letter picked: no tile of a letter is asked for")
-        Equal(noPicked.LastOn(noPicked.MailLine(1)).id, ARROWS, label .. "no word of the letter picked: the lines are asked for all the same")
-        Equal(#noPicked.client.errors, 0, label .. "no word of the letter picked: no error")
-        local unhooked, unhookedMail, unhookedNoted = MailWorld("the hook refused")
-        Equal(unhookedNoted["DaylightUI.Mail.Inbox.Render hooked"] and unhookedNoted["DaylightUI.Mail.Inbox.Render hooked"].missing, 1,
-            label .. "a hook Daylight UI does not take: the inbox's is noted as missing")
-        Equal(unhookedNoted["DaylightUI.Mail.Send.Render hooked"] and unhookedNoted["DaylightUI.Mail.Send.Render hooked"].missing, 1,
-            label .. "a hook Daylight UI does not take: and the Send page's")
-        Equal(unhooked.TimesAskedOn(unhooked.MailTile(1)) + unhooked.TimesAskedOn(unhooked.MailLine(1)) + unhooked.TimesAskedOn(unhooked.SendTile(1)), 0,
-            label .. "a hook Daylight UI does not take: nothing of the mailbox is asked for")
-        Equal(#unhooked.client.errors, 0, label .. "a hook Daylight UI does not take: no error at the mailbox")
-        local noMail = Start(flavor, "without the mailbox")
-        local noMailNoted = noMail.core:GetFeature("DaylightUIMail").hookPointsNoted or {}
-        for _, point in ipairs({ "DaylightUI.Mail.Inbox.Render", "DaylightUI.Mail.Inbox.Picked", "DaylightUI.Mail.Inbox.LineIds",
-            "DaylightUI.Mail.Send.Render" }) do
-            Equal(noMailNoted[point] and noMailNoted[point].missing, 1, label .. "a mailbox that is gone: " .. point .. " is noted as missing")
-        end
-        Equal(#noMail.client.errors, 0, label .. "a mailbox that is gone: no error")
-        Equal(noMail.Listening("FrameStyled"), 2, label .. "a mailbox that is gone: the vendor's tiles and the recipes' lines are attached all the same")
-        local noCraftNoted = noMail.core:GetFeature("DaylightUICraft").hookPointsNoted or {}
-        Equal(noCraftNoted["DaylightUI.Craft.Recipe.Fill"] and noCraftNoted["DaylightUI.Craft.Recipe.Fill"].missing, 1,
-            label .. "a profession window that is gone: the pane's fill is noted as missing")
-        Equal(noCraftNoted["DaylightUI.Craft.Recipe.Fill hooked"], nil, label .. "a profession window that is gone: no hook is tried")
+        Equal(older.Listening("FrameStyled"), 2, label .. "an older API: only the vendor's tiles and the recipes' lines are listened for")
+        local olderLetter = older.ItemFrame(34)
+        older.mailbox = { { [1] = { ARROWS } } }
+        older.Send("FrameStyled", "mailitem", olderLetter, "1:1", false)
+        older.client:Tick(3)
+        Equal(older.TimesAskedOn(olderLetter), 0, label .. "an older API: nothing of the mailbox is asked for")
+        Equal(#older.client.errors, 0, label .. "an older API: no error")
 
         -- 22.
         local quests = core:GetFeature("DaylightUIQuests")
         Check(quests ~= nil, label .. "quests: the file registers its feature")
         local questNoted = quests and quests.hookPointsNoted or {}
-        for _, point in ipairs({ "DaylightUI.API.For", "DaylightUI.API.For(addon).Hook", "DaylightUI.Win.Parts.SetItemIcon",
-            "DaylightUI.Win.Parts.SetItemIcon hooked" }) do
+        for _, point in ipairs({ "DaylightUI.API.On", "DaylightUI.API.Attach", "DaylightUI.API.GetPart",
+            "DaylightUI.API.QuestItem", "DaylightUI.API 1.31 item frames" }) do
             Equal(questNoted[point] and questNoted[point].found, 1, label .. "quests: the hook point " .. point .. " is noted as found")
         end
         local questLog = core:GetFeature("QuestLog")
@@ -1380,74 +1279,76 @@ return function(H, S)
             label .. "quests: rules: the QuestLog feature's display rules")
         Equal(quests:GetStatusRules(), questLog:GetStatusRules(), label .. "quests: rules: and its status rules")
 
-        -- A tile of a page, as Daylight UI has it when it sets its icon: its spec on it.
-        local function RewardTile(spec)
-            local tile = world.Row(nil)
-            tile.iconSize, tile.spec = 34, spec
-            return tile
+        local questPage = world.client:NewFrame("Frame")
+        local reward = world.ItemFrame(34, questPage)
+        local function QuestTile(tile, questID, list, index, id, isPreview)
+            world.Shelf("questitem", { { tile, string.format("%d:%s:%d", questID, list, index), { questID = questID, type = list,
+                index = index, link = id and world.game.Link(id) or nil }, isPreview } }, tostring(tile))
         end
-        local function LinkOf(id)
-            return function() return world.game.Link(id) end
-        end
-        local reward = RewardTile({ name = "Sold Thing", count = 1, quality = 1, link = LinkOf(KNIFE) })
-        world.FillRow(reward)
+        -- The quest journal: no NPC has the quest open.
+        QuestTile(reward, 601, "reward", 1, KNIFE)
         local onReward = world.LastOn(reward)
-        Equal(onReward.id, KNIFE, label .. "quests: a tile that names an item's link is asked for with that item")
-        Check(onReward.button ~= nil and onReward.button ~= reward, label .. "quests: on a frame of this addon's, not on the tile")
+        Equal(onReward.id, KNIFE, label .. "quests: a quest's item is asked for with its link")
+        Check(onReward.button == world.holders[reward], label .. "quests: on the frame Daylight UI attaches to the tile")
         Check(onReward.feature == quests, label .. "quests: as this feature's button")
-        Equal(onReward.key, "reward-" .. world.game.Link(KNIFE), label .. "quests: under the item's link")
+        Equal(onReward.key, "quest-601:reward:1", label .. "quests: under the quest and the item's place among its rewards")
+        Check((onReward.options or {}).relativeFrame == world.icons[reward], label .. "quests: placement: over the tile's icon")
         Equal((onReward.options or {}).statusProminentSize, core:GetSlotStatusSize(34, 34), label .. "quests: placement: sized to the tile's icon")
         Equal((onReward.options or {}).keepInsideWhenClipped, true, label .. "quests: placement: inside where the page leaves no room")
         Equal((onReward.options or {}).fixedLayout, nil, label .. "quests: placement: a tile follows the player's layout")
         Equal((onReward.options or {}).slotScale, core:GetSlotScale(34, 34), label .. "quests: placement: the texts sized to the tile's icon too")
         Equal((onReward.options or {}).hasCount, false, label .. "quests: placement: one of an item has no count")
+        Equal(world.questCountsAsked[#world.questCountsAsked], "log 601:reward:1", label .. "quests: the count is the quest log's where no NPC has the quest open")
         Check(core:GetAskedOf(reward) ~= nil and core:GetAskedOf(reward) == onReward.item,
             label .. "quests: the Debug Frame finds what was asked of the tile from the tile itself")
         Equal(quests:GetTooltipData(onReward.item, onReward.locationInfo), nil, label .. "quests: the tooltip is the link's")
-        world.FillRow(reward)
+        QuestTile(reward, 601, "reward", 1, KNIFE)
         Equal(world.TimesAskedOn(reward), 1, label .. "quests: a tile filled again as it was asks for nothing")
-        reward.spec = { name = "Sold Thing", count = 5, quality = 1, link = LinkOf(BREAD) }
-        world.FillRow(reward)
+        world.questCounts["601:choice:2"] = 5
+        QuestTile(reward, 601, "choice", 2, BREAD)
         Equal(world.LastOn(reward).id, BREAD, label .. "quests: a tile that holds another item is asked for with it")
+        Equal(world.questCountsAsked[#world.questCountsAsked], "log 601:choice:2", label .. "quests: a choice's count is the quest log's for the choices")
         Equal((world.LastOn(reward).options or {}).hasCount, true, label .. "quests: placement: a stack has a count")
         Check(world.LastOn(reward).button == onReward.button, label .. "quests: on the same frame")
+        -- The NPC window: an NPC has the quest open, and its word is the count.
+        world.npcQuest = 602
+        world.questCounts["602:required:1"] = 4
+        QuestTile(reward, 602, "required", 1, BREAD)
+        Equal(world.questCountsAsked[#world.questCountsAsked], "npc 602:required:1", label .. "quests: the count is the NPC's while it has the quest open")
+        Equal((world.LastOn(reward).options or {}).hasCount, true, label .. "quests: what a quest asks for has its count")
+        world.questCounts["602:required:1"] = 1
         local countBefore = world.TimesAskedOn(reward)
-        reward.spec = { name = "Sold Thing", count = 1, quality = 1, link = LinkOf(BREAD) }
-        world.FillRow(reward)
+        QuestTile(reward, 602, "required", 1, BREAD)
         Equal(world.TimesAskedOn(reward), countBefore + 1, label .. "quests: a tile that lost its count is asked for again")
         Equal((world.LastOn(reward).options or {}).hasCount, false, label .. "quests: without the count")
-        -- A spell the quest teaches has a link too, and is no item.
+        world.npcQuest = nil
+        -- A link that is no item's, and none yet; then there is one.
         local rewardAsked = world.TimesAskedOn(reward)
-        reward.spec = { name = "A Spell", link = function() return "|cff71d5ff|Hspell:2061:0|h[A Spell]|h|r" end }
-        world.FillRow(reward)
-        Equal(world.TimesAskedOn(reward), rewardAsked, label .. "quests: a tile that holds a spell is not asked for")
+        world.Shelf("questitem", { { reward, "602:reward:1", { questID = 602, type = "reward", index = 1,
+            link = "|cff71d5ff|Hspell:2061:0|h[A Spell]|h|r" } } }, tostring(reward))
+        Equal(world.TimesAskedOn(reward), rewardAsked, label .. "quests: a tile whose link is no item's is not asked for")
         Equal(core:GetAskedOf(reward), nil, label .. "quests: and what was on it is cleared")
-        -- The game has no link yet; then it has.
-        local late22, lateLink = nil, nil
-        late22 = RewardTile({ name = "Loading", link = function() return lateLink end })
-        world.FillRow(late22)
+        local late22 = world.ItemFrame(34, questPage)
+        QuestTile(late22, 603, "reward", 1, nil)
         Equal(world.TimesAskedOn(late22), 0, label .. "quests: a tile the game has no link for yet is not asked for")
-        lateLink = world.game.Link(ARROWS)
-        world.FillRow(late22)
+        QuestTile(late22, 603, "reward", 1, ARROWS)
         Equal(world.LastOn(late22).id, ARROWS, label .. "quests: the link there, it is asked for")
-        -- Tiles that are not a quest's: a sample (no link to ask for), a vendor's, a material
-        -- of a recipe, and a letter's (which names none).
-        local sampleTile = RewardTile({ name = "Sample" })
-        local shopTile = RewardTile({ name = "Sold Thing", link = LinkOf(KNIFE), shopItem = {} })
-        local material = RewardTile({ name = "Sold Thing", link = LinkOf(KNIFE), mat = {} })
-        for _, other in ipairs({ sampleTile, shopTile, material }) do
-            world.FillRow(other)
-        end
-        Equal(world.TimesAskedOn(sampleTile) + world.TimesAskedOn(shopTile) + world.TimesAskedOn(material), 0,
-            label .. "quests: a sample's, a vendor's and a recipe's tile are not asked for")
-        Equal(sampleTile:GetNumChildren() + shopTile:GetNumChildren() + material:GetNumChildren(), 3,
-            label .. "quests: and no frame of this addon's is made on them")
+        -- The sample talk of Daylight UI's options: a preview, which no quest of the game's is.
+        local sampleTile = world.ItemFrame(34)
+        local askedCounts = #world.questCountsAsked
+        QuestTile(sampleTile, 1, "reward", 1, KNIFE, true)
+        Equal(world.LastOn(sampleTile).id, KNIFE, label .. "quests: a sample's tile is asked for with its link")
+        Equal(world.LastOn(sampleTile).key, "quest-sample-1:reward:1", label .. "quests: under a place of the sample's")
+        Equal(#world.questCountsAsked, askedCounts, label .. "quests: and the game is not asked for a count of the sample's")
         local lateBefore = world.TimesAskedOn(late22)
         quests:Refresh()
         world.client:Tick(3)
         Equal(world.TimesAskedOn(late22), lateBefore + 1, label .. "quests: a refresh asks again for a tile on screen")
-        world.FillRow(late22)
+        QuestTile(late22, 603, "reward", 1, ARROWS)
         Equal(world.TimesAskedOn(late22), lateBefore + 1, label .. "quests: the fill after a refresh asks for nothing")
+        local lateHolder = world.holders[late22]
+        world.Shelf("questitem", {}, tostring(late22))
+        Equal(core:GetAskedOf(lateHolder), nil, label .. "quests: a tile that is let go is cleared")
         Equal(#world.client.errors, 0, label .. "quests: no error")
 
         -- 23.
@@ -1518,7 +1419,7 @@ return function(H, S)
         Check(craft ~= nil, label .. "craft: the file registers its feature")
         local craftNoted = craft and craft.hookPointsNoted or {}
         local craftDeclared = craft and craft.integration and craft.integration.hookPoints or {}
-        Equal(#craftDeclared, 7, label .. "craft: seven hook points are declared")
+        Equal(#craftDeclared, 4, label .. "craft: four hook points are declared")
         for _, point in ipairs(craftDeclared) do
             Equal(craftNoted[point] and craftNoted[point].found, 1, label .. "craft: the hook point " .. point .. " is noted as found")
         end
@@ -1575,34 +1476,34 @@ return function(H, S)
         world.client:Tick(3)
         Equal(world.TimesAsked(recipeHolder), askedAsRecipe, label .. "craft: another kind's frame is not asked for")
 
-        -- The recipe that is picked.
-        local knife, enchant = { id = 501 }, { id = 504, enchant = true }
-        world.FillRecipe(knife, world.game.Link(KNIFE))
-        local resultLine = world.ResultLine()
+        -- The recipe that is picked: its result's line ("craftresult"), by the recipe's ID.
+        local resultLine = world.ItemFrame(28)
+        local resultHolder = world.holders[resultLine]
+        local function Picked(recipeID)
+            world.Shelf("craftresult", recipeID and { { resultLine, recipeID } } or {})
+        end
+        Picked(501)
         local onResult = world.LastOn(resultLine)
         Equal(onResult.id, KNIFE, label .. "craft: the picked recipe's line is asked for with what it makes")
-        Check(onResult.button ~= nil and onResult.button ~= resultLine, label .. "craft: on a frame of this addon's, not on the line")
+        Check(onResult.button == resultHolder, label .. "craft: on the frame Daylight UI attaches to the line")
         Equal(onResult.key, "selectedrecipe501", label .. "craft: under the recipe's ID, apart from its line in the list")
         Equal(onResult.locationInfo and onResult.locationInfo.isSelectedRecipe, true, label .. "craft: as the recipe that is picked")
+        Check((onResult.options or {}).relativeFrame == world.icons[resultLine], label .. "craft: placement: over the line's icon")
         Equal((onResult.options or {}).statusProminentSize, core:GetSlotStatusSize(28, 28), label .. "craft: placement: sized to the line's icon")
         Equal((onResult.options or {}).slotScale, core:GetSlotScale(28, 28), label .. "craft: placement: the texts sized to it too")
         Equal((onResult.options or {}).fixedLayout, nil, label .. "craft: placement: by the player's layout")
         Check(core:GetAskedOf(resultLine) == onResult.item, label .. "craft: the Debug Frame finds what was asked of the line")
-        world.FillRecipe(knife, world.game.Link(KNIFE))
+        Picked(501)
         Equal(world.TimesAskedOn(resultLine), 1, label .. "craft: a pane filled again as it was asks for nothing")
-        world.FillRecipe({ id = 502 }, world.game.Link(BREAD))
+        Picked(502)
         Equal(world.LastOn(resultLine).id, BREAD, label .. "craft: another recipe picked, its line is asked for with what that makes")
         Equal(world.LastOn(resultLine).key, "selectedrecipe502", label .. "craft: under that recipe's ID")
-        world.FillRecipe(enchant, nil)
-        Equal(core:GetAskedOf(resultLine), nil, label .. "craft: a recipe that makes no item has nothing on its line")
-        world.FillRecipe(knife, world.game.Link(KNIFE))
+        Picked(503)
+        Equal(core:GetAskedOf(resultHolder), nil, label .. "craft: a recipe the client names nothing made for has nothing on its line")
+        Picked(501)
         Equal(world.LastOn(resultLine).id, KNIFE, label .. "craft: (the knife's recipe is picked again)")
-        world.FillRecipe(nil)
-        Equal(core:GetAskedOf(resultLine), nil, label .. "craft: no recipe picked, the line is cleared")
-        -- A line that carries another recipe than the one the pane was filled for.
-        local resultAsked = world.TimesAskedOn(resultLine)
-        world.FillRecipe(knife, world.game.Link(KNIFE), { id = 505 })
-        Equal(world.TimesAskedOn(resultLine), resultAsked, label .. "craft: a first line that is not the picked recipe's is not asked for")
+        Picked(nil)
+        Equal(core:GetAskedOf(resultHolder), nil, label .. "craft: no recipe picked (or one that makes no item), the line is let go and cleared")
         Equal(craft.GetLayoutNote, nil, label .. "craft: the layout editor has nothing to say of the profession window")
         Equal(#world.client.errors, 0, label .. "craft: no error")
 
@@ -1880,178 +1781,119 @@ return function(H, S)
 
         -- 27. The comparison tooltip's chips.
         do
-            local HEAD = "If you replace this item"
-            -- Daylight UI's tooltips in a world: the function that makes the chips, as far as
-            -- it is read here, and this addon's tooltip feature standing in with what it wrote.
-            local function WithTooltips(inWorld, changes)
-                local items = { calls = 0 }
-                items.Changes = changes or function(lines, from, n)
-                    items.calls = items.calls + 1
-                    local chips, skip, changing = {}, {}, false
-                    for index = from, n do
-                        local text = lines[index].left
-                        if text == HEAD then
-                            changing, skip[index] = true, true
-                        elseif changing and text:match("^[%+%-]%d") then
-                            chips[#chips + 1] = { text, { 1, 1, 1 } }
-                            skip[index] = true
-                        end
-                    end
-                    return chips, skip
-                end
-                inWorld.ours[items] = true
-                inWorld.modules.Tooltip = { ns = { RichItems = items } }
-                local written = {}
-                inWorld.namespace.Tooltip = {
-                    -- A line of this addon's has two sides: "OURS" and what follows it.
-                    GetReplacementGainOfLine = function(_, left, right)
-                        return type(right) == "string" and written[left .. " " .. right] or nil
-                    end,
-                    GetPlainGain = function(_, gain)
-                        if gain and not gain.more then
-                            return gain.plain, gain.kind
-                        end
-                    end,
-                }
-                return items, written
-            end
-            local function Texts(chips)
-                local texts = {}
-                for index, chip in ipairs(chips or {}) do
-                    texts[index] = tostring(chip[1]) .. "=" .. table.concat(chip[2] or {}, ",")
-                end
-                return table.concat(texts, " | ")
-            end
-            local function Skipped(skip, n)
-                local taken = {}
-                for index = 1, n do
-                    if skip[index] then
-                        taken[#taken + 1] = index
-                    end
-                end
-                return table.concat(taken, " ")
-            end
-            local function Lines(...)
-                local lines = {}
-                for index = 1, select("#", ...) do
-                    local text = (select(index, ...))
-                    local left, right = text:match("^(OURS) (.+)$")
-                    lines[index] = { left = left or text, right = right }
-                end
-                return lines
-            end
-
+            local CHIP_POINTS = { "DaylightUI.API.For", "DaylightUI.API.For(addon).AddTooltipLines", "DaylightUI.API.Colors",
+                "DaylightUI.API 1.31 compare chips" }
             local tips = core:GetFeature("DaylightUITooltip")
             Check(tips ~= nil, label .. "chips: the feature is registered")
             local tipNoted = tips and tips.hookPointsNoted or {}
-            for _, point in ipairs({ "DaylightUI.API.For", "DaylightUI.API.For(addon).Wrap", "DaylightUI.API.Colors" }) do
+            for _, point in ipairs(CHIP_POINTS) do
                 Equal(tipNoted[point] and tipNoted[point].found, 1, label .. "chips: the hook point " .. point .. " is noted as found")
             end
-            Equal(tipNoted["DaylightUI_Tooltip RichItems.Changes"], nil,
-                label .. "chips: nothing is looked for before Daylight UI's tooltips are loaded")
-            local items, written = WithTooltips(world)
-            local theirs = items.Changes
-            world.client:Fire("ADDON_LOADED", "DaylightUI_Tooltip")
-            Equal(tipNoted["DaylightUI_Tooltip RichItems.Changes"] and tipNoted["DaylightUI_Tooltip RichItems.Changes"].found, 1,
-                label .. "chips: the function is noted as found")
-            Equal(tipNoted["DaylightUI_Tooltip RichItems.Changes wrapped"] and tipNoted["DaylightUI_Tooltip RichItems.Changes wrapped"].found, 1,
-                label .. "chips: and as wrapped")
-            Check(items.Changes ~= theirs, label .. "chips: the function is wrapped")
-            Equal(world.hookOwners[theirs], "CaerdonWardrobe", label .. "chips: under this addon's name")
-            local wrapped = items.Changes
-            world.client:Fire("ADDON_LOADED", "DaylightUI_Tooltip")
-            Check(items.Changes == wrapped, label .. "chips: a second word of the addon wraps nothing twice")
+            local registered = world.tooltipLines.compare or {}
+            Equal(#registered, 1, label .. "chips: one function for the compare tooltips")
+            Equal(registered[1] and registered[1].owner, "CaerdonWardrobe", label .. "chips: under this addon's name")
+            local others = 0
+            for kind, list in pairs(world.tooltipLines) do
+                if kind ~= "compare" then
+                    others = others + #list
+                end
+            end
+            Equal(others, 0, label .. "chips: and none for another kind of tooltip")
 
-            written["OURS gain"] = { plain = "+25% Guardian", kind = "gain" }
-            written["OURS loss"] = { plain = "-17% Guardian", kind = "loss" }
-            written["OURS even"] = { plain = "+2% Guardian", kind = "even" }
-            written["OURS more"] = { plain = "+25% Guardian", kind = "gain", more = true }
-            -- The worn piece's two lines, another addon's, the client's changes, this addon's.
-            local chips, skip = items.Changes(Lines("Worn Ring", "+3 Stamina", "pawn: Guardian", HEAD, "+5 Stamina", "-2 Spirit",
-                "OURS gain"), 3, 7)
-            Equal(Texts(chips), "+5 Stamina=1,1,1 | -2 Spirit=1,1,1 | +25% Guardian=0.5,0.8,0.5",
-                label .. "chips: this addon's line is the last of the chips, in the colour of a gain")
-            Equal(Skipped(skip, 7), "4 5 6 7", label .. "chips: and is taken with the lines of the changes, another addon's left")
-            Equal(items.calls, 1, label .. "chips: Daylight UI's own function is called once for it")
-            chips, skip = items.Changes(Lines("Worn Ring", HEAD, "+5 Stamina", "OURS loss"), 2, 4)
-            Equal(Texts(chips), "+5 Stamina=1,1,1 | -17% Guardian=0.9,0.4,0.4", label .. "chips: a loss in the colour of a loss")
-            chips, skip = items.Changes(Lines("Worn Ring", HEAD, "+5 Stamina", "OURS even"), 2, 4)
-            Equal(Texts(chips), "+5 Stamina=1,1,1 | +2% Guardian=0.7,0.7,0.6", label .. "chips: neither, in the colour of a label")
-            -- The client names no changes: the line is a chip all the same.
-            chips, skip = items.Changes(Lines("Worn Ring", "OURS gain"), 2, 2)
-            Equal(Texts(chips) .. " / " .. Skipped(skip, 2), "+25% Guardian=0.5,0.8,0.5 / 2",
-                label .. "chips: with no changes of the client's the line is a chip by itself")
-            -- A line that says more than a chip can.
-            chips, skip = items.Changes(Lines("Worn Ring", HEAD, "+5 Stamina", "OURS more"), 2, 4)
-            Equal(Texts(chips) .. " / " .. Skipped(skip, 4), "+5 Stamina=1,1,1 / 2 3",
-                label .. "chips: a line that says more stays a line")
-            -- Two lines of this addon's on one tooltip.
-            local askedBefore = world.coloursAsked
-            chips, skip = items.Changes(Lines("Worn Ring", HEAD, "OURS gain", "OURS loss"), 2, 4)
-            Equal(world.coloursAsked, askedBefore + 1, label .. "chips: the colours are asked for once for a tooltip")
-            Equal(Texts(chips), "+25% Guardian=0.5,0.8,0.5 | -17% Guardian=0.9,0.4,0.4", label .. "chips: every line of this addon's, in their order")
-            -- Before the lines the card hands over, and a text the tooltip did not write.
-            chips, skip = items.Changes(Lines("OURS gain", HEAD, "+5 Stamina", "OURS gain?"), 2, 4)
-            Equal(Texts(chips) .. " / " .. Skipped(skip, 4), "+5 Stamina=1,1,1 / 2 3",
-                label .. "chips: no line before the ones handed over, and none the tooltip did not write")
-            -- The colours are asked for when there is a chip to colour.
+            -- The tooltip feature standing in: the gains it would hand over, each { text, kind },
+            -- the worn piece it was asked for and what each offer was answered.
+            local function StandIn(inWorld)
+                local stand = { gains = {}, asked = {}, answers = {}, notes = {} }
+                inWorld.namespace.Tooltip = {
+                    NoteChipAsking = function(_, text, ...)
+                        stand.notes[#stand.notes + 1] = select("#", ...) > 0 and string.format(text, ...) or text
+                    end,
+                    TakeComparisonChips = function(_, wornItemID, take)
+                        stand.asked[#stand.asked + 1] = tostring(wornItemID)
+                        local count = 0
+                        for _, gain in ipairs(stand.gains) do
+                            local answer = take(gain[1], gain[2])
+                            stand.answers[#stand.answers + 1] = tostring(answer)
+                            if answer == true then
+                                count = count + 1
+                            end
+                        end
+                        return count
+                    end,
+                }
+                return stand
+            end
+            -- Daylight UI's lines for a plugin, as far as a chip goes, and one filling of a
+            -- compare tooltip: the chips made, each "text=colour".
+            local function Fill(inWorld, style, itemID, withoutChip)
+                local chips = {}
+                local lines = { Line = function() end, Text = function() end }
+                if not withoutChip then
+                    lines.Chip = function(text, colour)
+                        chips[#chips + 1] = tostring(text) .. "=" .. table.concat(type(colour) == "table" and colour or {}, ",")
+                    end
+                end
+                local list = inWorld.tooltipLines.compare or {}
+                for _, entry in ipairs(list) do
+                    entry.fn(lines, { link = "a link", itemID = itemID, style = style })
+                end
+                return table.concat(chips, " | ")
+            end
+
+            local stand = StandIn(world)
+            stand.gains = { { "+25% Guardian", "gain" }, { "-17% Feral", "loss" }, { "+2% Balance", "even" } }
+            Equal(Fill(world, "rich", 4711), "+25% Guardian=0.5,0.8,0.5 | -17% Feral=0.9,0.4,0.4 | +2% Balance=0.7,0.7,0.6",
+                label .. "chips: each gain a chip, in the colour of what it is, in its order")
+            Equal(table.concat(stand.asked, " "), "4711", label .. "chips: asked for the worn piece Daylight UI names")
+            Equal(table.concat(stand.answers, " "), "true true true", label .. "chips: and each one made is answered as taken")
             local asked = world.coloursAsked
-            items.Changes(Lines("Worn Ring", HEAD, "+5 Stamina"), 2, 3)
-            Equal(world.coloursAsked, asked, label .. "chips: no colours are asked for a tooltip with no line of this addon's")
-            -- Without the tooltip feature (its file is loaded with the others; a guard).
+            Fill(world, "rich", 4711)
+            Equal(world.coloursAsked, asked + 1, label .. "chips: the colours are asked for once for a filling")
+            stand.gains = {}
+            asked = world.coloursAsked
+            Equal(Fill(world, "rich", 4711), "", label .. "chips: nothing where no gain is handed over")
+            Equal(world.coloursAsked, asked, label .. "chips: and no colours are asked for")
+            stand.gains = { { "+25% Guardian", "gain" } }
+            stand.asked = {}
+            Equal(Fill(world, "rich", nil), "+25% Guardian=0.5,0.8,0.5", label .. "chips: a worn piece with no ID")
+            Equal(table.concat(stand.asked, " "), "nil", label .. "chips: is asked for with none")
+            stand.asked = {}
+            Equal(Fill(world, "simple", 4711), "", label .. "chips: none in the simple look, where a chip is a plain line")
+            Equal(#stand.asked, 0, label .. "chips: and the tooltip feature is not asked, so its line stays")
+            Equal(stand.notes[#stand.notes], "Daylight UI asked for item 4711 in its simple look: no chips there",
+                label .. "chips: which the export is told")
+            Equal(Fill(world, "rich", 4711, true), "", label .. "chips: none where Daylight UI's lines have no chip")
+            Equal(#stand.asked, 0, label .. "chips: and the tooltip feature is not asked then either")
+            Equal(stand.notes[#stand.notes], "Daylight UI asked for item 4711 with no chip in its lines",
+                label .. "chips: which the export is told too")
+            stand.answers = {}
+            stand.gains = { { "+25% Guardian", "gain" }, { "what", "something else" } }
+            Equal(Fill(world, "rich", 4711), "+25% Guardian=0.5,0.8,0.5", label .. "chips: a gain of no known kind is no chip")
+            Equal(table.concat(stand.answers, " "), "true false", label .. "chips: and is answered as not taken, so it stays a line")
             local kept = world.namespace.Tooltip
             world.namespace.Tooltip = nil
-            chips, skip = items.Changes(Lines("Worn Ring", HEAD, "+5 Stamina", "OURS gain"), 2, 4)
-            Equal(Texts(chips) .. " / " .. Skipped(skip, 4), "+5 Stamina=1,1,1 / 2 3", label .. "chips: without the tooltip feature Daylight UI's answer stands")
+            Equal(Fill(world, "rich", 4711), "", label .. "chips: nothing without the tooltip feature")
             world.namespace.Tooltip = kept
             Equal(#world.client.errors, 0, label .. "chips: no error")
 
-            -- A function of Daylight UI's that answers with something else.
-            local odd = Start(flavor)
-            local oddItems, oddWritten = WithTooltips(odd, function() return nil, "no table" end)
-            oddWritten["OURS gain"] = { plain = "+25% Guardian", kind = "gain" }
-            odd.client:Fire("ADDON_LOADED", "DaylightUI_Tooltip")
-            local first, second = oddItems.Changes(Lines("Worn Ring", "OURS gain"), 2, 2)
-            Equal(tostring(first) .. " / " .. tostring(second), "nil / no table", label .. "chips: another answer of Daylight UI's is handed on as it is")
-            Equal(#odd.client.errors, 0, label .. "chips: another answer: no error")
-
-            -- A colour the API does not name: the line stays a line.
+            -- A colour the API does not name: that gain is not taken.
             local pale = Start(flavor, "without a colour")
-            local paleItems, paleWritten = WithTooltips(pale)
-            paleWritten["OURS even"] = { plain = "+2% Guardian", kind = "even" }
-            paleWritten["OURS gain"] = { plain = "+25% Guardian", kind = "gain" }
-            pale.client:Fire("ADDON_LOADED", "DaylightUI_Tooltip")
-            chips, skip = paleItems.Changes(Lines("Worn Ring", HEAD, "OURS even", "OURS gain"), 2, 4)
-            Equal(Texts(chips) .. " / " .. Skipped(skip, 4), "+25% Guardian=0.5,0.8,0.5 / 2 4",
-                label .. "chips: a colour the API does not name leaves that line a line")
+            local paleStand = StandIn(pale)
+            paleStand.gains = { { "+2% Balance", "even" }, { "+25% Guardian", "gain" } }
+            Equal(Fill(pale, "rich", 4711), "+25% Guardian=0.5,0.8,0.5", label .. "chips: a colour the API does not name makes no chip")
+            Equal(table.concat(paleStand.answers, " "), "false true", label .. "chips: and that gain stays a line")
             Equal(#pale.client.errors, 0, label .. "chips: a colour not named: no error")
 
-            -- An API without the colours, a wrap Daylight UI refuses, a module without the function.
-            local plain = Start(flavor, "without Colors")
-            local plainItems = WithTooltips(plain)
-            local plainTheirs = plainItems.Changes
-            plain.client:Fire("ADDON_LOADED", "DaylightUI_Tooltip")
-            local plainNoted = plain.core:GetFeature("DaylightUITooltip").hookPointsNoted or {}
-            Equal(plainNoted["DaylightUI.API.Colors"] and plainNoted["DaylightUI.API.Colors"].missing, 1,
-                label .. "chips: an API without the colours is noted")
-            Check(plainItems.Changes == plainTheirs, label .. "chips: and nothing is wrapped")
-            local unwilling = Start(flavor, "the wrap refused")
-            local unwillingItems = WithTooltips(unwilling)
-            local unwillingTheirs = unwillingItems.Changes
-            unwilling.client:Fire("ADDON_LOADED", "DaylightUI_Tooltip")
-            local unwillingNoted = unwilling.core:GetFeature("DaylightUITooltip").hookPointsNoted or {}
-            Equal(unwillingNoted["DaylightUI_Tooltip RichItems.Changes wrapped"] and
-                unwillingNoted["DaylightUI_Tooltip RichItems.Changes wrapped"].missing, 1, label .. "chips: a wrap Daylight UI refuses is noted as missing")
-            Check(unwillingItems.Changes == unwillingTheirs, label .. "chips: a wrap refused: the function is Daylight UI's own")
-            Equal(#unwilling.client.errors, 0, label .. "chips: a wrap refused: no error")
-            local bare = Start(flavor)
-            bare.modules.Tooltip = { ns = {} }
-            bare.client:Fire("ADDON_LOADED", "DaylightUI_Tooltip")
-            local bareNoted = bare.core:GetFeature("DaylightUITooltip").hookPointsNoted or {}
-            Equal(bareNoted["DaylightUI_Tooltip RichItems.Changes"] and bareNoted["DaylightUI_Tooltip RichItems.Changes"].missing, 1,
-                label .. "chips: a module without the function is noted as missing")
-            Equal(bareNoted["DaylightUI_Tooltip RichItems.Changes wrapped"], nil, label .. "chips: and no wrap is tried")
-            Equal(#bare.client.errors, 0, label .. "chips: a module without the function: no error")
+            -- An older API, one without the colours, one without tooltip lines: nothing is
+            -- registered, and the report names what is missing.
+            for _, case in ipairs({ { "an older API", "DaylightUI.API 1.31 compare chips" }, { "without Colors", "DaylightUI.API.Colors" },
+                { "without tooltip lines", "DaylightUI.API.For(addon).AddTooltipLines" } }) do
+                local other = Start(flavor, case[1])
+                local otherNoted = other.core:GetFeature("DaylightUITooltip").hookPointsNoted or {}
+                Equal(otherNoted[case[2]] and otherNoted[case[2]].missing, 1, label .. "chips: " .. case[1] .. ": " .. case[2] .. " is noted as missing")
+                Equal(#(other.tooltipLines.compare or {}), 0, label .. "chips: " .. case[1] .. ": nothing is registered")
+                Equal(#other.client.errors, 0, label .. "chips: " .. case[1] .. ": no error")
+            end
         end
 
         -- 28. The Sell page's lines. (A function of its own: the loop's body is at Lua's limit
@@ -2163,12 +2005,12 @@ return function(H, S)
             Equal(world.TimesAskedOn(first), firstBefore + 1, label .. "sell page: a refresh asks again for a line on screen")
             Equal(world.LastOn(first).id, BREAD, label .. "sell page: with what it shows")
             Equal(world.TimesAskedOn(second), secondBefore + 1, label .. "sell page: for each of them")
-            world.client:SetFrameShown(world.MailPage("sellLines"), false)
+            world.client:SetFrameShown(world.ListPage("sellLines"), false)
             firstBefore = world.TimesAskedOn(first)
             auctionRows:Refresh()
             world.client:Tick(3)
             Equal(world.TimesAskedOn(first), firstBefore, label .. "sell page: a line that is not on screen is not asked for")
-            world.client:SetFrameShown(world.MailPage("sellLines"), true)
+            world.client:SetFrameShown(world.ListPage("sellLines"), true)
             world.client:Tick(3)
             Equal(world.TimesAskedOn(first), firstBefore + 1, label .. "sell page: and is asked for when its page comes back")
             world.FillSellList({ BREAD_KEY, ARROW_KEY })
@@ -2340,55 +2182,45 @@ return function(H, S)
                 label .. "one arrow: and the hook point is noted as missing")
         end
         local refusedNoted = refused.feature and refused.core:GetFeature("DaylightUIAuction").hookPointsNoted or {}
-        Equal(refusedNoted["DaylightUI.Win.Parts.SetItemIcon hooked"] and refusedNoted["DaylightUI.Win.Parts.SetItemIcon hooked"].missing, 1,
-            label .. "a hook Daylight UI does not take: noted as missing")
         refused.WithAuctionHouse()
         Equal(refusedNoted["DaylightUI_AuctionHouse SellPage.FillList hooked"] and
             refusedNoted["DaylightUI_AuctionHouse SellPage.FillList hooked"].missing, 1,
-            label .. "a hook Daylight UI does not take: the Sell page's too is noted as missing")
+            label .. "a hook Daylight UI does not take: the Sell page's is noted as missing")
         refused.piles = { [0] = { [3] = ARROWS } }
         refused.sellSlots = { [tostring(ARROWS)] = { 0, 3 } }
         refused.FillSellList({ tostring(ARROWS) })
         Equal(#refused.asked, 0, label .. "a hook Daylight UI does not take: no line of the Sell page is asked for")
-        local refusedRow = refused.Row({ kind = "line", key = tostring(ARROWS), itemID = ARROWS })
-        refused.FillRow(refusedRow)
-        Equal(refused.TimesAskedOn(refusedRow), 0, label .. "a hook Daylight UI does not take: nothing is asked for")
+        local refusedRow = refused.ItemFrame(28)
+        refused.Shelf("auctionrow", { { refusedRow, "buy:" .. ARROWS, { page = "buy", id = ARROWS } } })
+        Equal(refused.TimesAskedOn(refusedRow), 1, label .. "a hook Daylight UI does not take: the auction rows are asked for all the same")
         Equal(#refused.client.errors, 0, label .. "a hook Daylight UI does not take: no error")
         Equal(refused.core:GetFeature("DaylightUIBagSlots"):GetLayoutNote(), nil,
             label .. "bags' layout: no note while Daylight UI's bags have not registered with this addon")
-        local refusedQuests = refused.core:GetFeature("DaylightUIQuests").hookPointsNoted or {}
-        Equal(refusedQuests["DaylightUI.Win.Parts.SetItemIcon hooked"] and refusedQuests["DaylightUI.Win.Parts.SetItemIcon hooked"].missing, 1,
-            label .. "a hook Daylight UI does not take: the quests' is noted as missing")
-        local refusedTile = refused.Row(nil)
-        refusedTile.iconSize, refusedTile.spec = 34, { name = "Sold Thing", link = function() return refused.game.Link(KNIFE) end }
-        refused.FillRow(refusedTile)
-        Equal(refused.TimesAskedOn(refusedTile), 0, label .. "a hook Daylight UI does not take: no quest's tile is asked for")
-        local refusedCraft = refused.core:GetFeature("DaylightUICraft")
-        Equal(refusedCraft.hookPointsNoted["DaylightUI.Craft.Recipe.Fill hooked"] and refusedCraft.hookPointsNoted["DaylightUI.Craft.Recipe.Fill hooked"].missing, 1,
-            label .. "a hook Daylight UI does not take: the recipe pane's is noted as missing")
-        refused.FillRecipe({ id = 501 }, refused.game.Link(KNIFE))
-        Equal(refused.TimesAskedOn(refused.ResultLine()), 0, label .. "a hook Daylight UI does not take: the picked recipe's line is not asked for")
-        refused.recipes = { [501] = { recipeID = 501, hyperlink = refused.game.Link(KNIFE) } }
-        local refusedLine = refused.Tile()
-        refused.Send("FrameStyled", "craftrow", refusedLine, 501, false)
-        refused.client:Tick(3)
-        Equal(refused.Last(refused.holders[refusedLine]).id, KNIFE, label .. "a hook Daylight UI does not take: the list's lines are asked for all the same")
-        local gone = Start(flavor, "without SetItemIcon")
-        local goneNoted = gone.core:GetFeature("DaylightUIAuction").hookPointsNoted or {}
-        Equal(goneNoted["DaylightUI.Win.Parts.SetItemIcon"] and goneNoted["DaylightUI.Win.Parts.SetItemIcon"].missing, 1,
-            label .. "a function that is gone: noted as missing")
-        Equal(goneNoted["DaylightUI.Win.Parts.SetItemIcon hooked"], nil, label .. "a function that is gone: no hook is tried")
-        Equal(#gone.client.errors, 0, label .. "a function that is gone: no error")
-        Check(gone.feature ~= nil and gone.Listening("FrameStyled") == 2, label .. "a function that is gone: the vendor's tiles are attached all the same")
-        local goneQuests = gone.core:GetFeature("DaylightUIQuests").hookPointsNoted or {}
-        Equal(goneQuests["DaylightUI.Win.Parts.SetItemIcon"] and goneQuests["DaylightUI.Win.Parts.SetItemIcon"].missing, 1,
-            label .. "a function that is gone: noted as missing by the quests' feature too")
-        Equal(gone.PaintersOf("rollcard"), "CaerdonWardrobe", label .. "a function that is gone: the roll cards are painted all the same")
-        gone.WithAuctionHouse()
-        gone.piles = { [0] = { [3] = ARROWS } }
-        gone.sellSlots = { [tostring(ARROWS)] = { 0, 3 } }
-        gone.FillSellList({ tostring(ARROWS) })
-        Equal(gone.LastOn(gone.SellLine(1)).id, ARROWS, label .. "a function that is gone: the Sell page's lines are asked for all the same")
+
+        -- The API without its call for a row's item, and without the one for a quest's.
+        local noRows = Start(flavor, "without AuctionItem")
+        local noRowsNoted = noRows.core:GetFeature("DaylightUIAuction").hookPointsNoted or {}
+        Equal(noRowsNoted["DaylightUI.API.AuctionItem"] and noRowsNoted["DaylightUI.API.AuctionItem"].missing, 1,
+            label .. "without AuctionItem: noted as missing")
+        local noRowsRow = noRows.ItemFrame(28)
+        noRows.Shelf("auctionrow", { { noRowsRow, "buy:" .. ARROWS, { page = "buy", id = ARROWS } } })
+        Equal(noRows.TimesAskedOn(noRowsRow), 0, label .. "without AuctionItem: no row is asked for")
+        noRows.WithAuctionHouse()
+        noRows.piles = { [0] = { [3] = ARROWS } }
+        noRows.sellSlots = { [tostring(ARROWS)] = { 0, 3 } }
+        noRows.FillSellList({ tostring(ARROWS) })
+        Equal(noRows.LastOn(noRows.SellLine(1)).id, ARROWS, label .. "without AuctionItem: the Sell page's lines are asked for all the same")
+        Equal(#noRows.client.errors, 0, label .. "without AuctionItem: no error")
+        local noQuests = Start(flavor, "without QuestItem")
+        local noQuestsNoted = noQuests.core:GetFeature("DaylightUIQuests").hookPointsNoted or {}
+        Equal(noQuestsNoted["DaylightUI.API.QuestItem"] and noQuestsNoted["DaylightUI.API.QuestItem"].missing, 1,
+            label .. "without QuestItem: noted as missing")
+        local noQuestsTile = noQuests.ItemFrame(34)
+        noQuests.Shelf("questitem", { { noQuestsTile, "601:reward:1", { questID = 601, type = "reward", index = 1,
+            link = noQuests.game.Link(KNIFE) } } })
+        Equal(noQuests.TimesAskedOn(noQuestsTile), 0, label .. "without QuestItem: no quest's tile is asked for")
+        Equal(noQuests.PaintersOf("rollcard"), "CaerdonWardrobe", label .. "without QuestItem: the roll cards are painted all the same")
+        Equal(#noQuests.client.errors, 0, label .. "without QuestItem: no error")
 
         -- 10.
         local newer = Start(flavor, "another major version")
@@ -2398,9 +2230,7 @@ return function(H, S)
         Equal(next(newer.hookOwners), nil, label .. "another major version: nothing is hooked")
         Equal(#newer.client.errors, 0, label .. "another major version: no error")
         local lacking = Start(flavor, "without GetPart")
-        Equal(lacking.Listening("FrameStyled"), 0, label .. "an API without GetPart: neither the vendor's tiles nor the recipes' lines are attached")
-        lacking.FillRecipe({ id = 501 }, lacking.game.Link(KNIFE))
-        Equal(lacking.LastOn(lacking.ResultLine()).id, KNIFE, label .. "an API without GetPart: the picked recipe's line is asked for all the same")
+        Equal(lacking.Listening("FrameStyled"), 0, label .. "an API without GetPart: no frame of Daylight UI's with an icon is attached")
         local lackingNoted = lacking.feature and lacking.feature.hookPointsNoted or {}
         Equal(lackingNoted["DaylightUI.API.GetPart"] and lackingNoted["DaylightUI.API.GetPart"].missing, 1,
             label .. "an API without GetPart: the call is noted as missing")

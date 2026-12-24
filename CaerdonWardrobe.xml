@@ -38,10 +38,12 @@
 	<Script file="CaerdonProfessionTools.lua" />
 	<Script file="CaerdonBagSlots.lua" />
 	<Script file="CaerdonWeaponSkills.lua" />
+	<Script file="CaerdonBestUpgrades.lua" />
 	<Script file="CaerdonToons.lua" />
 	<Script file="CaerdonIngredients.lua" />
 	<Script file="CaerdonLedger.lua" />
 	<Script file="CaerdonLearners.lua" />
+	<Script file="CaerdonClassReagents.lua" />
 	<Script file="CaerdonVendorGoods.lua" />
 	<Script file="CaerdonTransformLooks.lua" />
 	<Script file="CaerdonSetBonuses.lua" />

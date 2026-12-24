@@ -114,6 +114,8 @@ local function ResultText(result)
         head = L["The game asks about this recipient first."]
     elseif reason == "timeout" then
         head = L["The game did not answer."]
+    elseif reason == "busy" then
+        head = L["The mailbox stayed busy."]
     elseif reason == "refused" then
         head = L["The game refused the mailing."]
     elseif reason == "cursor" then

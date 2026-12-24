@@ -325,6 +325,7 @@ return function(H, S)
 
         -- features/Tooltip.lua registers with it as it loads.
         game:Set("TooltipDataProcessor.AddTooltipPostCall", function() end)
+        game:Set("TooltipDataProcessor.AddTooltipPreCall", function() end)
         game:Set("TooltipDataProcessor.AddLinePreCall", function() end)
         game:Set("GetMouseFoci", function() return {} end)
         game:Set("UIErrorsFrame", { AddMessage = function() end })
@@ -1616,6 +1617,33 @@ return function(H, S)
             world.client:Tick(30)
             Equal(#world.used, 0, label .. "auto, late: a list that is whole only seconds after the window opened is not sold by itself")
             Equal(world.window.sell:GetText(), "Sell 5", label .. "auto, late: it is the button's")
+
+            -- Bought while the first list waits for a verdict: listed, and left to a click. So
+            -- is a pile of the window's first moments that grew since.
+            world = World(flavor, Bags(), { config = Automatic })
+            world.retrieving[FISH] = true
+            world.core:RefreshItems("test")
+            world.OpenVendor()
+            world.client:Tick(5)
+            world.slots[0][11] = { TOY, 1 }
+            world.slots[0][3] = { SUPERIOR, 4 }
+            world.retrieving[FISH] = nil
+            world.BagsChanged()
+            world.client:Tick(15)
+            Equal(world.UntilSold(), true, label .. "auto, bought: the batch ends")
+            world.client:Tick(3)
+            Equal(table.concat(world.used, " | "), "Superior Healing Potion x5 | Wool Bandage x20 | Test Trophy Fish x1 | Test Toy x1",
+                label .. "auto, bought: only the piles that lay in the bags as the window opened are sold by themselves")
+            Equal(world.slots[0][9], nil, label .. "auto, bought: the toy of before is sold")
+            Equal(world.List(), "*Superior Healing Potion x4 1000c | *Test Toy x1 25c",
+                label .. "auto, bought: the bought toy and the pile that grew are on the list")
+            Check(world.Export(0, 11):find("Piles On The List Since The Window Opened: 2 (", 1, true) ~= nil,
+                label .. "auto, bought: the export counts them (" .. world.Export(0, 11) .. ")")
+            world.Click(world.window.sell)
+            Equal(world.UntilSold(), true, label .. "auto, bought: a click's batch ends")
+            Equal(#world.used, 6, label .. "auto, bought: and sells them")
+            world.CloseVendor()
+            world.NoErrors(label .. "auto, bought: ")
 
             -- In combat as the window opens: not then, and not later in the visit.
             world = World(flavor, Bags(), { config = Automatic })

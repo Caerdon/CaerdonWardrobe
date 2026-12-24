@@ -3079,6 +3079,15 @@ function DebugFrameMixin:BuildClipboardPayload(item)
                 addLine(2, entry.sample)
             end
         end
+        -- What a host that draws the gains as chips (Daylight UI) asked for, and what came of it.
+        local chips = NS.Tooltip.GetChipReport and NS.Tooltip:GetChipReport()
+        if chips then
+            addKV(1, "Chips Asked For By A Host", string.format("%d, the oldest first; %d fillings of a comparison tooltip noted",
+                #chips.askings, chips.fillings))
+            for _, asking in ipairs(chips.askings) do
+                addLine(2, string.format("%.1f s ago: %s", asking.ago, asking.text))
+            end
+        end
     end
 
     -- Item sets (tier bonuses): what there is to tell whether putting a piece on would cost or
@@ -3219,6 +3228,39 @@ function DebugFrameMixin:BuildClipboardPayload(item)
                 for _, line in ipairs(learnerState.toons) do
                     addLine(2, line)
                 end
+            end
+        end
+    end
+
+    -- A class reagent (CaerdonClassReagents): which spells the toons' records say take it, by
+    -- class, whether this toon's class keeps it, and what the rule gives; with what the
+    -- spellbook and trainer readings did and what each toon's record holds.
+    local reagentInfo = item.GetClassReagentInfo and item:GetClassReagentInfo() or nil
+    if reagentInfo then
+        addLine(0, "")
+        addLine(0, "[Class Reagent]")
+        addKV(1, "Item Name The Records Are Matched By", item:GetItemID() and C_Item.GetItemNameByID(item:GetItemID()) or nil)
+        addKV(1, "This Toon's Class", reagentInfo.ownClass)
+        addKV(1, "Spells Seen To Take It", reagentInfo.known and table.concat(reagentInfo.classes, ", ") or
+            "none (no record of any toon names it)")
+        for _, entry in ipairs(type(reagentInfo.takenBy) == "table" and reagentInfo.takenBy or {}) do
+            addLine(2, string.format("- %s: %s (%s, %s), by %s%s%s", tostring(entry.class), tostring(entry.spell), tostring(entry.kind),
+                entry.source == "trainer" and ("its trainer's list, level " .. tostring(entry.level)) or "its spellbook",
+                tostring(entry.toon), entry.isPlayer and " (this toon)" or "", entry.realm and (" on " .. tostring(entry.realm)) or ""))
+        end
+        addKV(1, "Kept By This Toon's Class", reagentInfo.keptByClass)
+        local reagentStatus = item:GetClassReagentStatus()
+        addKV(1, "Status From This Rule", reagentStatus or (reagentInfo.keptByClass and "none: its class keeps it") or
+            (not reagentInfo.known and "none: no spell is known to take it (the rule for what no toon has a use for may speak)") or
+            "none: a recipe of this toon's keeps it, or no vendor pays")
+        local reagentState = CaerdonClassReagents.GetDebugState and CaerdonClassReagents:GetDebugState() or nil
+        if reagentState then
+            addKV(1, "Read This Session", string.format("spellbook %d times (%d spells), trainer's list %d times (%d entries), %d refreshes",
+                reagentState.spellbookReads, reagentState.spellsRead, reagentState.trainerReads, reagentState.servicesRead,
+                reagentState.refreshes))
+            addKV(1, "The Trainer's List, Last Read", reagentState.lastTrainer or "not this session")
+            for _, line in ipairs(reagentState.toons) do
+                addLine(2, line)
             end
         end
     end
@@ -4117,6 +4159,25 @@ function DebugFrameMixin:BuildClipboardPayload(item)
         addKV(1, "Show Outgrown Ingredients", CaerdonWardrobeConfig.Icon.ShowOutgrownIngredients)
         addKV(1, "Show Unused Trade Goods", CaerdonWardrobeConfig.Icon.ShowUnusedTradeGoods)
         addKV(1, "Auction Icon On Trade Goods", CaerdonWardrobeConfig.Icon.AuctionTradeGoods)
+        -- Which of the kinds of material the rules take the item for, if any (GetIngredientStatus).
+        do
+            local _, _, _, _, _, classID, subClassID = C_Item.GetItemInfoInstant(item:GetItemID())
+            local kinds = {}
+            if classID == Enum.ItemClass.Tradegoods then
+                kinds[#kinds + 1] = "of the class Trade Goods"
+            end
+            if item:GetIsCraftingReagent() then
+                kinds[#kinds + 1] = "a crafting reagent to the client"
+            end
+            if item.GetClassReagentInfo and item:GetClassReagentInfo() then
+                kinds[#kinds + 1] = "a spell reagent"
+            end
+            if item.IsJunkMaterial and item:IsJunkMaterial() then
+                kinds[#kinds + 1] = "junk with no use and no slot that a recorded recipe takes"
+            end
+            addKV(1, "A Material To The Rules", #kinds > 0 and ("yes: " .. table.concat(kinds, "; ")) or
+                string.format("no (class %s, subclass %s)", tostring(classID), tostring(subClassID)))
+        end
         if item.GetIngredientStatus then
             -- As the status logic asks it. It only stands where nothing before it gave the
             -- item a status, and a quest's item gets none (see [Quest Value]).
@@ -4358,6 +4419,8 @@ function DebugFrameMixin:BuildClipboardPayload(item)
         addKV(1, "Sells Automatically", string.format("%s%s; %d batches this session were",
             tostring(sellState.automatic),
             sellState.automaticDone and ", and this visit's automatic sale is behind it" or "", sellState.automaticBatches))
+        addKV(1, "Piles On The List Since The Window Opened", string.format("%d (bought, moved or grown since: an automatic sale leaves them to a click)",
+            sellState.arrived or 0))
         local back = {}
         for itemID in pairs(sellState.boughtBack) do
             back[#back + 1] = itemID
@@ -4426,6 +4489,47 @@ function DebugFrameMixin:BuildClipboardPayload(item)
         addKV(1, "Mails Automatically", string.format("%s%s; %d mailings this session were",
             tostring(mailState.automatic),
             mailState.automaticDone and ", and this visit's automatic mailing is behind it" or "", mailState.automaticRuns))
+        addKV(1, "Piles On The List Since The Mailbox Opened", string.format("%d (out of the inbox, moved or grown since: an automatic mailing leaves them to a click)",
+            mailState.arrived or 0))
+        -- What came of each automatic mailing of the session's last mailboxes, and whether a
+        -- list after it had piles it would have taken: which says what it had not yet heard.
+        local OUTCOMES = {
+            began = "began",
+            held = "held back for its postage",
+            late = "not begun: verdicts were still waited for",
+            nothing = "not begun: nothing to take",
+            combat = "not begun: in combat",
+            cursor = "not begun: something was on the pointer",
+            attached = "not begun: the unsent mail held something",
+            noMailbox = "not begun: the game said it is at no mailbox",
+            sending = "not begun: a mailing was under way",
+        }
+        local records = mailState.automaticRecords or {}
+        addKV(1, "Automatic Mailings Of The Last Mailboxes", #records > 0 and string.format("%d, the oldest first", #records) or "none this session")
+        for _, record in ipairs(records) do
+            local toons = {}
+            for _, group in ipairs(record.groups) do
+                local how = group.how == "client" and "the game lists it" or
+                    group.how == "record" and "by its record: the game listed none of that name" or
+                    (group.blocked and ("no name: " .. tostring(group.blocked))) or "?"
+                local extra = {}
+                if group.arrived > 0 then
+                    extra[#extra + 1] = string.format("%d since the mailbox opened", group.arrived)
+                end
+                if group.failed then
+                    extra[#extra + 1] = "an automatic mail failed for it: " .. tostring(group.failed)
+                end
+                if group.stopped then
+                    extra[#extra + 1] = "stopped: " .. tostring(group.stopped)
+                end
+                toons[#toons + 1] = string.format("%s (%s, took %d of %d%s)", tostring(group.toon), how, group.taken, group.rows,
+                    #extra > 0 and ("; " .. table.concat(extra, "; ")) or "")
+            end
+            addKV(2, string.format("mailbox %d", record.visit), string.format("%s, %.1f s after it opened; took %d of %d piles listed, %d without a verdict yet; %s%s",
+                OUTCOMES[record.outcome] or tostring(record.outcome), record.at, record.taken, record.rows, record.waiting,
+                #toons > 0 and table.concat(toons, ", ") or "no toon on the list",
+                record.later and string.format("; at %.1f s a list had %d more piles it would have taken", record.later.at, record.later.piles) or ""))
+        end
         addKV(1, "This Visit's Automatic Mailing Held Back For Its Postage", mailState.held and
             string.format("yes: %dc for %d piles is more than %.0f%% of the toon's %dc", mailState.held.postage, mailState.held.piles,
                 mailState.held.share * 100, mailState.held.money) or
@@ -4504,6 +4608,21 @@ function DebugFrameMixin:BuildClipboardPayload(item)
                 mailState.last.leftAttached and "; piles were left in the unsent mail" or "",
                 mailState.last.automatic and "; begun by itself as the mailbox opened" or ""))
         end
+        -- Each of the last mailings step by step, with what the game said of mail meanwhile.
+        local traces = mailState.traces or {}
+        addKV(1, "The Last Mailings, Step By Step", #traces > 0 and string.format("%d, the oldest first", #traces) or "none this session")
+        for _, trace in ipairs(traces) do
+            addLine(2, string.format("mailbox %d, begun %s %.1f s after it opened, %.1f s ago: %s", trace.visit,
+                trace.automatic and "by itself" or "by a click", trace.sinceOpen, trace.ago,
+                trace.reason and ("ended: " .. trace.reason) or "still under way"))
+            for _, step in ipairs(trace.steps) do
+                addLine(3, string.format("+%.2f s: %s%s", step.at, step.what,
+                    step.count > 1 and string.format(" (%d times, over %.2f s)", step.count, step.over) or ""))
+            end
+            if (trace.dropped or 0) > 0 then
+                addLine(3, string.format("and %d steps more, not kept", trace.dropped))
+            end
+        end
     end
 
     -- Weapon skills: every one as the client has it, and for a weapon whether it is the one
@@ -4518,12 +4637,15 @@ function DebugFrameMixin:BuildClipboardPayload(item)
         else
             local weaponInfo = item:GetWeaponSkillInfo()
             addKV(1, "A Weapon To Train With (the setting)", weaponState.setting)
+            addKV(1, "Training Stops Short Of The Cap By (the setting)", weaponState.margin)
             if weaponInfo then
                 addKV(1, "Trains", string.format("skill %s %s: rank %s of %s (modifier %s)", tostring(weaponInfo.skillID),
                     tostring(weaponInfo.skillName), tostring(weaponInfo.rank), tostring(weaponInfo.maxRank),
                     tostring(weaponInfo.modifier)))
                 addKV(1, "The Toon Has The Skill", weaponInfo.learned)
-                addKV(1, "Below Its Cap", weaponInfo.short)
+                addKV(1, "To Be Trained On This Toon (the player's choice)", weaponInfo.wanted)
+                addKV(1, "Training Stops At", weaponInfo.stopAt)
+                addKV(1, "Below Where Training Stops", weaponInfo.short)
                 addKV(1, "A Weapon Of The Skill Is Worn", weaponInfo.worn)
                 addKV(1, "Of Its Level", string.format("%s (item level %s, asks for level %s)", tostring(weaponInfo.usable),
                     tostring(weaponInfo.level), tostring(weaponInfo.minLevel)))
@@ -4540,8 +4662,55 @@ function DebugFrameMixin:BuildClipboardPayload(item)
             for _, text in ipairs(weaponState.skills) do
                 addLine(2, "- " .. text)
             end
-            addKV(1, "Skills The Refresh Watcher Reads The Cap Of", #weaponState.read > 0 and
+            addKV(1, "Skills The Refresh Watcher Reads Where Training Stops For", #weaponState.read > 0 and
                 table.concat(weaponState.read, ", ") or "none yet (no weapon was judged by one)")
+        end
+    end
+
+    -- The best upgrade in the bags and the bank (Icon.BestUpgradeOnly): what the arrow of this
+    -- piece was decided by, and where the setting is on, whether it keeps the arrow and which
+    -- pieces do in its place. For equipment alone.
+    if CaerdonBestUpgrades and item.GetBestUpgradeInfo and item:GetCaerdonItemType() == CaerdonItemType.Equipment then
+        addLine(0, "")
+        addLine(0, "[Best Upgrade]")
+        addKV(1, "Only The Best Keeps The Arrow (the setting)", CaerdonBestUpgrades:IsOn())
+        local _, _, _, _, rankInfo = item:GetCaerdonStatus()
+        if rankInfo and rankInfo.isUpgrade then
+            addKV(1, "Arrow Given For", tostring(rankInfo.upgradeBy))
+            if rankInfo.upgradeRanks then
+                for _, rank in ipairs(rankInfo.upgradeRanks) do
+                    local slots, against = {}, {}
+                    for index, slot in ipairs(rank.slots) do
+                        slots[index] = tostring(slot)
+                        against[index] = string.format("%.2f", rank.against[index] or 0)
+                    end
+                    addLine(2, string.format("- %s%s: %.2f against %s in slots %s", rank.measure,
+                        rank.scale and (" on " .. tostring(rank.scale)) or "", rank.value, table.concat(against, ", "),
+                        table.concat(slots, ", ")))
+                end
+            else
+                addKV(1, "Ranked", "no: an arrow that cannot be ranked against another piece's keeps it")
+            end
+        else
+            addKV(1, "Arrow Given For", "no upgrade")
+        end
+        local bestState = CaerdonBestUpgrades:GetDebugState()
+        if bestState then
+            addKV(1, "Pieces Of Equipment Read", string.format("%d in the bags and the bank (as far as open), %d groups, %d without their arrow",
+                bestState.copies, bestState.groups, bestState.outdone))
+            addKV(1, "Every Piece Has Its Verdict", not bestState.waiting and "yes" or
+                string.format("no: every arrow stays (asked again %d times)", bestState.rechecks))
+            local bestInfo = item:GetBestUpgradeInfo()
+            if bestInfo then
+                addKV(1, "This Copy Keeps Its Arrow", not bestInfo.outdone)
+                for _, better in ipairs(bestInfo.better) do
+                    addLine(2, string.format("- keeps it as well or in its place: %s (item %d, %s %d slot %d, %.2f)",
+                        tostring(C_Item.GetItemNameByID(better.itemID)), better.itemID,
+                        better.stored and "bank container" or "bag", better.bag, better.slot, better.value))
+                end
+            else
+                addKV(1, "This Copy Keeps Its Arrow", "not ranked (no copy in a slot of the bags or the bank, or no ranked upgrade)")
+            end
         end
     end
 
@@ -5126,25 +5295,34 @@ function DebugFrameMixin:ShowCopyOutput(payload)
 end
 
 function DebugFrameMixin:AddPetInfo(item)
-    local petInfo = item:GetPetInfo()
-    if not petInfo then return end
+    local itemData = item:GetItemData()
+    if not itemData then return end
 
-    self:AddDebugEntry("Pet ID", tostring(petInfo.speciesID))
-    self:AddDebugEntry("Pet Name", petInfo.name)
-    self:AddDebugEntry("Pet Level", tostring(petInfo.level))
-    self:AddDebugEntry("Pet Quality", _G["BATTLE_PET_BREED_QUALITY" .. petInfo.breedQuality])
+    -- A caged pet (battlepet: link) and a pet item each have their own data mixin.
+    local petInfo
+    if itemData.GetBattlePetInfo then
+        petInfo = itemData:GetBattlePetInfo()
+    elseif itemData.GetCompanionPetInfo then
+        petInfo = itemData:GetCompanionPetInfo()
+    end
+    if not petInfo then
+        self:AddDebugEntry("Pet", "the pet journal has no pet for this item")
+        return
+    end
+
+    self:AddDebugEntry("Species ID", tostring(petInfo.speciesID))
+    self:AddDebugEntry("Pet Name", tostring(petInfo.name))
+    if petInfo.level then
+        self:AddDebugEntry("Pet Level", tostring(petInfo.level))
+    end
+    if petInfo.quality then
+        self:AddDebugEntry("Pet Quality", tostring(petInfo.quality))
+    end
     self:AddDebugEntry("Is Wild Pet", tostring(petInfo.isWild))
     self:AddDebugEntry("Can Battle", tostring(petInfo.canBattle))
-
-    -- Add collect info
-    local collectInfo = item:GetPetCollectInfo()
-    if collectInfo then
-        self:AddDebugEntry("Is Collected", tostring(collectInfo.isCollected))
-        if collectInfo.maxAllowedCount then
-            self:AddDebugEntry("Max Allowed", tostring(collectInfo.maxAllowedCount))
-            self:AddDebugEntry("Num Collected", tostring(collectInfo.numCollected))
-        end
-    end
+    self:AddDebugEntry("Num Collected", tostring(petInfo.numCollected))
+    self:AddDebugEntry("Limit", tostring(petInfo.limit))
+    self:AddDebugEntry("Needs Item", tostring(petInfo.needsItem))
 end
 
 function DebugFrameMixin:CollectTransmogDebugData(item, overrideTransmogInfo)

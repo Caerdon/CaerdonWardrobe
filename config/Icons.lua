@@ -377,6 +377,55 @@ function CaerdonWardrobeConfigIcons:AddLoadoutList(dependsOn)
     }, { indent = 2, dependsOn = dependsOn })
 end
 
+-- The weapon skills the toon has, each with a switch: whether a weapon is kept to train it on
+-- this toon (kept with the toon: CaerdonWardrobeCharacterConfig.Icon.TrainWeaponSkills). The
+-- rank against the cap stands where a row of the list has its dropdown.
+local function WeaponSkillTooltip(skillName)
+    return "Keep the best weapon of " .. skillName .. " you have, to train the skill with. " ..
+        "Unticked, weapons of " .. skillName .. " are judged like any other weapon on this character." ..
+        "\n\nKept for this character only."
+end
+
+function CaerdonWardrobeConfigIcons:AddWeaponSkillList()
+    self:AddDropdownList({
+        key = "weaponSkillsToTrain",
+        rows = function()
+            local skills = CaerdonWeaponSkills:GetSkills()
+            if not skills or #skills == 0 then
+                return nil
+            end
+            local rows = {}
+            for _, skill in ipairs(skills) do
+                rows[#rows + 1] = { text = skill.name, skill = skill,
+                    note = string.format("%d/%d", skill.rank, skill.maxRank) }
+            end
+            return rows
+        end,
+        header = function()
+            local name = CaerdonAPI:GetToonKey()
+            return (name and (name .. "'s") or "This character's") ..
+                " weapon skills (kept per character). Ticked: a weapon is kept to train it."
+        end,
+        choices = function()
+            return {}
+        end,
+        choose = function()
+        end,
+        check = {
+            get = function(row)
+                return CaerdonWeaponSkills:IsWanted(row.skill.skillID)
+            end,
+            set = function(row, checked)
+                self:SetOption({ perCharacter = true, configSection = "Icon", configSubsection = "TrainWeaponSkills",
+                    configValue = row.skill.skillID }, checked)
+            end,
+            tooltip = function(row)
+                return WeaponSkillTooltip(row.skill.name)
+            end,
+        },
+    })
+end
+
 function CaerdonWardrobeConfigIcons:Register()
     self:Init()
 
@@ -443,7 +492,7 @@ function CaerdonWardrobeConfigIcons:Register()
             art = "train",
             needs = { NeedsWeaponMark },
             description = "The best weapon you have for a weapon skill you still have to train and wear no weapon of. Kept, never offered for sale.",
-            tooltip = "The best weapon of the skill in your bags and your bank, while the skill is not at its cap and you wear no weapon of it. Other weapons of the skill are judged as before. An upgrade, a look to learn and a weapon in a gear set keep their own icon. The bank counts as it was when you last had it open. Shown wherever the sellable icon is.",
+            tooltip = "The best weapon of the skill in your bags and your bank, while the skill is short of where you stop training it and you wear no weapon of it. Other weapons of the skill are judged as before. An upgrade, a look to learn and a weapon in a gear set keep their own icon. The bank counts as it was when you last had it open. Shown wherever the sellable icon is.",
             atlas = "UI-HUD-UnitFrame-Player-CombatIcon",
             texture = "Interface\\CharacterFrame\\UI-StateIcon",
             coords = { 0.5, 1, 0, 0.484375 },
@@ -454,6 +503,18 @@ function CaerdonWardrobeConfigIcons:Register()
             { title = "Keep it, with no icon",   value = "keep", tooltip = "The weapon is not marked for sale, and has no icon of its own." },
             { title = "Like any other weapon",   value = "sell", tooltip = "Weapon skills are left out of it: the weapon is marked for sale where you have no other use for it." }
         })
+        self:AddDropdown({ key = "weaponTrainMargin", text = "Stop training:", configSection = "Icon", configValue = "WeaponTrainMargin", width = 190,
+            tooltip = "The last points of a weapon skill come slowest, and they come by themselves once you wear a weapon of it that you want. " ..
+                "Once the skill is this close to its cap, its weapon is no longer kept: at a cap of 300, \"5 points short\" stops at 295. " ..
+                "The cap rises with your level, and training stops as many points short of it at every level." }, {
+            { title = "At the cap",       value = "0" },
+            { title = "1 point short",    value = "1" },
+            { title = "2 points short",   value = "2" },
+            { title = "3 points short",   value = "3" },
+            { title = "5 points short",   value = "5" },
+            { title = "10 points short",  value = "10" },
+        })
+        self:AddWeaponSkillList()
         self:AddCheckbox({ key = "showWeaponToTrain", text = "Say in its tooltip which skill it is kept for", tooltip = "Adds a row to the tooltip of a weapon that has this icon: the weapon skill it is kept to train, and that skill's rank against its cap, such as 250/300.", configSection = "Tooltip", configValue = "ShowWeaponToTrain" })
     end
 
@@ -556,8 +617,14 @@ function CaerdonWardrobeConfigIcons:Register()
         Entry("equal", "Same item level", "A piece of the item level you have equipped. Shown where \"Same item level as equipped\" below is set to the neutral icon.", nil, { NeedsNeutralSameLevel }),
     })
     local showUpgrade = self:AddCheckbox({ key = "showUpgradeIcon", text = "Show the upgrade arrow", tooltip = "Shows the arrow when Pawn calls an item an upgrade or, without a Pawn verdict, when its item level is higher than what is equipped.", configSection = "Icon", configValue = "ShowUpgradeIcon" })
-    self:AddCheckbox({ key = "showUpgradeInBankAndBags", text = "In bags and bank", tooltip = "Show the arrow on items in your bags and bank. Everywhere else it follows the option above.", configSection = "Icon", configSubsection = "ShowUpgrades", configValue = "BankAndBags" },
+    local inBags = self:AddCheckbox({ key = "showUpgradeInBankAndBags", text = "In bags and bank", tooltip = "Show the arrow on items in your bags and bank. Everywhere else it follows the option above.", configSection = "Icon", configSubsection = "ShowUpgrades", configValue = "BankAndBags" },
         { indent = 1, dependsOn = showUpgrade })
+    -- Which of the bags' upgrades get the arrow (CaerdonBestUpgrades.lua), with the row that
+    -- says why a piece has none.
+    local bestOnly = self:AddCheckbox({ key = "bestUpgradeOnly", text = "Only on the best one for each slot", tooltip = "Of several upgrades for the same slot, only the one you would put on keeps the arrow: the best in your bags, and a piece in your bank only where it beats those. Two rings or two trinkets keep theirs where both are worth wearing. The arrow stays on every piece where the pieces cannot be ranked on one measure: Pawn's verdict without numbers, gear you are not wearing, a weapon weighed together with another.", configSection = "Icon", configValue = "BestUpgradeOnly" },
+        { indent = 2, dependsOn = inBags })
+    self:AddCheckbox({ key = "showBetterUpgrade", text = "Say in its tooltip which piece is better", tooltip = "Adds a row to the tooltip of an upgrade that has no arrow because another piece is better: that piece, and whether it is in your bags or your bank.", configSection = "Tooltip", configValue = "ShowBetterUpgrade" },
+        { indent = 3, dependsOn = bestOnly })
     -- The auction house's column for the arrow: one more place the arrow shows, so its switch
     -- is here under the arrow's, which it needs, and named as the place above it is. What the
     -- column is, is the tooltip's to say.
@@ -767,7 +834,7 @@ function CaerdonWardrobeConfigIcons:Register()
             (#parts > 8 and string.format("; and %d more toons", #parts - 8) or ""), #unread
     end
     local UNUSED_TEXT = "Trade goods none of my toons have a use for"
-    local UNUSED_TOOLTIP = "Shows the sellable icon on a crafting material that none of your toons on this realm keeps for a recipe: no recipe of this toon's takes it, and no recipe that another toon keeps materials for does. Which recipes a toon keeps materials for is chosen per profession on the Toons page.\n\nOnly once the recipes of every profession of every toon are known here, so a material is not marked because a profession was never looked at. Until then this option's row says how many professions it waits for, and this text names them at its end. For each of them, open the profession's window on that toon once with no filter on its list, or choose \"Nothing\" for it on the Toons page.\n\nNever on an item with a use of its own, one a quest takes, one a recipe can take as an optional reagent, or food kept for a hunter's pet. The addon knows recipes and quests, and nothing else a material may be good for: an item you want to keep all the same gets a rule on the Items page."
+    local UNUSED_TOOLTIP = "Shows the sellable icon on a crafting material that none of your toons on this realm keeps for a recipe: no recipe of this toon's takes it, and no recipe that another toon keeps materials for does. Which recipes a toon keeps materials for is chosen per profession on the Toons page.\n\nA spell reagent (Shiny Fish Scales, an Ankh) counts here too while no spell any of your toons has seen takes it. One a class's spell takes is kept by that class's toons and sold by the others, with or without this option.\n\nOnly once the recipes of every profession of every toon are known here, so a material is not marked because a profession was never looked at. Until then this option's row says how many professions it waits for, and this text names them at its end. For each of them, open the profession's window on that toon once with no filter on its list, or choose \"Nothing\" for it on the Toons page.\n\nNever on an item with a use of its own, one a quest takes, one a recipe can take as an optional reagent, or food kept for a hunter's pet. The addon knows recipes and quests, and nothing else a material may be good for: an item you want to keep all the same gets a rule on the Items page."
     local unusedBox = self:AddCheckbox({ key = "showUnusedTradeGoods", text = UNUSED_TEXT, tooltip = function()
         local waiting = UnreadProfessions()
         if not waiting then
@@ -832,7 +899,7 @@ function CaerdonWardrobeConfigIcons:Register()
     self:AddSection("Other icons")
     local otherIcons = {
         Entry("openable", "Can be opened", "Something in your bags that opens to give what is inside it: a bag of loot, a clam, a crate."),
-        Entry("locked", "Locked", "A lockbox that has to be unlocked before it can be opened."),
+        Entry("locked", "Locked", "A lockbox or a practice lock that has not been unlocked yet."),
         Entry("readable", "Can be read", "Something in your bags that can be read: a book, a letter, a note."),
         Entry("refundable", "Can still be refunded", "Bought from a vendor that still takes it back for what it cost."),
         Entry("canCombine", "A pile to combine", "Pieces that combine into something once you have enough of them."),

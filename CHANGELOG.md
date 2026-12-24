@@ -1,4 +1,43 @@
-# What's new in Caerdon Wardrobe v7.0.1
+# What's new in Caerdon Wardrobe v7.1.0
+
+An option to keep the upgrade arrow for the best piece only, class reagents and practice locks sorted out, more say in which weapon skills you train, and safer automatic selling and mailing.
+
+Settings are in `/caerdon`. The page and option are named with each item below.
+
+## Upgrades
+
+- **New, off by default: only the best upgrade for each slot keeps its arrow.** With several upgrades for one slot in your bags, the one you would put on keeps the arrow and the others lose it. A piece in your bank keeps its arrow only if it beats what is in your bags. Two rings or two trinkets both keep theirs when both are worth wearing. The other pieces still count as upgrades, so they are not marked for sale.
+  - The tooltip of a piece that lost its arrow names the better one and says whether it is in your bags or your bank.
+  - *Settings:* Icons page, Upgrade block, "Only on the best one for each slot" (off) and "Say in its tooltip which piece is better" (on).
+- **Notes on an upgrade line have their own row.** What a gain was compared with, such as the weapon in your other hand, now stands under the number.
+
+## What to keep and what to sell
+
+- **Class reagents:** a reagent your own class's spells use is kept and gets no sell or auction icon. One that only another class uses gets the sell icon, or the auction icon if it is worth more there. The addon learns which class uses what from your toons' spellbooks, and from the class trainer when you visit one.
+- **Some crafting materials the game files as junk,** such as Coarse Gorilla Hair on WoW Forever, are now treated as materials when a recipe of one of your toons uses them. They can get the mail icon for the toon that needs them.
+- **Practice locks** show the locked icon until you pick them, then the sell icon. If a Craftsman's Writ still wants one, one is kept for it with the quest icon. Your own item rules come first, as always.
+
+## Weapon skills (WoW Forever)
+
+- **Choose which weapon skills each character trains.** Untick a skill and its weapons are judged like any others.
+- **Stop training a little short of the cap** if you don't want to keep a weapon for the last few points.
+- *Settings:* Icons page, "A weapon to train with" block, the list of weapon skills and "Stop training".
+
+## Automatic selling and mailing
+
+- **They now only take what was in your bags when the window opened.** Anything you buy, take from your mail or move while it is open stays in the list for you to click.
+- **Fixed:** automatic mailing could fail when the mailbox had just opened, and then skip that toon until you logged in again or reloaded.
+
+## Daylight UI (WoW Forever)
+
+- **Updated for Daylight UI 3.0.1.** Icons in its auction house, mailbox, quest and profession windows need that version or newer, so update it if they are missing.
+- Upgrade gains on its item comparison show as labels in its own style.
+
+## Also fixed
+
+- The debug window (`/cdebug`) no longer fails on a pet.
+
+# What was new in v7.0.1
 
 Materials for a quest item you craft are kept, and two fixes for Waylaid Crates on WoW Forever.
 

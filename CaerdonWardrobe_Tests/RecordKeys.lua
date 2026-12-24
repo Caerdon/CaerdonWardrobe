@@ -219,6 +219,8 @@ Keys.SEAMS = {
     "CaerdonIngredients.GetUnusedFacts",
     -- What each other toon of the realm said of an item that teaches: saved variables too.
     "CaerdonLearners.GetSavedAnswers",
+    -- What the toons' spells were seen to take (class reagents): saved variables too.
+    "CaerdonClassReagents.GetRecordedClasses",
 }
 
 -- Functions that hand their answer to a function they are given, at once. The recorder asks

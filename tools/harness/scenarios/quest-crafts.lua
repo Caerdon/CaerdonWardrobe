@@ -128,6 +128,7 @@ return function(H, S)
         game:Set("GetNumQuestChoices", function() return 0 end)
         game:Set("GetInstanceInfo", function() return "Elsewhere", "none" end)
         game:Set("TooltipDataProcessor.AddTooltipPostCall", function() end)
+        game:Set("TooltipDataProcessor.AddTooltipPreCall", function() end)
         game:Set("TooltipDataProcessor.AddLinePreCall", function() end)
         game:Set("TooltipUtil.GetDisplayedItem", function(tooltip)
             if tooltip.shownID then

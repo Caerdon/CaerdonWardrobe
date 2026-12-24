@@ -70,6 +70,9 @@ function TooltipMixin:OnLoad()
     -- comparison tooltips the client puts beside each of them.
     self:PlaceUpgradeLines(GameTooltip, ItemRefTooltip)
     self:NoteComparisonTooltips(ShoppingTooltip1, ShoppingTooltip2, ItemRefShoppingTooltip1, ItemRefShoppingTooltip2)
+    -- For a host that takes the comparison line as chips (TakeComparisonChips): which
+    -- comparison tooltip the client is filling, before any handler of that filling runs.
+    TooltipDataProcessor.AddTooltipPreCall(Enum.TooltipDataType.Item, function(tooltip) Tooltip:OnItemTooltipFilling(tooltip) end)
 end
 
 local tooltipItem
@@ -186,6 +189,8 @@ local function ShowItemTooltip(tooltip)
         xpcall(function() Tooltip:AddCrateRows(tooltip, copyItem or shownItem) end, geterrorhandler())
         -- The weapon line is of the copy alone: one weapon is kept for a skill.
         xpcall(function() Tooltip:AddWeaponToTrain(tooltip, copyItem) end, geterrorhandler())
+        -- Why an upgrade has no arrow: of the copy alone, which is what the bags' ranking is of.
+        xpcall(function() Tooltip:AddBetterUpgrade(tooltip, copyItem) end, geterrorhandler())
         -- The auction line is of the copy too: the icon is one of the bags and the bank, and
         -- a spare pile has a verdict of its own.
         -- Why the copy has the sell icon, or the auction icon in its place: of the copy as well.
@@ -729,6 +734,41 @@ function TooltipMixin:AddWeaponToTrain(tooltip, copyItem)
     local size = self:GetQuestRowIconSize(tooltip)
     tooltip:AddDoubleLine(self:GetRowIcon("train", size) .. format(L["Kept to train %s"], tostring(info.skillName)),
         format("%d/%d", info.rank, info.maxRank), 1, 1, 1, 1, 1, 1)
+end
+
+-- An upgrade that lost its arrow to a better piece (Icon.BestUpgradeOnly, CaerdonBestUpgrades):
+-- one row that says which, as the arrow is gone and the player would look for it. The arrow,
+-- yellow as on the button, and "Better in your bags" or "...bank"; on the right the better
+-- piece's name in its quality's colour (the best of them, where two keep theirs). Only for the
+-- copy in its slot: the ranking is of the bags and the bank. Tooltip.ShowBetterUpgrade turns
+-- it off.
+local BETTER_ARROW = "|TInterface\\Buttons\\JumpUpArrow:%d:%d:0:0:32:32:0:32:0:32:255:255:0|t "
+
+function TooltipMixin:AddBetterUpgrade(tooltip, copyItem)
+    local tooltipConfig = CaerdonWardrobeConfig and CaerdonWardrobeConfig.Tooltip
+    if tooltipConfig and tooltipConfig.ShowBetterUpgrade == false then
+        return
+    end
+    if not copyItem or copyItem:IsItemEmpty() or not copyItem.GetBestUpgradeInfo then
+        return
+    end
+    local info = copyItem:GetBestUpgradeInfo()
+    local better = info and info.outdone and info.better[1]
+    if not better then
+        return
+    end
+    local size = self:GetQuestRowIconSize(tooltip)
+    local icon = NS.IconThemes and NS.IconThemes:GetInline("upgrade", size)
+    icon = icon and (icon .. " ") or format(BETTER_ARROW, size, size)
+    local name = C_Item.GetItemNameByID(better.itemID) or (better.link and better.link:match("|h%[(.-)%]|h")) or
+        tostring(better.itemID)
+    local quality = C_Item.GetItemQualityByID and C_Item.GetItemQualityByID(better.itemID)
+    local r, g, b = 1, 1, 1
+    if quality then
+        r, g, b = C_Item.GetItemQualityColor(quality)
+    end
+    tooltip:AddDoubleLine(icon .. (better.stored and L["Better in your bank"] or L["Better in your bags"]), name,
+        1, 1, 1, r, g, b)
 end
 
 -- An item the player has a rule for (the Items page, CaerdonItemRules): one row that shows
@@ -1776,13 +1816,24 @@ local function ScaleName(entry)
     return format("|cff%s%s%s|r", entry.colour or LOADOUT_NAME_COLOUR, icon, tostring(entry.name))
 end
 
+-- A row about one scale, and what its number is by on a row of its own under it, at the right
+-- (notes: the notes above, each with the two spaces it begins with; "" for none). On one row
+-- a long note (a weapon's name) made the row too wide for Daylight UI's Rich card, which then
+-- puts the scale's name on a line of its own and the whole right side under it.
+local function AddScaleRow(tooltip, entry, value, notes)
+    tooltip:AddDoubleLine(ScaleName(entry), value, 1, 1, 1, 1, 1, 1)
+    if notes ~= "" then
+        tooltip:AddDoubleLine(" ", (notes:gsub("^%s+", "")), 1, 1, 1, 1, 1, 1)
+    end
+end
+
 local function AddUpgradeLine(tooltip, upgrade)
     -- No percentage against a piece the scale gives no value.
     local gain = upgrade.percent and format(L["+%d%% upgrade"], upgrade.percent) or L["upgrade"]
     local worn = IsWornGain(upgrade)
-    tooltip:AddDoubleLine(ScaleName(upgrade), format("%s|cff%s%s|r%s%s%s%s%s", GainMark(upgrade),
-        worn and WORN_GAIN_COLOUR or LOADOUT_GAIN_COLOUR, gain, PairNote(upgrade), HandNote(upgrade),
-        PvpNote(upgrade), OtherSpecNote(upgrade), LaterNote(upgrade)), 1, 1, 1, 1, 1, 1)
+    AddScaleRow(tooltip, upgrade, format("%s|cff%s%s|r", GainMark(upgrade),
+        worn and WORN_GAIN_COLOUR or LOADOUT_GAIN_COLOUR, gain),
+        PairNote(upgrade) .. HandNote(upgrade) .. PvpNote(upgrade) .. OtherSpecNote(upgrade) .. LaterNote(upgrade))
 end
 
 -- The lines by themselves, with Pawn's own lines left as they are: one is left out where
@@ -1930,73 +1981,97 @@ local pawnAddsValues = nil
 
 -- A host addon that draws tooltips itself (Daylight UI's cards) has the client's stat changes
 -- in a form of its own, and this addon's line among the lines of other addons, apart from
--- them. For an integration that puts it with the changes there, the two sides of each line
--- last added to a comparison tooltip are kept with its gain (GetReplacementGainOfLine), and a
--- gain can be had in plain words (GetPlainGain). A few dozen texts: the same gain is the same
--- text.
-local REPLACEMENT_LINES_KEPT = 40
-local replacementLines, replacementLineCount = {}, 0
+-- them. A host that takes the line's gains as its own kind of piece (Daylight UI's chips) asks
+-- for them while the client fills the comparison tooltip with the worn piece, which is before
+-- the client's stat changes and before this addon's line is added (TakeComparisonChips); the
+-- gains it took are left out of that building's line (AddReplacementLines).
+--
+-- The comparison tooltip being filled is noted before any handler of the filling runs
+-- (OnItemTooltipFilling, a pre-call of the client's tooltip data processor), and what a host
+-- took is kept per tooltip until the client fills it again: { [tooltip] = { [plain words] =
+-- true } }.
+local fillingComparison
+local chipsTaken = {}
+-- For the export: how many fillings of a comparison tooltip were noted, and what came of a
+-- host's last few askings for chips (NoteChipAsking), each { at, text }.
+local comparisonFillings, chipAskings = 0, {}
+
+function TooltipMixin:NoteChipAsking(text, ...)
+    if select("#", ...) > 0 then
+        text = format(text, ...)
+    end
+    chipAskings[#chipAskings + 1] = { at = GetTime(), text = text }
+    if #chipAskings > 8 then
+        table.remove(chipAskings, 1)
+    end
+end
+
+-- For the export: { fillings, askings = { { ago, text } ... } }, the oldest first.
+function TooltipMixin:GetChipReport()
+    local now, askings = GetTime(), {}
+    for index, asking in ipairs(chipAskings) do
+        askings[index] = { ago = now - asking.at, text = asking.text }
+    end
+    return { fillings = comparisonFillings, askings = askings }
+end
 
 local LOSS_COLOUR = "808080"
-local function ReplacementKey(left, right)
-    return left .. "\n" .. right
-end
 -- A row as an upgrade's is in the tooltip of the piece itself (AddUpgradeLine).
 local function AddReplacementLine(tooltip, gain)
-    local text
     if gain.upgrade then
         local worn = IsWornGain(gain)
-        text = format("%s|cff%s%s|r%s%s%s%s", GainMark(gain),
+        AddScaleRow(tooltip, gain, format("%s|cff%s%s|r", GainMark(gain),
             worn and WORN_GAIN_COLOUR or LOADOUT_GAIN_COLOUR,
-            gain.percent and format(L["+%d%% upgrade"], gain.percent) or L["upgrade"], PairNote(gain), PvpNote(gain),
-            OtherSpecNote(gain), LaterNote(gain))
+            gain.percent and format(L["+%d%% upgrade"], gain.percent) or L["upgrade"]),
+            PairNote(gain) .. PvpNote(gain) .. OtherSpecNote(gain) .. LaterNote(gain))
     else
-        text = format("|cff%s%s|r%s%s", LOSS_COLOUR, gain.percent and format("%+d%%", gain.percent) or L["no upgrade"],
-            PairNote(gain), PvpNote(gain))
+        AddScaleRow(tooltip, gain, format("|cff%s%s|r", LOSS_COLOUR,
+            gain.percent and format("%+d%%", gain.percent) or L["no upgrade"]), PairNote(gain) .. PvpNote(gain))
     end
-    local name = ScaleName(gain)
-    tooltip:AddDoubleLine(name, text, 1, 1, 1, 1, 1, 1)
-    local line = ReplacementKey(name, text)
-    if replacementLines[line] == nil then
-        if replacementLineCount >= REPLACEMENT_LINES_KEPT then
-            wipe(replacementLines)
-            replacementLineCount = 0
-        end
-        replacementLineCount = replacementLineCount + 1
-    end
-    replacementLines[line] = gain
 end
 
--- The gain of a line this addon added to a comparison tooltip, by the line's two sides as
--- they were written, or nil for any other text. The texts are compared with what was written
--- and not read.
-function TooltipMixin:GetReplacementGainOfLine(left, right)
-    if left == nil or issecretvalue(left) or type(left) ~= "string" or
-        right == nil or issecretvalue(right) or type(right) ~= "string" then
-        return nil
+-- What a chip says the number is by, where its line says it at length (PairNote and the
+-- rest): a word or two each, in the order the line has them. A loss's line has the pair's and
+-- PvP's notes alone, and so has its chip.
+local function ChipNotes(gain)
+    local notes = {}
+    if gain.pair == "partner" then
+        notes[#notes + 1] = L["(dual)"]
+    elseif gain.pair == "both" then
+        notes[#notes + 1] = L["(vs both)"]
+    elseif gain.pair == "alone" then
+        notes[#notes + 1] = L["(other hand empty)"]
     end
-    return replacementLines[ReplacementKey(left, right)]
+    if gain.pvp then
+        notes[#notes + 1] = L["(PvP)"]
+    end
+    if gain.upgrade then
+        if type(gain.otherSpecs) == "table" and #gain.otherSpecs > 0 then
+            notes[#notes + 1] = format(L["(%s gear)"], table.concat(gain.otherSpecs, " / "))
+        end
+        if type(gain.atLevel) == "number" then
+            notes[#notes + 1] = format(L["(at level %d)"], gain.atLevel)
+        end
+    end
+    return #notes > 0 and " " .. table.concat(notes, " ") or ""
 end
 
 -- A gain in plain words, with no colour or icon in them: "+12% Main" (or "Main: upgrade"
--- against a piece the scale gives no value), and what it is: "gain" for an upgrade, "loss" for
--- a piece that is worse, "even" for one that is neither. Nothing for a gain whose line says more
--- than that (what the number is by: both hands, PvP levels, another spec's gear, a level to
--- come), and nothing where there is no number and no upgrade.
+-- against a piece the scale gives no value), with what its line says the number is by in a
+-- word or two ("+12% Main (dual)", ChipNotes), and what it is: "gain" for an upgrade, "loss"
+-- for a piece that is worse, "even" for one that is neither. Nothing where there is no number
+-- and no upgrade.
 function TooltipMixin:GetPlainGain(gain)
     if type(gain) ~= "table" or gain.name == nil then
-        return nil
-    end
-    if PairNote(gain) ~= "" or PvpNote(gain) ~= "" or OtherSpecNote(gain) ~= "" or LaterNote(gain) ~= "" then
         return nil
     end
     if type(gain.percent) ~= "number" then
         if not gain.upgrade then
             return nil
         end
-        return format("%s: %s", tostring(gain.name), L["upgrade"]), "gain"
+        return format("%s: %s%s", tostring(gain.name), L["upgrade"], ChipNotes(gain)), "gain"
     end
-    return format("%+d%% %s", gain.percent, tostring(gain.name)),
+    return format("%+d%% %s%s", gain.percent, tostring(gain.name), ChipNotes(gain)),
         gain.upgrade and "gain" or (gain.percent < 0 and "loss" or "even")
 end
 
@@ -2006,9 +2081,9 @@ end
 -- and read as the addon's view too.
 local function AddLossLine(tooltip, loss)
     -- A row as an upgrade's is (AddUpgradeLine), among which it stands.
-    tooltip:AddDoubleLine(ScaleName(loss), format("|cff%s%s|r%s%s%s",
-        LOSS_COLOUR, loss.percent and format("%+d%%", loss.percent) or L["no upgrade"],
-        PairNote(loss), HandNote(loss), PvpNote(loss)), 1, 1, 1, 1, 1, 1)
+    AddScaleRow(tooltip, loss, format("|cff%s%s|r", LOSS_COLOUR,
+        loss.percent and format("%+d%%", loss.percent) or L["no upgrade"]),
+        PairNote(loss) .. HandNote(loss) .. PvpNote(loss))
 end
 
 -- For a list a window draws itself (the auction house's listings of one item): a gain as the
@@ -2124,8 +2199,76 @@ function TooltipMixin:GetComparisonReport()
     return report
 end
 
+-- Before any handler of an item tooltip's filling: a comparison tooltip filled anew has had
+-- nothing taken of it yet. A comparison tooltip this addon does not know (one with the
+-- client's compare header) ends the note, so nothing is taken for it; another tooltip's
+-- filling leaves the note alone, as a handler of the comparison tooltip's filling may fill a
+-- tooltip of its own before the host asks.
+function TooltipMixin:OnItemTooltipFilling(tooltip)
+    if comparisonTooltips[tooltip] then
+        fillingComparison = tooltip
+        chipsTaken[tooltip] = nil
+        comparisonFillings = comparisonFillings + 1
+    elseif type(tooltip) == "table" and tooltip.CompareHeader ~= nil then
+        fillingComparison = nil
+    end
+end
+
+-- For a host that draws a comparison tooltip's stat changes as chips of its own (Daylight
+-- UI's card), from a handler of the client's filling of that tooltip with the worn piece: the
+-- gains of the line this addon would add to it, each in plain words (GetPlainGain) with what
+-- it is, handed to `take(text, kind)`, which answers true for one it took. A gain `take` did
+-- not take stays a line. The
+-- filling is the client's latest of a comparison tooltip, so it is answered once, and only
+-- where that tooltip shows the worn piece the host names (`wornItemID`, nil where it names
+-- none). Returns how many were taken.
+function TooltipMixin:TakeComparisonChips(wornItemID, take)
+    local tooltip = fillingComparison
+    fillingComparison = nil
+    if not tooltip or type(take) ~= "function" then
+        self:NoteChipAsking("worn %s: no comparison tooltip of the client's was being filled (%d fillings of one so far)",
+            tostring(wornItemID), comparisonFillings)
+        return 0
+    end
+    local name = TooltipName(tooltip)
+    local worn = ItemShownIn(tooltip)
+    if worn and wornItemID ~= nil and worn:GetItemID() ~= wornItemID then
+        self:NoteChipAsking("%s: it shows item %s, the host named %s", name, tostring(worn:GetItemID()), tostring(wornItemID))
+        return 0
+    end
+    local looked = worn and ItemShownIn(tooltip:GetOwner()) or nil
+    if not looked then
+        self:NoteChipAsking("%s: %s", name, worn and "the tooltip it stands beside names no item" or "it shows no item")
+        return 0
+    elseif not WantsLoadoutLines(looked) or not CaerdonEquipment.GetReplacementGains then
+        self:NoteChipAsking("%s: no lines wanted (the setting, or no equipment)", name)
+        return 0
+    end
+    local taken, count, offered = {}, 0, {}
+    local gains, why = CaerdonEquipment:GetReplacementGains(looked, worn)
+    for _, gain in ipairs(gains or {}) do
+        local text, kind = self:GetPlainGain(gain)
+        if not text then
+            offered[#offered + 1] = "a gain with no number that is no upgrade: not offered"
+        elseif not taken[text] then
+            local answer = take(text, kind)
+            offered[#offered + 1] = format("%s (%s): %s", text, tostring(kind), answer == true and "taken" or "not taken")
+            if answer == true then
+                taken[text] = true
+                count = count + 1
+            end
+        end
+    end
+    self:NoteChipAsking("%s: looked at %s, worn %s: %d gains%s; %s", name, tostring(looked:GetItemLink()),
+        tostring(worn:GetItemLink()), #(gains or {}), #(gains or {}) == 0 and format(" (%s)", tostring(why or "no reason given")) or "",
+        #offered > 0 and table.concat(offered, ", ") or "nothing offered")
+    chipsTaken[tooltip] = count > 0 and taken or nil
+    return count
+end
+
 -- A comparison tooltip the client has built since the addon last looked: its lines are gone
--- with the building, and are added again under the client's.
+-- with the building, and are added again under the client's, but for the gains a host took
+-- as chips while the client filled it.
 local function AddReplacementLines(tooltip)
     local builds = pendingBuilds[tooltip]
     pendingBuilds[tooltip] = nil
@@ -2148,25 +2291,39 @@ local function AddReplacementLines(tooltip)
     end
     local before = tooltip:NumLines()
     local gains, why = CaerdonEquipment:GetReplacementGains(looked, worn)
+    local taken, asChips = chipsTaken[tooltip], 0
     for _, gain in ipairs(gains or {}) do
-        AddReplacementLine(tooltip, gain)
+        local plain = taken and Tooltip:GetPlainGain(gain)
+        if plain and taken[plain] then
+            asChips = asChips + 1
+        else
+            AddReplacementLine(tooltip, gain)
+        end
     end
     local after = tooltip:NumLines()
     lastBuilt[tooltip] = { lines = after, added = after - before }
     if after == before then
-        NoteComparison(tooltip, "looked at %s, worn %s: built %d times, nothing added (%s)",
-            lookedLink, wornLink, builds, tostring(why or "no reason given"))
+        if asChips > 0 then
+            NoteComparison(tooltip, "looked at %s, worn %s: built %d times, %d taken as chips by the host, no line added",
+                lookedLink, wornLink, builds, asChips)
+        else
+            NoteComparison(tooltip, "looked at %s, worn %s: built %d times, nothing added (%s)",
+                lookedLink, wornLink, builds, tostring(why or "no reason given"))
+        end
         return
     end
     -- The tooltip took its size before these lines.
     tooltip:Show()
     SampleComparisonTooltip(tooltip, NoteComparison(tooltip,
-        "looked at %s, worn %s: built %d times, added %d (the tooltip had %d lines, has %d)",
-        lookedLink, wornLink, builds, after - before, before, after))
+        "looked at %s, worn %s: built %d times, added %d (the tooltip had %d lines, has %d)%s",
+        lookedLink, wornLink, builds, after - before, before, after,
+        asChips > 0 and format("; %d taken as chips by the host", asChips) or ""))
 end
 
 -- From a tooltip's OnUpdate (see above): every comparison tooltip built since the last time.
+-- A filling is over by then, so what was noted of one for a host's chips ends here too.
 function TooltipMixin:CatchUpComparisons()
+    fillingComparison = nil
     if next(pendingBuilds) == nil then
         return
     end

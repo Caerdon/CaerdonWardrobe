@@ -181,6 +181,7 @@ return function(H, S)
 
         -- features/Tooltip.lua registers with it as it loads.
         game:Set("TooltipDataProcessor.AddTooltipPostCall", function() end)
+        game:Set("TooltipDataProcessor.AddTooltipPreCall", function() end)
         game:Set("TooltipDataProcessor.AddLinePreCall", function() end)
         game:Set("TooltipUtil.GetDisplayedItem", function(tooltip)
             if tooltip.shownID then
